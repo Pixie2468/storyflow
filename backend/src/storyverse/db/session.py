@@ -44,8 +44,12 @@ async def get_db() -> AsyncGenerator[AsyncSession]:
 
 
 async def create_tables() -> None:
-    """Create all registered ORM tables (dev helper; prefer Alembic in production)."""
+    """Create all registered ORM tables safely across concurrent cold starts."""
+    from sqlalchemy import text
+
     import storyverse.db.models  # noqa: F401
 
+    # Advisory lock prevents simultaneous Vercel cold starts from racing on CREATE TABLE.
     async with engine.begin() as conn:
+        await conn.execute(text("SELECT pg_advisory_xact_lock(84291037)"))
         await conn.run_sync(Base.metadata.create_all)
