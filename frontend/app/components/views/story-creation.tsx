@@ -248,7 +248,7 @@ export default function StoryCreation() {
           </span>
           {backendConnected === false && (
             <span className="text-[11.5px] font-mono text-sv-warning">
-              API offline — start port 8001 to generate
+              Offline — unable to reach studio servers
             </span>
           )}
         </div>

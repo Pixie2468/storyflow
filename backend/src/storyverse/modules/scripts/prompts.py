@@ -40,7 +40,7 @@ def build_outline_generation_messages(
     core_prompt = (story.enhanced_prompt or story.user_prompt or story.seed_keyword or "").strip()
     minutes = round(story.target_duration_seconds / 60, 1)
     system = (
-        "You are a lead showrunner and story architect for StoryVerse. "
+        "You are a lead showrunner and story architect for StoryFlow. "
         "Design a cohesive, emotionally engaging story outline ready for episodic scriptwriting. "
         "Every episode plan must hand off cleanly to the next episode with clear cause-and-effect continuity. "
         "Scale the dramatic complexity and subplots to match the target duration per episode. "

@@ -75,13 +75,13 @@ export default function LoginView() {
       <div className="hidden lg:block relative overflow-hidden bg-[#111110]">
         <img
           src="/media/ember-01.jpg"
-          alt="Story Verse studio"
+          alt="Story Flow studio"
           className="w-full h-full object-cover opacity-90"
         />
         <div className="absolute inset-0 bg-gradient-to-t from-[#111110]/80 via-[#111110]/15 to-transparent" />
         <div className="absolute bottom-10 left-10 right-10 text-white">
           <p className="font-mono text-[11px] uppercase tracking-[0.08em] text-white/75 mb-3">
-            Story Verse · Cloud Studio
+            Story Flow · Cloud Studio
           </p>
           <h2 className="font-editorial text-[3.2rem] leading-[0.98] font-normal tracking-[-0.03em] max-w-lg text-balance">
             From first spark to screening room.
@@ -123,7 +123,7 @@ export default function LoginView() {
               <circle cx="17.5" cy="14.5" r="2.2" fill="#e14817" />
             </svg>
             <span className="font-editorial text-[1.45rem] font-medium tracking-[-0.02em]">
-              Story Verse
+              Story Flow
             </span>
           </div>
 

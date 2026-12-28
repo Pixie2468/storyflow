@@ -1,4 +1,4 @@
-"""FastAPI application factory and router mounting for StoryVerse."""
+"""FastAPI application factory and router mounting for StoryFlow."""
 
 from __future__ import annotations
 
@@ -34,7 +34,7 @@ async def lifespan(_app: FastAPI) -> AsyncGenerator[None]:
 
 
 def create_app() -> FastAPI:
-    """Create and configure the StoryVerse FastAPI application."""
+    """Create and configure the StoryFlow FastAPI application."""
     app = FastAPI(
         title=settings.app_name,
         version=settings.app_version,

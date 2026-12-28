@@ -82,7 +82,7 @@ export default function Home() {
   if (loadingWorkspace) {
     return (
       <div className="py-20 text-center font-mono text-xs text-sv-text-muted">
-        Syncing your studio from Supabase...
+        Loading your studio...
       </div>
     );
   }
@@ -151,7 +151,7 @@ export default function Home() {
           <div className="relative aspect-[16/10] overflow-hidden rounded-sm border border-sv-border bg-[#111110]">
             <img
               src="/media/ember-01.jpg"
-              alt="Story Verse studio preview"
+              alt="Story Flow studio preview"
               className="w-full h-full object-cover"
             />
           </div>

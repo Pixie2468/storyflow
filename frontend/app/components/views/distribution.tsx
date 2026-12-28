@@ -98,7 +98,7 @@ function DistributionCentreInner({
 
   const handleOpenChannel = (channel: SocialChannel) => {
     setChannelModal(channel);
-    setHandleDraft(channel.handle || `@storyverse.${channel.id}`);
+    setHandleDraft(channel.handle || `@storyflow.${channel.id}`);
   };
 
   const handleConfirmPublish = () => {
@@ -113,7 +113,7 @@ function DistributionCentreInner({
 
   const handleDownloadVideo = () => {
     const summary = [
-      `STORY VERSE — VIDEO MASTER PACKAGE`,
+      `STORY FLOW — VIDEO MASTER PACKAGE`,
       `Project: ${activeProject.title}`,
       `Episode: ${String(firstEp?.number ?? 1).padStart(2, "0")} · ${firstEp?.title ?? "Pilot"}`,
       `Specs: ${activeProject.production.videoDuration} · ${activeProject.production.videoResolution} · ${activeProject.production.aspectRatio} · MP4`,
@@ -468,7 +468,7 @@ function DistributionCentreInner({
                 id="channel-handle-input"
                 value={handleDraft}
                 onChange={(e) => setHandleDraft(e.target.value)}
-                placeholder={`@storyverse.${channelModal.id}`}
+                placeholder={`@storyflow.${channelModal.id}`}
                 className="sv-input px-3 py-2 text-sm"
               />
             </div>

@@ -6,6 +6,7 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from "react";
@@ -248,6 +249,8 @@ function buildScaffoldProject(input: CreateStoryInput): StoryProject {
 
 export function StoryVerseProvider({ children }: { children: ReactNode }) {
   const { user, loading: authLoading } = useAuth();
+  const userId = user?.id ?? null;
+  const lastSyncedUserIdRef = useRef<string | null>(null);
 
   const [projects, setProjects] = useState<StoryProject[]>(INITIAL_PROJECTS);
   const [activeProjectId, setActiveProjectIdState] = useState<string>("");
@@ -286,7 +289,8 @@ export function StoryVerseProvider({ children }: { children: ReactNode }) {
   const dismissToast = useCallback(() => setToast(null), []);
 
   const syncFromBackend = useCallback(async () => {
-    if (!user) {
+    if (!userId) {
+      lastSyncedUserIdRef.current = null;
       setProjects([]);
       setCharacters([]);
       setActiveProjectIdState("");
@@ -294,7 +298,10 @@ export function StoryVerseProvider({ children }: { children: ReactNode }) {
       return;
     }
 
-    setLoadingWorkspace(true);
+    const isInitialForUser = lastSyncedUserIdRef.current !== userId;
+    if (isInitialForUser) {
+      setLoadingWorkspace(true);
+    }
     try {
       const [storyList, characterRows] = await Promise.all([
         listStories(1, 50),
@@ -310,6 +317,7 @@ export function StoryVerseProvider({ children }: { children: ReactNode }) {
           return mapBackendStoryToProject(story, episodes);
         }),
       );
+      lastSyncedUserIdRef.current = userId;
       setProjects(hydratedStories);
       setActiveProjectIdState((prev) =>
         hydratedStories.some((p) => p.id === prev)
@@ -322,12 +330,14 @@ export function StoryVerseProvider({ children }: { children: ReactNode }) {
     } finally {
       setLoadingWorkspace(false);
     }
-  }, [user]);
+  }, [userId]);
 
-  // Clear state when signed out; fetch per-email data when signed in.
+  // Clear state when signed out; fetch per-user data only once per user ID change
+  // (never re-fetch or blank the screen on tab focus / token refresh).
   useEffect(() => {
     if (authLoading) return;
-    if (!user) {
+    if (!userId) {
+      lastSyncedUserIdRef.current = null;
       setProjects([]);
       setCharacters([]);
       setActiveProjectIdState("");
@@ -336,8 +346,9 @@ export function StoryVerseProvider({ children }: { children: ReactNode }) {
       setLoadingWorkspace(false);
       return;
     }
+    if (lastSyncedUserIdRef.current === userId) return;
     void syncFromBackend();
-  }, [authLoading, user, syncFromBackend]);
+  }, [authLoading, userId, syncFromBackend]);
 
   const upsertProject = useCallback(
     (project: StoryProject, makeActive = false) => {

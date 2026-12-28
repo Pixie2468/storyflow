@@ -6,8 +6,8 @@ import "./globals.css";
 
 export const metadata: Metadata = {
   title: {
-    default: "Story Verse — Studio",
-    template: "%s — Story Verse",
+    default: "Story Flow — Studio",
+    template: "%s — Story Flow",
   },
   description:
     "Editorial filmmaking workspace for stories, scripts, casting, storyboards, and publishing.",

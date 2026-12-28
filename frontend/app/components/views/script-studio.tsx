@@ -62,7 +62,7 @@ export default function ScriptStudio() {
       <EmptyProjectState
         eyebrow="02 · Script Studio"
         title="No script selected"
-        description="Create a story brief first so Story Verse can generate your outline and stream episode scripts into Supabase."
+        description="Create a story brief first so Story Flow can generate your outline and stream episode scripts."
       />
     );
   }

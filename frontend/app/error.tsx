@@ -12,7 +12,7 @@ export default function GlobalError({
   return (
     <div className="min-h-[60dvh] flex items-center justify-center p-6">
       <div className="max-w-lg w-full border-t-2 border-sv-ink pt-6">
-        <p className="sv-mono-label mb-3">Story Verse · Error</p>
+        <p className="sv-mono-label mb-3">Story Flow · Error</p>
         <h1 className="font-editorial text-5xl font-normal tracking-[-0.03em] mb-3 text-balance">
           Something went wrong
         </h1>

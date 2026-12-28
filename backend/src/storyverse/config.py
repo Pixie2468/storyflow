@@ -22,7 +22,7 @@ class Settings(BaseSettings):
     )
 
     # Application
-    app_name: str = "StoryVerse API"
+    app_name: str = "StoryFlow API"
     app_version: str = "0.1.0"
     debug: bool = False
     api_v1_prefix: str = "/api/v1"

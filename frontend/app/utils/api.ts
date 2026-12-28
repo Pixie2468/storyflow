@@ -55,7 +55,7 @@ async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
     });
   } catch (err) {
     throw new ApiError(
-      `Cannot reach StoryVerse backend at ${API_BASE_URL}. Make sure the API server is running.`,
+      `Cannot reach StoryFlow server. Please check your connection and try again.`,
       0,
       "network_error",
       err,
@@ -448,7 +448,7 @@ export async function streamEpisodeDraftApi(
       throw err;
     }
     throw new ApiError(
-      `Cannot reach StoryVerse backend at ${API_BASE_URL}. Make sure the API server is running.`,
+      `Cannot reach StoryFlow server. Please check your connection and try again.`,
       0,
       "network_error",
       err,

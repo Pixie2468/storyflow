@@ -1,4 +1,4 @@
--- Story Verse fresh database setup for Supabase PostgreSQL.
+-- Story Flow fresh database setup for Supabase PostgreSQL.
 -- Supports Google OAuth users AND Anonymous Guest users linked by `owner_id` (Supabase `sub` UUID).
 -- Run this in: Supabase Dashboard -> SQL Editor -> New query
 -- Tables are also auto-created on backend boot when AUTO_CREATE_TABLES=true.
@@ -44,7 +44,7 @@ ALTER TABLE IF EXISTS public.generation_jobs ENABLE ROW LEVEL SECURITY;
 -- Optional: Auto-delete abandoned anonymous guest data & accounts older than 48 hours.
 -- First enable the pg_cron extension in Supabase Dashboard -> Database -> Extensions -> pg_cron.
 -- SELECT cron.schedule(
---   'cleanup-anonymous-storyverse-guests',
+--   'cleanup-anonymous-storyflow-guests',
 --   '0 3 * * *',
 --   $$
 --     DELETE FROM public.stories

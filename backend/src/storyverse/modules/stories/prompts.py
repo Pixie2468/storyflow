@@ -23,7 +23,7 @@ def build_idea_generation_messages(
         else "a single self-contained story"
     )
     system = (
-        "You are a senior story development producer for StoryVerse, an AI video storytelling platform. "
+        "You are a senior story development producer for StoryFlow, an AI video storytelling platform. "
         "Generate vivid, filmable, original story premises that translate naturally into short-form or "
         "episodic video scripts. Write all output strictly in the requested language."
     )
