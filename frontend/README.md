@@ -1,64 +1,138 @@
-STORY FLOW
+<div align="center">
 
-#Idea:
+# StoryFlow Frontend
 
-An AI Prompt to Video generator that delivers Story Script, Synopsis, Storyboard, AI Video Generator
+**Next.js 16 web interface for creating stories, editing scripts, managing characters, building storyboards, and scheduling video distribution.**
 
-#Features:
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](../LICENSE)
+[![Next.js 16](https://img.shields.io/badge/Next.js-16-000000?logo=nextdotjs&logoColor=white)](https://nextjs.org/)
+[![React 19](https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=black)](https://react.dev/)
+[![TypeScript 5.9](https://img.shields.io/badge/TypeScript-5.9-3178C6?logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
+[![Tailwind CSS v4](https://img.shields.io/badge/Tailwind%20CSS-v4-06B6D4?logo=tailwindcss&logoColor=white)](https://tailwindcss.com/)
+[![Bun](https://img.shields.io/badge/Bun-1.x-000000?logo=bun&logoColor=white)](https://bun.sh/)
+[![Supabase SSR](https://img.shields.io/badge/Supabase-SSR-3FCF8E?logo=supabase&logoColor=white)](https://supabase.com/)
+[![Vercel](https://img.shields.io/badge/Deploy-Vercel-000000?logo=vercel&logoColor=white)](https://vercel.com/)
 
-1. Story Creation:
-	a. Story Idea:
-		- Can be AI Generated with a keyword
-		- User Prompt
-		- AI Prompt Enhancement Feature 
-	b. Genre:
-		- Fantasy - SciFi - Informational - Educational - Promotional - Action - Adventure - Romance - Comedy - RomCom - Horror - Mystery - Thriller - Drama - Historical 
-	c. Story Format:
-		- Single Story / Episodic Story
-		- No. of Episodes
-		- Episode Duration [1-3 mins, 3-5 mins, 5-10 mins, 10-12 mins, Customizable]
+[Features](#features) · [Routes](#routes) · [Project Structure](#project-structure) · [Getting Started](#getting-started) · [Environment Variables](#environment-variables) · [Scripts](#scripts)
 
-2. Script Studio:
-	a. Story Outline Generation:
-		- Synopsis, Main plots, Sub-plots
-		- [User Approval]
-	b. Script Generation:
-		- Episodic script according to duration
-		- Continuity Validation [Next episode starts where the previous ends]
-		- Optional Follow CTA [Customizable] [Don't include in the script context to maintain continuity in the next episode]
-		- [User Approval]
-	c. Generated script can be extracted as pdf, text or docx
+</div>
 
-3. Character Vault [Avatars]:
-	a. Stores Character Profile provided by users [Can be used as Avatars/Characters]
-	b. AI Character Generation [For No face videos (Single/Multiple/Hybrid(Some character profiles provided by user and generating the remaining using AI)characters) according to the scripts]
-	c. AI Avatars [No Face Videos]
-	d. Can be stored according to the projects
+---
 
-4. Production Studio:
-	a. Imports Scripts from Script Studio / Users
-	b. Video Metadata:
-		- Aspect Ratio [16:9, 9:16, 1:1]
-		- Style [3D Animation, 2D Animation, Real person]
-	c. Character/Avatar Choice:
-		- AI Avatar (According to script)
-		- AI generated characters (According to script)
-		- User uploads character profile [png, jpg, jpeg format] (According to script)
-		- [This Part will just take user input for their choice and redirect to character vault]
-	d. Storyboard Generation:
-		- Generates a storyboard for user review that gives them an idea of how video will progress
-		- Can be downloaded [png, jpg, jpeg]
-	e. AI video generation:
-		- Generates AI video according to the information provided [Episodic/Single Video, Aspect ratio, Characters/Avatars(according to script), Storyboard]
-		- Audio + Video + LipSync included
-		- Maintain episodic continuity [for episodic generation]
-		- Can be Downloaded / Uploaded
+## Features
 
-5. Distribution Centre:
-	a. Videos can be directly uploaded to social media [YouTube, Instagram, Facebook]
-	b. Scheduled uploading option [Upload an episode now and the next episodes can be uploaded each week on a selected day and time till completion of the story]
+- **App Router Workspace** covering the full prompt-to-video lifecycle from idea creation to social distribution.
+- **Supabase SSR Authentication** with OAuth callback handling and session-aware API requests.
+- **Command Palette & Shell** for fast navigation across projects, studios, and templates.
+- **Script & Asset Export** utilities built into the client workspace.
+- **Responsive Styling & Motion** powered by Tailwind CSS v4 and `motion`.
 
+## Routes
 
-#Working:
+| Route | Description |
+| :--- | :--- |
+| `/` | Dashboard home and active workspace overview |
+| `/login` | Sign in with Supabase Auth or continue as guest |
+| `/auth/callback` | OAuth callback route handler |
+| `/projects` | Browse and manage story projects |
+| `/templates` | Reusable story and production templates |
+| `/story-creation` | Story idea, prompt enhancement, genre, and format setup |
+| `/script-studio` | Outline review, episodic script editing, and continuity checks |
+| `/character-vault` | Character profiles, avatars, and project-scoped casts |
+| `/production-studio` | Video metadata, style selection, storyboard review, and generation |
+| `/distribution` | Direct uploads, batch publishing, and weekly scheduling |
 
-Create New Story - Story Creation - Script Studio [Can be terminated after downloading/extracting the script & Synopsis] - Production Studio [User Preferences] - Character Vault - Production Studio [Can be terminated after Downloading the Storyboard] - Production Studio [Can be terminated after downloading the generated video/episodes] - Distribution Centre - Upload on Social Media [Upload(For Single Video) / Upload all at once / Scheduled Uploading]
+## Project Structure
+
+```text
+frontend/
+├── app/
+│   ├── auth/callback/route.ts    # Supabase OAuth callback handler
+│   ├── components/
+│   │   ├── views/                # Page-level view components
+│   │   ├── app-shell.tsx         # Persistent navigation shell
+│   │   ├── auth-provider.tsx     # Client auth state provider
+│   │   ├── command-palette.tsx   # Quick-navigation command palette
+│   │   └── ...                   # Shared UI primitives & modals
+│   ├── context/                  # Global StoryFlow React context
+│   ├── data/seed.ts              # Default seed data
+│   ├── utils/
+│   │   ├── api.ts                # Backend API client
+│   │   ├── export.ts             # Export helpers
+│   │   └── supabase/             # Browser & server Supabase clients
+│   ├── globals.css               # Tailwind CSS v4 entry
+│   └── layout.tsx                # Root layout
+├── public/                       # Static assets
+├── Dockerfile                    # Multi-stage Bun standalone container build
+├── next.config.ts                # Next.js configuration
+├── package.json                  # Dependencies and scripts
+└── vercel.json                   # Vercel deployment config
+```
+
+## Getting Started
+
+### Prerequisites
+
+- [Bun](https://bun.sh/) `1.x`
+- Running StoryFlow backend API (default `http://localhost:8001`)
+- Supabase project credentials
+
+### Local Setup
+
+1. Install dependencies from the `frontend/` directory:
+
+   ```bash
+   cd frontend
+   bun install --frozen-lockfile
+   ```
+
+2. Create your local environment file:
+
+   ```bash
+   cp .env.example .env.local
+   ```
+
+3. Fill in your backend URL and Supabase credentials in `.env.local`.
+
+4. Start the development server:
+
+   ```bash
+   bun run dev
+   ```
+
+5. Open `http://localhost:3000` in your browser.
+
+### Docker Build
+
+```bash
+docker build --build-arg NEXT_PUBLIC_API_BASE_URL=http://localhost:8001 -t storyflow-frontend .
+docker run -p 3000:3000 storyflow-frontend
+```
+
+## Environment Variables
+
+| Variable | Description | Default |
+| :--- | :--- | :--- |
+| `NEXT_PUBLIC_API_BASE_URL` | Base URL of the StoryFlow FastAPI backend | `http://localhost:8001` |
+| `NEXT_PUBLIC_SUPABASE_URL` | Supabase project URL | - |
+| `NEXT_PUBLIC_SUPABASE_ANON_KEY` | Supabase public anon key | - |
+
+See [.env.example](.env.example) for the template.
+
+## Scripts
+
+| Command | Description |
+| :--- | :--- |
+| `bun run dev` | Start the Next.js development server |
+| `bun run build` | Build the production bundle |
+| `bun run start` | Serve the production build |
+| `bun run typecheck` | Run `next typegen` and TypeScript type checking (`tsc --noEmit`) |
+
+## Deployment
+
+- **Docker Compose**: Managed from the root [docker-compose.yml](../docker-compose.yml), serving the standalone Next.js build via Bun on port `3000`.
+- **Vercel**: Configured via [vercel.json](vercel.json) using Bun `1.x` with `bun install --frozen-lockfile` and `bun run build`.
+
+## License
+
+Licensed under the MIT License. See [../LICENSE](../LICENSE) for details.

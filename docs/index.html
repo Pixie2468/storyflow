@@ -1,0 +1,414 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>StoryFlow Documentation</title>
+  <meta name="description" content="Architecture diagrams, workflow flowcharts, API reference, and setup docs for StoryFlow — an AI prompt-to-video platform.">
+  <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    :root {
+      --color-paper:   #f5f5f5;
+      --color-surface: #ffffff;
+      --color-ink:     #2d3142;
+      --color-muted:   #4f5d75;
+      --color-accent:  #bf4520;
+      --color-link:    #2e5aa8;
+      --color-border:  rgba(45,49,66,0.12);
+      --font-sans:     'Geist', system-ui, -apple-system, sans-serif;
+      --font-serif:    'Instrument Serif', Georgia, serif;
+      --font-mono:     'Geist Mono', ui-monospace, SFMono-Regular, monospace;
+    }
+
+    body {
+      font-family: var(--font-sans);
+      background: var(--color-paper);
+      color: var(--color-ink);
+      line-height: 1.6;
+      padding: 2.5rem 1.5rem 4rem;
+    }
+
+    .container {
+      max-width: 1040px;
+      margin: 0 auto;
+    }
+
+    header {
+      border-bottom: 1px solid var(--color-border);
+      padding-bottom: 2rem;
+      margin-bottom: 2.5rem;
+    }
+
+    .eyebrow {
+      font-family: var(--font-mono);
+      font-size: 0.7rem;
+      font-weight: 500;
+      letter-spacing: 0.16em;
+      text-transform: uppercase;
+      color: var(--color-muted);
+      margin-bottom: 0.65rem;
+    }
+
+    h1 {
+      font-family: var(--font-serif);
+      font-size: clamp(2.1rem, 4vw, 3rem);
+      font-weight: 400;
+      line-height: 1.1;
+      letter-spacing: -0.02em;
+      margin-bottom: 0.75rem;
+    }
+
+    .lead {
+      font-size: 1rem;
+      color: var(--color-muted);
+      max-width: 68ch;
+      margin-bottom: 1.25rem;
+    }
+
+    .actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.75rem;
+    }
+
+    .btn {
+      display: inline-block;
+      font-family: var(--font-mono);
+      font-size: 0.75rem;
+      letter-spacing: 0.04em;
+      text-decoration: none;
+      padding: 0.55rem 1rem;
+      border-radius: 6px;
+      border: 1px solid var(--color-border);
+      background: var(--color-surface);
+      color: var(--color-ink);
+      transition: border-color 0.15s ease, color 0.15s ease;
+    }
+
+    .btn:hover {
+      border-color: var(--color-ink);
+    }
+
+    .btn-primary {
+      background: var(--color-ink);
+      color: #ffffff;
+      border-color: var(--color-ink);
+    }
+
+    .btn-primary:hover {
+      background: var(--color-accent);
+      border-color: var(--color-accent);
+    }
+
+    section {
+      margin-bottom: 3rem;
+    }
+
+    h2 {
+      font-family: var(--font-serif);
+      font-size: 1.65rem;
+      font-weight: 400;
+      letter-spacing: -0.015em;
+      margin-bottom: 0.4rem;
+    }
+
+    .section-desc {
+      font-size: 0.9rem;
+      color: var(--color-muted);
+      margin-bottom: 1.25rem;
+    }
+
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+      gap: 1rem;
+    }
+
+    .card {
+      display: flex;
+      flex-direction: column;
+      background: var(--color-surface);
+      border: 1px solid var(--color-border);
+      border-radius: 8px;
+      padding: 1.35rem;
+      text-decoration: none;
+      color: inherit;
+      transition: border-color 0.15s ease, transform 0.15s ease;
+    }
+
+    .card:hover {
+      border-color: var(--color-link);
+      transform: translateY(-1px);
+    }
+
+    .tag {
+      display: inline-block;
+      align-self: flex-start;
+      font-family: var(--font-mono);
+      font-size: 0.65rem;
+      letter-spacing: 0.1em;
+      text-transform: uppercase;
+      color: var(--color-muted);
+      border: 1px solid var(--color-border);
+      border-radius: 3px;
+      padding: 0.15rem 0.45rem;
+      margin-bottom: 0.75rem;
+    }
+
+    .tag-accent {
+      color: var(--color-accent);
+      border-color: rgba(191,69,32,0.35);
+    }
+
+    .card h3 {
+      font-size: 1.05rem;
+      font-weight: 600;
+      margin-bottom: 0.4rem;
+    }
+
+    .card p {
+      font-size: 0.875rem;
+      color: var(--color-muted);
+      flex: 1;
+      margin-bottom: 1rem;
+    }
+
+    .card-link {
+      font-family: var(--font-mono);
+      font-size: 0.75rem;
+      color: var(--color-link);
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      background: var(--color-surface);
+      border: 1px solid var(--color-border);
+      border-radius: 8px;
+      overflow: hidden;
+      font-size: 0.875rem;
+    }
+
+    th, td {
+      text-align: left;
+      padding: 0.75rem 1rem;
+      border-bottom: 1px solid var(--color-border);
+      vertical-align: top;
+    }
+
+    th {
+      font-family: var(--font-mono);
+      font-size: 0.7rem;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: var(--color-muted);
+      background: rgba(45,49,66,0.02);
+    }
+
+    tr:last-child td { border-bottom: none; }
+
+    code {
+      font-family: var(--font-mono);
+      font-size: 0.82em;
+      background: rgba(45,49,66,0.05);
+      padding: 0.12rem 0.35rem;
+      border-radius: 4px;
+    }
+
+    pre {
+      background: #1f2330;
+      color: #f0f2f7;
+      font-family: var(--font-mono);
+      font-size: 0.82rem;
+      line-height: 1.55;
+      padding: 1rem 1.25rem;
+      border-radius: 8px;
+      overflow-x: auto;
+    }
+
+    .status-pill {
+      display: inline-block;
+      font-family: var(--font-mono);
+      font-size: 0.68rem;
+      padding: 0.12rem 0.45rem;
+      border-radius: 4px;
+      border: 1px solid var(--color-border);
+      color: var(--color-ink);
+    }
+
+    .status-planned {
+      color: var(--color-accent);
+      border-color: rgba(191,69,32,0.35);
+      background: rgba(191,69,32,0.05);
+    }
+
+    footer {
+      border-top: 1px solid var(--color-border);
+      padding-top: 1.5rem;
+      font-family: var(--font-mono);
+      font-size: 0.72rem;
+      color: var(--color-muted);
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      gap: 0.75rem;
+    }
+
+    footer a {
+      color: var(--color-link);
+      text-decoration: none;
+    }
+
+    footer a:hover { text-decoration: underline; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <p class="eyebrow">Documentation Hub · StoryFlow · MIT License</p>
+      <h1>StoryFlow Docs</h1>
+      <p class="lead">Technical documentation and interactive architecture diagrams for StoryFlow — an AI prompt-to-video platform for story creation, episodic scripting, character management, storyboarding, and video production.</p>
+      <div class="actions">
+        <a class="btn btn-primary" href="storyverse-backend-architecture.html">View Architecture Diagram</a>
+        <a class="btn" href="https://github.com/Pixie2468/storyflow" target="_blank" rel="noopener noreferrer">GitHub Repository</a>
+        <a class="btn" href="https://github.com/Pixie2468/storyflow/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">MIT License</a>
+      </div>
+    </header>
+
+    <section>
+      <h2>Diagrams</h2>
+      <p class="section-desc">Standalone SVG diagrams reflecting the current repository state and Phase 2 roadmap.</p>
+      <div class="grid">
+        <a class="card" href="storyverse-backend-architecture.html">
+          <span class="tag tag-accent">Architecture</span>
+          <h3>Backend Architecture</h3>
+          <p>Topology connecting the Next.js 16 frontend, Supabase Auth (ES256 JWKS and guests), FastAPI modular backend, PostgreSQL with RLS and PgBouncer, LiteLLM, and planned media workers.</p>
+          <span class="card-link">Open diagram -&gt;</span>
+        </a>
+
+        <a class="card" href="storyverse-backend-flowchart.html">
+          <span class="tag">Flowchart</span>
+          <h3>Backend &amp; Use-Case Flow</h3>
+          <p>Step-by-step progression from story creation and SSE-streamed script studio approvals through Character Vault, storyboard planning, early exits, and Phase 2 rendering.</p>
+          <span class="card-link">Open diagram -&gt;</span>
+        </a>
+
+        <a class="card" href="storyverse-use-case.html">
+          <span class="tag">Use Cases</span>
+          <h3>Platform Use-Case Diagram</h3>
+          <p>Creator workflows (Google OAuth and guest sessions) mapped against StoryFlow capabilities, early export options, AI providers, and planned social platform APIs.</p>
+          <span class="card-link">Open diagram -&gt;</span>
+        </a>
+      </div>
+    </section>
+
+    <section>
+      <h2>API Endpoints</h2>
+      <p class="section-desc">Versioned endpoints exposed by the FastAPI backend under <code>/api/v1</code> (plus root health checks).</p>
+      <table>
+        <thead>
+          <tr>
+            <th>Prefix / Route</th>
+            <th>Router</th>
+            <th>Capabilities</th>
+            <th>Status</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><code>GET /</code>, <code>GET /health</code></td>
+            <td>Health</td>
+            <td>Service metadata, version, and container health check</td>
+            <td><span class="status-pill">Active</span></td>
+          </tr>
+          <tr>
+            <td><code>/api/v1/stories</code></td>
+            <td><code>stories_router</code></td>
+            <td>AI idea generation, prompt enhancement, and story CRUD</td>
+            <td><span class="status-pill">Active</span></td>
+          </tr>
+          <tr>
+            <td><code>/api/v1/stories/{story_id}</code></td>
+            <td><code>scripts_router</code></td>
+            <td>Outline generation/approval, episodic scripts, SSE streaming, continuity validation</td>
+            <td><span class="status-pill">Active</span></td>
+          </tr>
+          <tr>
+            <td><code>/api/v1/characters</code></td>
+            <td><code>characters_router</code></td>
+            <td>Character Vault CRUD, references, and voice profiles</td>
+            <td><span class="status-pill">Active</span></td>
+          </tr>
+          <tr>
+            <td><code>/api/v1/jobs</code></td>
+            <td><code>jobs_router</code></td>
+            <td>Paginated generation job status and detail lookup</td>
+            <td><span class="status-pill">Active</span></td>
+          </tr>
+          <tr>
+            <td><code>productions</code> / <code>distribution</code></td>
+            <td>Schema models</td>
+            <td>Storyboard frames, video rendering workers, and social scheduling</td>
+            <td><span class="status-pill status-planned">Phase 2</span></td>
+          </tr>
+        </tbody>
+      </table>
+    </section>
+
+    <section>
+      <h2>Tech Stack &amp; Database</h2>
+      <p class="section-desc">Current stack configured across <code>backend/</code>, <code>frontend/</code>, and <code>docker-compose.yml</code>.</p>
+      <table>
+        <thead>
+          <tr>
+            <th>Layer</th>
+            <th>Technologies</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><strong>Frontend</strong></td>
+            <td>Next.js 16 (App Router), React 19, TypeScript 5.9, Tailwind CSS v4, Motion, Supabase SSR, Bun</td>
+          </tr>
+          <tr>
+            <td><strong>Backend</strong></td>
+            <td>Python 3.14+, FastAPI, SQLAlchemy (async), asyncpg, Pydantic Settings, LiteLLM, PyJWT, uv</td>
+          </tr>
+          <tr>
+            <td><strong>Database</strong></td>
+            <td>PostgreSQL 19 / Supabase Postgres with PgBouncer, <code>NullPool</code> on serverless, Row-Level Security across 8 tables (<code>stories</code>, <code>episodes</code>, <code>characters</code>, <code>generation_jobs</code>, <code>productions</code>, <code>production_characters</code>, <code>storyboard_frames</code>, <code>publications</code>)</td>
+          </tr>
+          <tr>
+            <td><strong>Authentication</strong></td>
+            <td>Supabase Auth with Google OAuth, ES256 JWKS verification, optional HS256 secret, and anonymous guest quotas</td>
+          </tr>
+          <tr>
+            <td><strong>Deployment</strong></td>
+            <td>Docker Compose locally; Vercel for both frontend and backend serverless deployments</td>
+          </tr>
+        </tbody>
+      </table>
+    </section>
+
+    <section>
+      <h2>Quick Start</h2>
+      <p class="section-desc">Run the full stack locally with Docker Compose.</p>
+      <pre>git clone https://github.com/Pixie2468/storyflow.git
+cd storyflow
+cp backend/.env.example backend/.env
+cp frontend/.env.example frontend/.env.local
+docker compose up --build</pre>
+    </section>
+
+    <footer>
+      <span>StoryFlow Documentation · Updated for commit <code>60925da</code></span>
+      <span>
+        <a href="https://github.com/Pixie2468/storyflow/blob/main/README.md" target="_blank" rel="noopener noreferrer">Root README</a> ·
+        <a href="https://github.com/Pixie2468/storyflow/blob/main/backend/README.md" target="_blank" rel="noopener noreferrer">Backend README</a> ·
+        <a href="https://github.com/Pixie2468/storyflow/blob/main/frontend/README.md" target="_blank" rel="noopener noreferrer">Frontend README</a>
+      </span>
+    </footer>
+  </div>
+</body>
+</html>
