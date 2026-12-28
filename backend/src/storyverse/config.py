@@ -7,6 +7,7 @@ import os
 from functools import lru_cache
 from typing import Annotated, Any
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+from uuid import uuid4
 
 from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
@@ -99,7 +100,27 @@ class Settings(BaseSettings):
             if lower_key == "channel_binding":
                 # asyncpg does not accept libpq's channel_binding parameter.
                 continue
+            if lower_key == "pgbouncer":
+                # asyncpg does not accept pgbouncer query parameters.
+                continue
             filtered_items.append((key, val))
+
+        uses_pgbouncer = (
+            self.db_use_null_pool
+            or "pooler.supabase.com" in parts.netloc.lower()
+            or parts.port == 6543
+            or any(
+                key.lower() == "pgbouncer" and val.lower() == "true"
+                for key, val in query_items
+            )
+        )
+        if uses_pgbouncer:
+            # Required for Supabase PgBouncer transaction pooler + asyncpg.
+            connect_args["statement_cache_size"] = 0
+            connect_args["prepared_statement_cache_size"] = 0
+            connect_args["prepared_statement_name_func"] = (
+                lambda: f"__asyncpg_{uuid4().hex}__"
+            )
 
         normalized = urlunsplit(
             (
