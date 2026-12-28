@@ -5,15 +5,23 @@ from __future__ import annotations
 from collections.abc import AsyncGenerator
 
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+from sqlalchemy.pool import NullPool
 
 from storyverse.config import settings
 from storyverse.db.base import Base
 
-engine = create_async_engine(
-    settings.database_url,
-    echo=settings.db_echo,
-    pool_pre_ping=True,
-)
+_engine_kwargs: dict[str, object] = {
+    "echo": settings.db_echo,
+    "connect_args": settings.async_connect_args,
+}
+
+if settings.db_use_null_pool:
+    # Avoid lingering pooled connections on serverless platforms like Vercel.
+    _engine_kwargs["poolclass"] = NullPool
+else:
+    _engine_kwargs["pool_pre_ping"] = True
+
+engine = create_async_engine(settings.async_database_url, **_engine_kwargs)
 
 # expire_on_commit=False prevents implicit lazy-loads after async commits.
 AsyncSessionLocal = async_sessionmaker(

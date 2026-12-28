@@ -62,6 +62,8 @@ class Story(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     )
 
     title: Mapped[str] = mapped_column(String(200), nullable=False)
+    owner_id: Mapped[str | None] = mapped_column(String(128), index=True)
+    owner_email: Mapped[str | None] = mapped_column(String(320), index=True)
     seed_keyword: Mapped[str | None] = mapped_column(String(120))
     user_prompt: Mapped[str | None] = mapped_column(Text)
     enhanced_prompt: Mapped[str | None] = mapped_column(Text)

@@ -4,6 +4,7 @@ import { AnimatePresence, MotionConfig, motion } from "motion/react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useAuth } from "~/components/auth-provider";
 import { CommandPalette } from "~/components/command-palette";
 import {
   IconCheck,
@@ -86,6 +87,18 @@ function BrandWordmark() {
 
 export function AppShell({ children }: { children: ReactNode }) {
   const {
+    user,
+    email,
+    displayName,
+    avatarUrl,
+    initials,
+    isAnonymous,
+    loading: authLoading,
+    configured: authConfigured,
+    linkGoogleAccount,
+    signOut,
+  } = useAuth();
+  const {
     projects,
     activeProject,
     setActiveProjectId,
@@ -106,7 +119,14 @@ export function AppShell({ children }: { children: ReactNode }) {
   const switcherRef = useRef<HTMLDivElement>(null);
   const profileRef = useRef<HTMLDivElement>(null);
 
+  const isLoginRoute = pathname === "/login";
   const isStudioFullBleed = pathname === "/script-studio";
+
+  useEffect(() => {
+    if (!authLoading && authConfigured && !user && !isLoginRoute) {
+      router.replace("/login");
+    }
+  }, [authConfigured, authLoading, isLoginRoute, router, user]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -144,6 +164,24 @@ export function AppShell({ children }: { children: ReactNode }) {
     setProfileOpen(false);
   }, [pathname]);
 
+  if (isLoginRoute) {
+    return (
+      <MotionConfig reducedMotion="user">
+        {children}
+      </MotionConfig>
+    );
+  }
+
+  if (authConfigured && authLoading) {
+    return (
+      <MotionConfig reducedMotion="user">
+        <div className="min-h-dvh flex items-center justify-center bg-sv-bg text-sv-text-muted font-mono text-xs">
+          Loading workspace...
+        </div>
+      </MotionConfig>
+    );
+  }
+
   return (
     <MotionConfig reducedMotion="user">
       <div className="min-h-dvh flex flex-col bg-sv-bg text-sv-text">
@@ -176,7 +214,9 @@ export function AppShell({ children }: { children: ReactNode }) {
                     className="size-1.5 rounded-full bg-sv-accent shrink-0"
                     aria-hidden="true"
                   />
-                  <span className="truncate">{activeProject.title}</span>
+                  <span className="truncate">
+                  {activeProject ? activeProject.title : "New workspace"}
+                </span>
                   <IconChevronDown className="size-3.5 text-sv-text-muted shrink-0" />
                 </button>
 
@@ -194,7 +234,7 @@ export function AppShell({ children }: { children: ReactNode }) {
                       </div>
                       <div className="max-h-64 overflow-y-auto">
                         {projects.map((p) => {
-                          const active = p.id === activeProject.id;
+                          const active = activeProject?.id === p.id;
                           return (
                             <button
                               key={p.id}
@@ -309,6 +349,25 @@ export function AppShell({ children }: { children: ReactNode }) {
                 })}
               </div>
 
+              {isAnonymous && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    void linkGoogleAccount(pathname).catch((err: unknown) => {
+                      notify(
+                        err instanceof Error
+                          ? err.message
+                          : "Could not link Google account",
+                        "info",
+                      );
+                    });
+                  }}
+                  className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-sv-accent-soft border border-sv-accent-border text-[12px] font-medium text-sv-accent hover:bg-sv-accent hover:text-white transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  Save with Google
+                </button>
+              )}
+
               <button
                 type="button"
                 onClick={() => setPaletteOpen(true)}
@@ -329,9 +388,17 @@ export function AppShell({ children }: { children: ReactNode }) {
                   onClick={() => setProfileOpen((v) => !v)}
                   aria-label="Workspace menu"
                   aria-expanded={profileOpen}
-                  className="size-8 rounded-full bg-sv-ink text-white text-[11px] font-semibold flex items-center justify-center hover:bg-sv-ink-hover transition-colors cursor-pointer"
+                  className="size-8 rounded-full bg-sv-ink text-white text-[11px] font-semibold flex items-center justify-center hover:bg-sv-ink-hover transition-colors cursor-pointer overflow-hidden"
                 >
-                  AP
+                  {avatarUrl ? (
+                    <img
+                      src={avatarUrl}
+                      alt={displayName}
+                      className="size-full object-cover"
+                    />
+                  ) : (
+                    initials
+                  )}
                 </button>
 
                 <AnimatePresence>
@@ -341,14 +408,16 @@ export function AppShell({ children }: { children: ReactNode }) {
                       animate={{ opacity: 1, y: 0, scale: 1 }}
                       exit={{ opacity: 0, y: -4, scale: 0.98 }}
                       transition={{ duration: 0.14, ease: "easeOut" }}
-                      className="absolute right-0 top-full mt-2 w-60 rounded-xl bg-sv-surface border border-sv-border-strong shadow-xl shadow-[#111110]/10 p-3 z-40"
+                      className="absolute right-0 top-full mt-2 w-64 rounded-xl bg-sv-surface border border-sv-border-strong shadow-xl shadow-[#111110]/10 p-3 z-40"
                     >
                       <div className="pb-2.5 border-b border-sv-border">
-                        <div className="text-[13px] font-semibold text-sv-text">
-                          Aditya
+                        <div className="text-[13px] font-semibold text-sv-text truncate">
+                          {displayName}
                         </div>
-                        <div className="text-[11.5px] text-sv-text-muted">
-                          Free workspace
+                        <div className="text-[11.5px] text-sv-text-muted truncate">
+                          {isAnonymous
+                            ? "Guest session · temporary"
+                            : (email ?? "Not signed in")}
                         </div>
                         {backendConnected !== null && (
                           <div className="mt-2 flex items-center gap-1.5 text-[11px] font-mono text-sv-text-muted">
@@ -358,7 +427,9 @@ export function AppShell({ children }: { children: ReactNode }) {
                               }`}
                             />
                             <span>
-                              {backendConnected ? "API connected" : "Local mode"}
+                              {backendConnected
+                                ? "Supabase API live"
+                                : "API offline"}
                             </span>
                           </div>
                         )}
@@ -394,6 +465,57 @@ export function AppShell({ children }: { children: ReactNode }) {
                         >
                           Compare plans
                         </button>
+                        {user ? (
+                          <>
+                            {isAnonymous && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setProfileOpen(false);
+                                  void linkGoogleAccount(pathname).catch(
+                                    (err: unknown) => {
+                                      notify(
+                                        err instanceof Error
+                                          ? err.message
+                                          : "Could not link Google account",
+                                        "info",
+                                      );
+                                    },
+                                  );
+                                }}
+                                className="w-full text-left px-2.5 py-1.5 rounded-lg text-[13px] font-medium text-sv-accent hover:bg-sv-accent-soft cursor-pointer mt-1 border-t border-sv-border pt-2"
+                              >
+                                Link Google to save work
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setProfileOpen(false);
+                                void signOut().then(() => {
+                                  notify("Signed out");
+                                  router.replace("/login");
+                                });
+                              }}
+                              className={`w-full text-left px-2.5 py-1.5 rounded-lg text-[13px] text-sv-danger hover:bg-sv-danger-soft cursor-pointer ${
+                                isAnonymous ? "" : "mt-1 border-t border-sv-border pt-2"
+                              }`}
+                            >
+                              {isAnonymous ? "End guest session" : "Sign out"}
+                            </button>
+                          </>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setProfileOpen(false);
+                              router.push("/login");
+                            }}
+                            className="w-full text-left px-2.5 py-1.5 rounded-lg text-[13px] font-medium text-sv-text hover:bg-sv-surface-subtle cursor-pointer mt-1 border-t border-sv-border pt-2"
+                          >
+                            Sign in with Google
+                          </button>
+                        )}
                       </div>
                     </motion.div>
                   )}
@@ -490,28 +612,49 @@ export function AppShell({ children }: { children: ReactNode }) {
                 </nav>
                 <div className="pt-4 border-t border-sv-border flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2.5 min-w-0">
-                    <div className="size-8 rounded-full bg-sv-ink text-white text-[11px] font-semibold flex items-center justify-center shrink-0">
-                      AP
+                    <div className="size-8 rounded-full bg-sv-ink text-white text-[11px] font-semibold flex items-center justify-center shrink-0 overflow-hidden">
+                      {avatarUrl ? (
+                        <img
+                          src={avatarUrl}
+                          alt={displayName}
+                          className="size-full object-cover"
+                        />
+                      ) : (
+                        initials
+                      )}
                     </div>
                     <div className="min-w-0">
                       <div className="text-[13px] font-medium truncate">
-                        Aditya
+                        {displayName}
                       </div>
-                      <div className="text-[11px] text-sv-text-muted">
-                        Free plan
+                      <div className="text-[11px] text-sv-text-muted truncate">
+                        {email ?? "Guest"}
                       </div>
                     </div>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setMobileMenuOpen(false);
-                      setPlansOpen(true);
-                    }}
-                    className="text-[12px] font-medium text-sv-accent cursor-pointer"
-                  >
-                    Plans
-                  </button>
+                  {user ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMobileMenuOpen(false);
+                        void signOut().then(() => router.replace("/login"));
+                      }}
+                      className="text-[12px] font-medium text-sv-danger cursor-pointer"
+                    >
+                      Sign out
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMobileMenuOpen(false);
+                        setPlansOpen(true);
+                      }}
+                      className="text-[12px] font-medium text-sv-accent cursor-pointer"
+                    >
+                      Plans
+                    </button>
+                  )}
                 </div>
               </motion.aside>
             </div>

@@ -48,6 +48,41 @@ class TestConfigAndModels(unittest.TestCase):
         )
         self.assertEqual(cfg.resolved_llm_model, "openai/gpt-4o-mini")
 
+    def test_serverless_database_url_normalization(self) -> None:
+        cfg = Settings(
+            _env_file=None,
+            database_url="postgres://u:p@ep-cool.neon.tech/neondb?sslmode=require&channel_binding=require",
+        )
+        self.assertEqual(
+            cfg.async_database_url,
+            "postgresql+asyncpg://u:p@ep-cool.neon.tech/neondb",
+        )
+        self.assertEqual(cfg.async_connect_args, {"ssl": True})
+        self.assertEqual(
+            cfg.sync_database_url,
+            "postgresql://u:p@ep-cool.neon.tech/neondb?sslmode=require&channel_binding=require",
+        )
+
+    def test_cors_origins_accepts_comma_separated_and_json(self) -> None:
+        with patch.dict(
+            os.environ,
+            {"CORS_ORIGINS": "https://app.vercel.app, http://localhost:3000"},
+            clear=False,
+        ):
+            cfg = Settings(_env_file=None)
+        self.assertEqual(
+            cfg.cors_origins,
+            ["https://app.vercel.app", "http://localhost:3000"],
+        )
+
+        with patch.dict(
+            os.environ,
+            {"CORS_ORIGINS": '["https://story.vercel.app"]'},
+            clear=False,
+        ):
+            cfg_json = Settings(_env_file=None)
+        self.assertEqual(cfg_json.cors_origins, ["https://story.vercel.app"])
+
     def test_orm_mappers_and_tables_registered(self) -> None:
         configure_mappers()
         expected_tables = {

@@ -249,6 +249,8 @@ async def generate_outline(
         job_type=JobType.OUTLINE_GENERATION,
         provider=llm.provider_name,
         story_id=story.id,
+        owner_id=story.owner_id,
+        owner_email=story.owner_email,
         payload={"instructions": instructions} if instructions else None,
     )
     try:
@@ -411,6 +413,8 @@ async def _run_episode_draft_pipeline(
         provider=llm.provider_name,
         story_id=story.id,
         episode_id=episode.id,
+        owner_id=story.owner_id,
+        owner_email=story.owner_email,
         payload={
             "episode_number": episode_number,
             "target_duration_seconds": target_duration_seconds,
@@ -849,6 +853,8 @@ async def validate_episode_continuity(
         provider=llm.provider_name,
         story_id=story.id,
         episode_id=episode.id,
+        owner_id=story.owner_id,
+        owner_email=story.owner_email,
         payload={"episode_number": episode_number},
     )
 

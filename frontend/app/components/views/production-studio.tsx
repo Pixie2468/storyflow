@@ -4,6 +4,7 @@ import { AnimatePresence, motion } from "motion/react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
+import { EmptyProjectState } from "~/components/empty-project-state";
 import { FrameArtwork } from "~/components/frame-artwork";
 import {
   IconArrowRight,
@@ -25,6 +26,7 @@ import { useStoryVerse } from "~/context/storyverse-context";
 import type {
   AspectRatio,
   FrameIconType,
+  StoryProject,
   VisualStyle,
 } from "~/data/seed";
 import { exportStoryboardSheet } from "~/utils/export";
@@ -101,9 +103,26 @@ function ToggleChip({
 }
 
 export default function ProductionStudio() {
+  const { activeProject } = useStoryVerse();
+  if (!activeProject) {
+    return (
+      <EmptyProjectState
+        eyebrow="04 · Board & Render"
+        title="No storyboard active"
+        description="Create a story brief first to configure aspect ratio, style, cast links, and storyboard frames."
+      />
+    );
+  }
+  return <ProductionStudioInner activeProject={activeProject} />;
+}
+
+function ProductionStudioInner({
+  activeProject,
+}: {
+  activeProject: StoryProject;
+}) {
   const {
     projects,
-    activeProject,
     characters,
     setActiveProjectId,
     updateProduction,

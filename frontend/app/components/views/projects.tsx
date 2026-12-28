@@ -135,7 +135,7 @@ export default function ProjectsPage() {
       {viewMode === "list" && filtered.length > 0 && (
         <div className="divide-y divide-sv-border border-b border-sv-border">
           {filtered.map((project, idx) => {
-            const isActive = project.id === activeProject.id;
+            const isActive = activeProject?.id === project.id;
             return (
               <article
                 key={project.id}
@@ -249,7 +249,7 @@ export default function ProjectsPage() {
       {viewMode === "grid" && filtered.length > 0 && (
         <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-x-6 gap-y-9">
           {filtered.map((project) => {
-            const isActive = project.id === activeProject.id;
+            const isActive = activeProject?.id === project.id;
             return (
               <article key={project.id} className="group flex flex-col">
                 <button

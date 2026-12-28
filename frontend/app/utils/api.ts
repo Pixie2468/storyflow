@@ -17,6 +17,16 @@ export const API_BASE_URL = (
 
 const API_V1 = `${API_BASE_URL}/api/v1`;
 
+let _accessToken: string | null = null;
+
+export function setApiAccessToken(token: string | null) {
+  _accessToken = token;
+}
+
+function getAuthHeaders(): Record<string, string> {
+  return _accessToken ? { Authorization: `Bearer ${_accessToken}` } : {};
+}
+
 export class ApiError extends Error {
   status: number;
   code: string;
@@ -39,6 +49,7 @@ async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
       ...init,
       headers: {
         "Content-Type": "application/json",
+        ...getAuthHeaders(),
         ...(init?.headers ?? {}),
       },
     });
@@ -424,6 +435,7 @@ export async function streamEpisodeDraftApi(
       headers: {
         "Content-Type": "application/json",
         Accept: "text/event-stream",
+        ...getAuthHeaders(),
       },
       body: JSON.stringify({
         instructions: options.instructions,
@@ -899,4 +911,67 @@ export function mapBackendStoryToProject(
       videoResolution: "1080p",
     },
   };
+}
+
+// ---------------------------------------------------------------------------
+// Character Vault API (per signed-in email)
+// ---------------------------------------------------------------------------
+
+export interface BackendCharacter {
+  id: string;
+  story_id: string | null;
+  owner_email: string | null;
+  name: string;
+  source: "user_upload" | "ai_generated" | "ai_avatar";
+  description: string | null;
+  image_url: string | null;
+  voice_id: string | null;
+  avatar_provider_ref: string | null;
+  attributes: Record<string, unknown> | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export async function listCharactersApi(
+  storyId?: string,
+): Promise<BackendCharacter[]> {
+  const query = storyId ? `?story_id=${encodeURIComponent(storyId)}` : "";
+  return apiFetch<BackendCharacter[]>(`/characters${query}`);
+}
+
+export async function createCharacterApi(payload: {
+  name: string;
+  story_id?: string | null;
+  source: "user_upload" | "ai_generated" | "ai_avatar";
+  description?: string | null;
+  image_url?: string | null;
+  attributes?: Record<string, unknown> | null;
+}): Promise<BackendCharacter> {
+  return apiFetch<BackendCharacter>("/characters", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function updateCharacterApi(
+  id: string,
+  payload: {
+    name?: string;
+    story_id?: string | null;
+    source?: "user_upload" | "ai_generated" | "ai_avatar";
+    description?: string | null;
+    image_url?: string | null;
+    attributes?: Record<string, unknown> | null;
+  },
+): Promise<BackendCharacter> {
+  return apiFetch<BackendCharacter>(`/characters/${encodeURIComponent(id)}`, {
+    method: "PATCH",
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function deleteCharacterApi(id: string): Promise<void> {
+  return apiFetch<void>(`/characters/${encodeURIComponent(id)}`, {
+    method: "DELETE",
+  });
 }

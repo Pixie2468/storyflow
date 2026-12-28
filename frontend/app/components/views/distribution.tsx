@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { EmptyProjectState } from "~/components/empty-project-state";
 import { FrameArtwork } from "~/components/frame-artwork";
 import {
   IconArrowRight,
@@ -11,7 +12,7 @@ import {
 } from "~/components/icons";
 import { Modal } from "~/components/modal";
 import { useStoryVerse } from "~/context/storyverse-context";
-import type { PublishMode, SocialChannel, WeekDay } from "~/data/seed";
+import type { PublishMode, SocialChannel, StoryProject, WeekDay } from "~/data/seed";
 
 const WEEK_DAYS: WeekDay[] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 
@@ -42,8 +43,25 @@ const PUBLISH_MODES: {
 ];
 
 export default function DistributionCentre() {
+  const { activeProject } = useStoryVerse();
+  if (!activeProject) {
+    return (
+      <EmptyProjectState
+        eyebrow="05 · Release"
+        title="Nothing ready to release yet"
+        description="Create a story and finish your script and storyboard to publish or schedule weekly releases."
+      />
+    );
+  }
+  return <DistributionCentreInner activeProject={activeProject} />;
+}
+
+function DistributionCentreInner({
+  activeProject,
+}: {
+  activeProject: StoryProject;
+}) {
   const {
-    activeProject,
     channels,
     schedule,
     toggleChannelConnection,

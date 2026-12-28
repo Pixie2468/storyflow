@@ -8,6 +8,8 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from storyverse.config import settings
+from storyverse.core.auth import AuthenticatedUser, GuestLimitError
 from storyverse.core.exceptions import (
     DomainValidationError,
     InvalidStateTransitionError,
@@ -15,7 +17,7 @@ from storyverse.core.exceptions import (
 )
 from storyverse.integrations.llm.base import LLMProvider
 from storyverse.modules.jobs import service as jobs_service
-from storyverse.modules.jobs.models import JobType
+from storyverse.modules.jobs.models import GenerationJob, JobType
 from storyverse.modules.stories.models import Genre, Story, StoryFormat, StoryStatus
 from storyverse.modules.stories.prompts import (
     build_idea_generation_messages,
@@ -42,16 +44,34 @@ _BRIEF_EDITABLE_STATUSES = {
 }
 
 
+async def assert_guest_job_quota(db: AsyncSession, user: AuthenticatedUser) -> None:
+    """Protect LLM API credits by capping total AI jobs for anonymous guest sessions."""
+    if not user.is_anonymous:
+        return
+    stmt = select(func.count(GenerationJob.id)).where(GenerationJob.owner_id == user.sub)
+    count = int((await db.execute(stmt)).scalar_one())
+    if count >= settings.guest_max_jobs:
+        raise GuestLimitError(
+            f"Guest preview limit reached ({settings.guest_max_jobs} AI generations). "
+            "Sign in with Google to continue and save your work."
+        )
+
+
 async def generate_idea(
     db: AsyncSession,
     llm: LLMProvider,
     payload: StoryIdeaRequest,
+    *,
+    owner_id: str | None = None,
+    owner_email: str | None = None,
 ) -> StoryIdeaResponse:
     """Generate a story premise from a keyword and log a generation job."""
     job = await jobs_service.create_running_job(
         db,
         job_type=JobType.IDEA_GENERATION,
         provider=llm.provider_name,
+        owner_id=owner_id,
+        owner_email=owner_email,
         payload=payload.model_dump(mode="json"),
     )
     try:
@@ -87,6 +107,8 @@ async def enhance_prompt(
     payload: PromptEnhanceRequest,
     *,
     story: Story | None = None,
+    owner_id: str | None = None,
+    owner_email: str | None = None,
 ) -> PromptEnhanceResponse:
     """Enhance a rough user prompt, optionally persisting it onto an existing story."""
     job = await jobs_service.create_running_job(
@@ -94,6 +116,8 @@ async def enhance_prompt(
         job_type=JobType.PROMPT_ENHANCEMENT,
         provider=llm.provider_name,
         story_id=story.id if story else None,
+        owner_id=owner_id,
+        owner_email=owner_email,
         payload=payload.model_dump(mode="json"),
     )
     try:
@@ -135,9 +159,11 @@ async def enhance_story_prompt(
     story_id: uuid.UUID,
     *,
     override_prompt: str | None = None,
+    owner_id: str | None = None,
+    owner_email: str | None = None,
 ) -> PromptEnhanceResponse:
     """Enhance and persist the prompt on an existing Story record."""
-    story = await get_story(db, story_id)
+    story = await get_story(db, story_id, owner_id=owner_id)
     source_prompt = (override_prompt or story.user_prompt or story.seed_keyword or "").strip()
     if not source_prompt:
         raise DomainValidationError(
@@ -152,11 +178,34 @@ async def enhance_story_prompt(
         target_duration_seconds=story.target_duration_seconds,
         language=story.language,
     )
-    return await enhance_prompt(db, llm, payload, story=story)
+    return await enhance_prompt(
+        db,
+        llm,
+        payload,
+        story=story,
+        owner_id=owner_id,
+        owner_email=owner_email,
+    )
 
 
-async def create_story(db: AsyncSession, payload: StoryCreate) -> Story:
+async def create_story(
+    db: AsyncSession,
+    payload: StoryCreate,
+    *,
+    owner_id: str | None = None,
+    owner_email: str | None = None,
+    is_anonymous: bool = False,
+) -> Story:
     """Create a new story project in DRAFT status."""
+    if is_anonymous and owner_id is not None:
+        count_stmt = select(func.count(Story.id)).where(Story.owner_id == owner_id)
+        existing_count = int((await db.execute(count_stmt)).scalar_one())
+        if existing_count >= settings.guest_max_stories:
+            raise GuestLimitError(
+                f"Guest sessions can keep up to {settings.guest_max_stories} stories. "
+                "Link your Google account to save unlimited stories permanently."
+            )
+
     title = derive_story_title(
         explicit_title=payload.title,
         user_prompt=payload.user_prompt,
@@ -167,6 +216,8 @@ async def create_story(db: AsyncSession, payload: StoryCreate) -> Story:
     assert payload.target_duration_seconds is not None
     story = Story(
         title=title,
+        owner_id=owner_id,
+        owner_email=owner_email,
         seed_keyword=payload.seed_keyword.strip() if payload.seed_keyword else None,
         user_prompt=payload.user_prompt.strip() if payload.user_prompt else None,
         enhanced_prompt=payload.enhanced_prompt.strip() if payload.enhanced_prompt else None,
@@ -180,16 +231,23 @@ async def create_story(db: AsyncSession, payload: StoryCreate) -> Story:
     )
     db.add(story)
     await db.flush()
-    return await get_story(db, story.id)
+    return await get_story(db, story.id, owner_id=owner_id)
 
 
-async def get_story(db: AsyncSession, story_id: uuid.UUID) -> Story:
+async def get_story(
+    db: AsyncSession,
+    story_id: uuid.UUID,
+    *,
+    owner_id: str | None = None,
+) -> Story:
     """Fetch a single story with episode summaries preloaded."""
     stmt = (
         select(Story)
         .options(selectinload(Story.episodes))
         .where(Story.id == story_id)
     )
+    if owner_id is not None:
+        stmt = stmt.where(Story.owner_id == owner_id)
     story = (await db.execute(stmt)).scalar_one_or_none()
     if story is None:
         raise NotFoundError(f"Story '{story_id}' not found.")
@@ -204,9 +262,12 @@ async def list_stories(
     genre: Genre | None = None,
     status: StoryStatus | None = None,
     query: str | None = None,
+    owner_id: str | None = None,
 ) -> tuple[list[Story], int]:
     """Return a paginated list of stories matching optional filters."""
     filters = []
+    if owner_id is not None:
+        filters.append(Story.owner_id == owner_id)
     if genre is not None:
         filters.append(Story.genre == genre)
     if status is not None:
@@ -241,9 +302,11 @@ async def update_story(
     db: AsyncSession,
     story_id: uuid.UUID,
     payload: StoryUpdate,
+    *,
+    owner_id: str | None = None,
 ) -> Story:
     """Patch story brief fields while preserving format/episode invariants."""
-    story = await get_story(db, story_id)
+    story = await get_story(db, story_id, owner_id=owner_id)
     if story.status not in _BRIEF_EDITABLE_STATUSES:
         raise InvalidStateTransitionError(
             f"Cannot edit story brief while status is '{story.status.value}'."
@@ -277,8 +340,13 @@ async def update_story(
     return await get_story(db, story.id)
 
 
-async def delete_story(db: AsyncSession, story_id: uuid.UUID) -> None:
+async def delete_story(
+    db: AsyncSession,
+    story_id: uuid.UUID,
+    *,
+    owner_id: str | None = None,
+) -> None:
     """Delete a story and cascade its episodes and jobs."""
-    story = await get_story(db, story_id)
+    story = await get_story(db, story_id, owner_id=owner_id)
     await db.delete(story)
     await db.flush()

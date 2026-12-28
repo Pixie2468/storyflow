@@ -37,6 +37,8 @@ class Character(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     story_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("stories.id", ondelete="SET NULL"), index=True
     )
+    owner_id: Mapped[str | None] = mapped_column(String(128), index=True)
+    owner_email: Mapped[str | None] = mapped_column(String(320), index=True)
     name: Mapped[str] = mapped_column(String(120), nullable=False)
     source: Mapped[CharacterSource] = mapped_column(
         str_enum(CharacterSource), nullable=False, index=True

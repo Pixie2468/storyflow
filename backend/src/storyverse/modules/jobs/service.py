@@ -21,6 +21,8 @@ async def create_running_job(
     story_id: uuid.UUID | None = None,
     episode_id: uuid.UUID | None = None,
     production_id: uuid.UUID | None = None,
+    owner_id: str | None = None,
+    owner_email: str | None = None,
     payload: dict[str, Any] | None = None,
 ) -> GenerationJob:
     """Create and flush a job row in RUNNING state."""
@@ -32,6 +34,8 @@ async def create_running_job(
         story_id=story_id,
         episode_id=episode_id,
         production_id=production_id,
+        owner_id=owner_id,
+        owner_email=owner_email,
         payload=payload,
         started_at=datetime.now(UTC),
     )
@@ -70,9 +74,17 @@ async def fail_job(
     return job
 
 
-async def get_job(db: AsyncSession, job_id: uuid.UUID) -> GenerationJob:
+async def get_job(
+    db: AsyncSession,
+    job_id: uuid.UUID,
+    *,
+    owner_id: str | None = None,
+) -> GenerationJob:
     """Fetch a single generation job by ID or raise NotFoundError."""
-    job = await db.get(GenerationJob, job_id)
+    stmt = select(GenerationJob).where(GenerationJob.id == job_id)
+    if owner_id is not None:
+        stmt = stmt.where(GenerationJob.owner_id == owner_id)
+    job = (await db.execute(stmt)).scalar_one_or_none()
     if job is None:
         raise NotFoundError(f"Generation job '{job_id}' not found.")
     return job
@@ -87,9 +99,12 @@ async def list_jobs(
     episode_id: uuid.UUID | None = None,
     job_type: JobType | None = None,
     status: JobStatus | None = None,
+    owner_id: str | None = None,
 ) -> tuple[list[GenerationJob], int]:
     """Return a paginated list of generation jobs and total count."""
     filters = []
+    if owner_id is not None:
+        filters.append(GenerationJob.owner_id == owner_id)
     if story_id is not None:
         filters.append(GenerationJob.story_id == story_id)
     if episode_id is not None:

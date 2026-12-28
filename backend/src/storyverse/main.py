@@ -14,6 +14,7 @@ from storyverse.config import settings
 from storyverse.core.exceptions import register_exception_handlers
 from storyverse.core.logging import configure_logging
 from storyverse.db.session import create_tables, engine
+from storyverse.modules.characters.router import router as characters_router
 from storyverse.modules.jobs.router import router as jobs_router
 from storyverse.modules.scripts.router import router as scripts_router
 from storyverse.modules.stories.router import router as stories_router
@@ -44,12 +45,22 @@ def create_app() -> FastAPI:
     app.add_middleware(
         CORSMiddleware,
         allow_origins=settings.cors_origins,
+        allow_origin_regex=settings.cors_origin_regex or None,
         allow_credentials=True,
         allow_methods=["*"],
         allow_headers=["*"],
     )
 
     register_exception_handlers(app)
+
+    @app.get("/", tags=["Health"])
+    async def root() -> dict[str, str]:
+        return {
+            "status": "ok",
+            "service": settings.app_name,
+            "version": settings.app_version,
+            "docs": "/docs",
+        }
 
     @app.get("/health", tags=["Health"])
     async def health_check() -> dict[str, str]:
@@ -62,6 +73,7 @@ def create_app() -> FastAPI:
     api_prefix = settings.api_v1_prefix.rstrip("/")
     app.include_router(stories_router, prefix=api_prefix)
     app.include_router(scripts_router, prefix=api_prefix)
+    app.include_router(characters_router, prefix=api_prefix)
     app.include_router(jobs_router, prefix=api_prefix)
 
     return app

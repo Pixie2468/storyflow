@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { EmptyProjectState } from "~/components/empty-project-state";
 import {
   IconArrowRight,
   IconCheck,
@@ -11,6 +12,7 @@ import {
 } from "~/components/icons";
 import { Modal } from "~/components/modal";
 import { useStoryVerse } from "~/context/storyverse-context";
+import type { StoryProject } from "~/data/seed";
 import {
   approveEpisodeApi,
   approveOutlineApi,
@@ -54,9 +56,22 @@ function pad2(n: number) {
 }
 
 export default function ScriptStudio() {
+  const { activeProject } = useStoryVerse();
+  if (!activeProject) {
+    return (
+      <EmptyProjectState
+        eyebrow="02 · Script Studio"
+        title="No script selected"
+        description="Create a story brief first so Story Verse can generate your outline and stream episode scripts into Supabase."
+      />
+    );
+  }
+  return <ScriptStudioInner activeProject={activeProject} />;
+}
+
+function ScriptStudioInner({ activeProject }: { activeProject: StoryProject }) {
   const {
     projects,
-    activeProject,
     setActiveProjectId,
     refreshBackendProject,
     updateOutline,

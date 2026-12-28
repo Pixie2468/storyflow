@@ -129,10 +129,10 @@ export default function CharacterVault() {
     useState<StoryCharacter | null>(null);
 
   const scopedCharacters = useMemo(() => {
-    return scopeProjectOnly
+    return scopeProjectOnly && activeProject
       ? characters.filter((c) => c.projectId === activeProject.id)
       : characters;
-  }, [characters, scopeProjectOnly, activeProject.id]);
+  }, [characters, scopeProjectOnly, activeProject]);
 
   const counts = useMemo(() => {
     const ai = scopedCharacters.filter(
@@ -160,7 +160,7 @@ export default function CharacterVault() {
     setIsNew(true);
     setEditing({
       id: `char-${Date.now()}`,
-      projectId: activeProject.id,
+      projectId: activeProject?.id ?? "",
       initials: "NC",
       name: "",
       role: "SUPPORTING",
@@ -280,19 +280,21 @@ export default function CharacterVault() {
           ))}
         </div>
 
-        <button
-          type="button"
-          onClick={() => setScopeProjectOnly((v) => !v)}
-          className={`px-3.5 py-1.5 rounded-full border text-[12px] font-medium transition-colors cursor-pointer ${
-            scopeProjectOnly
-              ? "bg-sv-ink border-sv-ink text-white"
-              : "bg-sv-surface border-sv-border text-sv-text-secondary hover:border-sv-border-strong hover:text-sv-text"
-          }`}
-        >
-          {scopeProjectOnly
-            ? `Project only: ${activeProject.title}`
-            : `Filter to ${activeProject.title}`}
-        </button>
+        {activeProject && (
+          <button
+            type="button"
+            onClick={() => setScopeProjectOnly((v) => !v)}
+            className={`px-3.5 py-1.5 rounded-full border text-[12px] font-medium transition-colors cursor-pointer ${
+              scopeProjectOnly
+                ? "bg-sv-ink border-sv-ink text-white"
+                : "bg-sv-surface border-sv-border text-sv-text-secondary hover:border-sv-border-strong hover:text-sv-text"
+            }`}
+          >
+            {scopeProjectOnly
+              ? `Project only: ${activeProject.title}`
+              : `Filter to ${activeProject.title}`}
+          </button>
+        )}
       </div>
 
       {/* Casting Dossier Grid */}

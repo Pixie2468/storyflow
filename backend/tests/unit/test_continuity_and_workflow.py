@@ -493,15 +493,26 @@ class TestDraftWorkflowEndToEnd(unittest.IsolatedAsyncioTestCase):
         async def override_db():
             yield fake_db
 
+        from storyverse.core.auth import AuthenticatedUser, get_current_user
+
         app.dependency_overrides[get_db] = override_db
         app.dependency_overrides[get_llm_provider] = lambda: fake_llm
 
         transport = httpx.ASGITransport(app=app)
         async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
-            # 1. Health check
+            # 1. Health check (public)
             health = await client.get("/health")
             self.assertEqual(health.status_code, 200)
             self.assertEqual(health.json()["status"], "ok")
+
+            # 1b. Protected endpoints reject missing bearer token
+            unauth_res = await client.get("/api/v1/stories")
+            self.assertEqual(unauth_res.status_code, 401)
+
+            app.dependency_overrides[get_current_user] = lambda: AuthenticatedUser(
+                sub="test-user-1",
+                email="writer@example.com",
+            )
 
             # 2. Generate idea from keyword
             idea_res = await client.post(

@@ -1,5 +1,6 @@
 import type { Metadata, Viewport } from "next";
 import { AppShell } from "~/components/app-shell";
+import { AuthProvider } from "~/components/auth-provider";
 import { StoryVerseProvider } from "~/context/storyverse-context";
 import "./globals.css";
 
@@ -36,9 +37,11 @@ export default function RootLayout({
         />
       </head>
       <body className="bg-sv-bg text-sv-text min-h-dvh antialiased selection:bg-[#fbd7c8] selection:text-[#111110]">
-        <StoryVerseProvider>
-          <AppShell>{children}</AppShell>
-        </StoryVerseProvider>
+        <AuthProvider>
+          <StoryVerseProvider>
+            <AppShell>{children}</AppShell>
+          </StoryVerseProvider>
+        </AuthProvider>
       </body>
     </html>
   );

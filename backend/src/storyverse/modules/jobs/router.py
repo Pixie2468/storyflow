@@ -1,4 +1,4 @@
-"""FastAPI routes for inspecting generation jobs."""
+"""FastAPI routes for inspecting generation jobs (scoped per signed-in email)."""
 
 from __future__ import annotations
 
@@ -8,6 +8,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from storyverse.core.auth import CurrentUser
 from storyverse.core.pagination import PaginatedResponse
 from storyverse.db.session import get_db
 from storyverse.modules.jobs import service
@@ -19,6 +20,7 @@ router = APIRouter(prefix="/jobs", tags=["Jobs"])
 
 @router.get("", response_model=PaginatedResponse[JobResponse])
 async def list_jobs_endpoint(
+    user: CurrentUser,
     db: Annotated[AsyncSession, Depends(get_db)],
     page: Annotated[int, Query(ge=1)] = 1,
     page_size: Annotated[int, Query(ge=1, le=100)] = 20,
@@ -35,6 +37,7 @@ async def list_jobs_endpoint(
         episode_id=episode_id,
         job_type=job_type,
         status=status,
+        owner_id=user.sub,
     )
     return PaginatedResponse.create(
         items=[JobResponse.model_validate(row) for row in rows],
@@ -47,7 +50,8 @@ async def list_jobs_endpoint(
 @router.get("/{job_id}", response_model=JobResponse)
 async def get_job_endpoint(
     job_id: uuid.UUID,
+    user: CurrentUser,
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> JobResponse:
-    job = await service.get_job(db, job_id)
+    job = await service.get_job(db, job_id, owner_id=user.sub)
     return JobResponse.model_validate(job)
