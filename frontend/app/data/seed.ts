@@ -881,7 +881,8 @@ export const INITIAL_CHARACTERS: StoryCharacter[] = [
     role: "PROTAGONIST",
     description: "A curious cartographer with a map that changes the stars.",
     source: "ai-generated",
-    avatarColor: "#8b5cf6",
+    avatarColor: "#e14817",
+    imageUrl: "/media/cast-mira.jpg",
   },
   {
     id: "char-elian",
@@ -891,7 +892,8 @@ export const INITIAL_CHARACTERS: StoryCharacter[] = [
     role: "ALLY",
     description: "A quiet archivist who knows more than he reveals.",
     source: "uploaded",
-    avatarColor: "#2563eb",
+    avatarColor: "#2d5a7b",
+    imageUrl: "/media/cast-elian.jpg",
   },
   {
     id: "char-ash-king",
@@ -901,7 +903,8 @@ export const INITIAL_CHARACTERS: StoryCharacter[] = [
     role: "ANTAGONIST",
     description: "A ruler bound to the last surviving ember.",
     source: "ai-generated",
-    avatarColor: "#9333ea",
+    avatarColor: "#111110",
+    imageUrl: "/media/cast-ash-king.jpg",
   },
   {
     id: "char-pip",
@@ -911,7 +914,8 @@ export const INITIAL_CHARACTERS: StoryCharacter[] = [
     role: "COMPANION",
     description: "A tiny mechanical bird with a memory of its own.",
     source: "ai-generated",
-    avatarColor: "#2d2d37",
+    avatarColor: "#54534e",
+    imageUrl: "/media/cast-pip.jpg",
   },
   {
     id: "char-oracle",
@@ -921,7 +925,7 @@ export const INITIAL_CHARACTERS: StoryCharacter[] = [
     role: "SUPPORTING",
     description: "A keeper of forgotten histories and impossible futures.",
     source: "uploaded",
-    avatarColor: "#2d2d37",
+    avatarColor: "#8c5a32",
   },
   {
     id: "char-nara",
@@ -931,7 +935,7 @@ export const INITIAL_CHARACTERS: StoryCharacter[] = [
     role: "SUPPORTING",
     description: "A scout whose loyalties shift with the wind.",
     source: "ai-generated",
-    avatarColor: "#2d2d37",
+    avatarColor: "#2f5a44",
   },
   {
     id: "char-kai",
@@ -941,7 +945,8 @@ export const INITIAL_CHARACTERS: StoryCharacter[] = [
     role: "PROTAGONIST",
     description: "A calm deep-space relay engineer chasing an impossible voice.",
     source: "uploaded",
-    avatarColor: "#1d4ed8",
+    avatarColor: "#2d5a7b",
+    imageUrl: "/media/cast-kai.jpg",
   },
   {
     id: "char-aria",
@@ -951,7 +956,8 @@ export const INITIAL_CHARACTERS: StoryCharacter[] = [
     role: "AVATAR",
     description: "A curious rooftop inventor avatar built for no-face explainers.",
     source: "ai-generated",
-    avatarColor: "#6d28d9",
+    avatarColor: "#e14817",
+    imageUrl: "/media/cast-aria.jpg",
   },
 ];
 
@@ -962,7 +968,7 @@ export const INITIAL_CHANNELS: SocialChannel[] = [
     name: "YouTube",
     connected: true,
     handle: "@storyverse.studio",
-    color: "#8b5cf6",
+    color: "#c2362c",
   },
   {
     id: "instagram",
@@ -970,7 +976,7 @@ export const INITIAL_CHANNELS: SocialChannel[] = [
     name: "Instagram",
     connected: true,
     handle: "@storyverse.reels",
-    color: "#2563eb",
+    color: "#1a1916",
   },
   {
     id: "facebook",
@@ -978,7 +984,7 @@ export const INITIAL_CHANNELS: SocialChannel[] = [
     name: "Facebook",
     connected: false,
     handle: "",
-    color: "#3f3f4c",
+    color: "#2c4e86",
   },
 ];
 

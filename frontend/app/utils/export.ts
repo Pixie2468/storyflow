@@ -130,7 +130,7 @@ export function exportScriptFile(
   </style>
 </head>
 <body>
-  <button onclick="window.print()" style="margin-bottom:20px;padding:8px 16px;background:#7c3aed;color:#fff;border:none;border-radius:6px;cursor:pointer;">Save as PDF / Print</button>
+  <button onclick="window.print()" style="margin-bottom:20px;padding:8px 18px;background:#111110;color:#fff;border:none;border-radius:999px;cursor:pointer;font-family:system-ui,sans-serif;font-size:13px;">Save as PDF / Print</button>
   <h1>${project.title}</h1>
   <div class="meta">Episode ${String(episode.number).padStart(2, "0")} · ${episode.title} · ${project.genre} · ${project.language}</div>
   <pre>${text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")}</pre>
@@ -158,50 +158,55 @@ export function exportStoryboardSheet(
   const ctx = canvas.getContext("2d");
   if (!ctx) return;
 
-  ctx.fillStyle = "#111115";
+  ctx.fillStyle = "#fcfcfa";
   ctx.fillRect(0, 0, canvas.width, canvas.height);
 
-  ctx.fillStyle = "#f4f4f6";
-  ctx.font = "600 32px Georgia, serif";
-  ctx.fillText(`${project.title} — Storyboard`, pad, pad + 34);
+  ctx.fillStyle = "#111110";
+  ctx.font = "400 34px Georgia, serif";
+  ctx.fillText(`${project.title} — Contact Sheet`, pad, pad + 34);
 
-  ctx.fillStyle = "#a1a1aa";
-  ctx.font = "500 13px system-ui, sans-serif";
+  ctx.fillStyle = "#76746c";
+  ctx.font = "500 12px monospace";
   ctx.fillText(
     `${project.production.aspectRatio} · ${project.production.visualStyle.toUpperCase()} · ${String(frames.length).padStart(2, "0")} FRAMES`,
     pad,
     pad + 62,
   );
 
+  const palettes = [
+    { sky: "#e9dfd3", mid: "#7f695b", fg: "#261f1b", sun: "#faf3ea" },
+    { sky: "#dce2e6", mid: "#687b88", fg: "#182128", sun: "#f4f7f9" },
+    { sky: "#dfe5dc", mid: "#627362", fg: "#1c241c", sun: "#f3f6f1" },
+    { sky: "#ede6d6", mid: "#907b5d", fg: "#25201a", sun: "#fcf8f0" },
+  ];
+
   frames.forEach((frame, idx) => {
     const col = idx % cols;
     const row = Math.floor(idx / cols);
     const x = pad + col * (cardW + gap);
     const y = pad + headerH + row * (cardH + gap);
+    const p = palettes[Math.abs(frame.seedHue) % palettes.length];
 
-    ctx.fillStyle = "#18181f";
-    ctx.strokeStyle = "#2e2e39";
+    ctx.fillStyle = "#ffffff";
+    ctx.strokeStyle = "#e4e0d7";
     ctx.lineWidth = 2;
     ctx.beginPath();
-    ctx.roundRect(x, y, cardW, cardH, 14);
+    ctx.roundRect(x, y, cardW, cardH, 12);
     ctx.fill();
     ctx.stroke();
 
-    const grad = ctx.createLinearGradient(x + 12, y + 12, x + cardW - 12, y + 190);
-    grad.addColorStop(0, `hsl(${frame.seedHue}, 52%, 22%)`);
-    grad.addColorStop(1, `hsl(${(frame.seedHue + 35) % 360}, 45%, 10%)`);
-    ctx.fillStyle = grad;
+    ctx.fillStyle = p.sky;
     ctx.beginPath();
-    ctx.roundRect(x + 12, y + 12, cardW - 24, 184, 10);
+    ctx.roundRect(x + 12, y + 12, cardW - 24, 184, 8);
     ctx.fill();
 
-    // Stylized silhouette motif
-    ctx.fillStyle = "rgba(255,255,255,0.12)";
+    // Minimalist film-stock landscape motif
+    ctx.fillStyle = p.sun;
     ctx.beginPath();
-    ctx.arc(x + cardW * 0.68, y + 84, 34, 0, Math.PI * 2);
+    ctx.arc(x + cardW * 0.68, y + 84, 28, 0, Math.PI * 2);
     ctx.fill();
 
-    ctx.fillStyle = "rgba(15,15,20,0.65)";
+    ctx.fillStyle = p.mid;
     ctx.beginPath();
     ctx.moveTo(x + 12, y + 196);
     ctx.lineTo(x + 110, y + 128);
@@ -212,11 +217,21 @@ export function exportStoryboardSheet(
     ctx.closePath();
     ctx.fill();
 
-    ctx.fillStyle = "#f4f4f6";
-    ctx.font = "600 13px system-ui, sans-serif";
+    ctx.fillStyle = p.fg;
+    ctx.beginPath();
+    ctx.moveTo(x + 12, y + 196);
+    ctx.lineTo(x + 140, y + 150);
+    ctx.lineTo(x + 260, y + 180);
+    ctx.lineTo(x + cardW - 12, y + 148);
+    ctx.lineTo(x + cardW - 12, y + 196);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.fillStyle = "#1a1916";
+    ctx.font = "600 13px monospace";
     ctx.fillText(frame.title, x + 16, y + 228);
 
-    ctx.fillStyle = "#a1a1aa";
+    ctx.fillStyle = "#6e6a63";
     ctx.font = "400 13px system-ui, sans-serif";
     ctx.fillText(frame.shotType, x + 16, y + 252);
   });

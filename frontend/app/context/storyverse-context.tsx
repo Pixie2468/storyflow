@@ -1,3 +1,5 @@
+"use client";
+
 import {
   createContext,
   useCallback,
@@ -367,7 +369,18 @@ export function StoryVerseProvider({ children }: { children: ReactNode }) {
           setActiveProjectIdState(parsed.activeProjectId);
         }
         if (Array.isArray(parsed.characters)) {
-          setCharacters(parsed.characters);
+          const seedById = new Map(INITIAL_CHARACTERS.map((c) => [c.id, c]));
+          setCharacters(
+            parsed.characters.map((c) => {
+              const seed = seedById.get(c.id);
+              if (!seed) return c;
+              return {
+                ...c,
+                imageUrl: c.imageUrl || seed.imageUrl,
+                avatarColor: seed.avatarColor,
+              };
+            }),
+          );
         }
         if (Array.isArray(parsed.channels)) {
           setChannels(parsed.channels);

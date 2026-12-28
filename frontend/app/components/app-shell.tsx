@@ -1,311 +1,676 @@
-import { useState, type ReactNode } from "react";
-import { NavLink, Outlet } from "react-router";
+"use client";
+
+import { AnimatePresence, MotionConfig, motion } from "motion/react";
+import Link from "next/link";
+import { usePathname, useRouter } from "next/navigation";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { CommandPalette } from "~/components/command-palette";
 import {
   IconCheck,
   IconCheckCircle,
-  IconGrid,
-  IconLayers,
+  IconChevronDown,
   IconMenu,
+  IconPlus,
+  IconSearch,
   IconX,
 } from "~/components/icons";
 import { Modal } from "~/components/modal";
 import { useStoryVerse } from "~/context/storyverse-context";
 
-const WORKSPACE_LINKS = [
-  { num: "01", label: "Overview", to: "/" },
-  { num: "02", label: "Story Creation", to: "/story-creation" },
-  { num: "03", label: "Script Studio", to: "/script-studio" },
-  { num: "04", label: "Character Vault", to: "/character-vault" },
-  { num: "05", label: "Production Studio", to: "/production-studio" },
-  { num: "06", label: "Distribution Centre", to: "/distribution" },
+const PHASE_LINKS = [
+  { label: "Overview", href: "/" },
+  { label: "Brief", href: "/story-creation" },
+  { label: "Script", href: "/script-studio" },
+  { label: "Cast", href: "/character-vault" },
+  { label: "Board", href: "/production-studio" },
+  { label: "Release", href: "/distribution" },
 ];
 
 const LIBRARY_LINKS = [
-  { label: "My projects", to: "/projects", Icon: IconGrid },
-  { label: "Templates", to: "/templates", Icon: IconLayers },
+  { label: "My projects", href: "/projects" },
+  { label: "Templates", href: "/templates" },
 ];
 
-function SidebarContent({
-  onNavigate,
-  onOpenPlans,
-}: {
-  onNavigate?: () => void;
-  onOpenPlans: () => void;
-}) {
+function BrandWordmark() {
   return (
-    <div className="flex flex-col h-full bg-[#0d0d11] text-[#f4f4f6]">
-      {/* Brand */}
-      <div className="px-5 pt-5 pb-6 flex items-center gap-3">
-        <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-[#9366ff] to-[#6d28d9] flex items-center justify-center shrink-0 shadow-lg shadow-[#7c3aed]/25">
-          <span className="text-xs font-bold tracking-wider text-white">SV</span>
-        </div>
-        <div className="min-w-0">
-          <div className="text-[13px] font-semibold tracking-[0.12em] text-white leading-tight">
-            STORY VERSE
-          </div>
-          <div className="text-[10px] tracking-[0.12em] text-[#71717a] uppercase mt-0.5 leading-tight">
-            AI Story-to-Video
-          </div>
-        </div>
-      </div>
-
-      {/* Nav */}
-      <nav className="flex-1 px-3 overflow-y-auto">
-        <div className="px-3 mb-2 text-[10px] font-medium tracking-[0.14em] uppercase text-[#71717a]">
-          Workspace
-        </div>
-        <ul className="space-y-0.5">
-          {WORKSPACE_LINKS.map((item) => (
-            <li key={item.to}>
-              <NavLink
-                to={item.to}
-                end={item.to === "/"}
-                onClick={onNavigate}
-                className={({ isActive }) =>
-                  `flex items-center gap-3 px-3 py-2.5 rounded-lg text-[13.5px] transition-colors border ${
-                    isActive
-                      ? "bg-[#1e1e26] border-[#343440] text-white font-medium"
-                      : "border-transparent text-[#a1a1aa] hover:text-white hover:bg-[#16161d]"
-                  }`
-                }
-              >
-                <span className="text-[11px] font-mono text-[#71717a] w-5 shrink-0">
-                  {item.num}
-                </span>
-                <span className="truncate">{item.label}</span>
-              </NavLink>
-            </li>
-          ))}
-        </ul>
-
-        <div className="px-3 mt-7 mb-2 text-[10px] font-medium tracking-[0.14em] uppercase text-[#71717a]">
-          Library
-        </div>
-        <ul className="space-y-0.5">
-          {LIBRARY_LINKS.map(({ label, to, Icon }) => (
-            <li key={to}>
-              <NavLink
-                to={to}
-                onClick={onNavigate}
-                className={({ isActive }) =>
-                  `flex items-center gap-3 px-3 py-2.5 rounded-lg text-[13.5px] transition-colors border ${
-                    isActive
-                      ? "bg-[#1e1e26] border-[#343440] text-white font-medium"
-                      : "border-transparent text-[#a1a1aa] hover:text-white hover:bg-[#16161d]"
-                  }`
-                }
-              >
-                <Icon className="w-4 h-4 text-[#8b8b98] shrink-0" />
-                <span className="truncate">{label}</span>
-              </NavLink>
-            </li>
-          ))}
-        </ul>
-      </nav>
-
-      {/* Upgrade Card */}
-      <div className="px-4 pt-4">
-        <div className="rounded-xl border border-[#2a2a33] bg-[#141419] p-4">
-          <div className="text-[13px] font-semibold text-white">
-            Create without limits
-          </div>
-          <p className="text-[11.5px] leading-relaxed text-[#8b8b98] mt-1">
-            More generations, longer videos and team workflows.
-          </p>
-          <button
-            type="button"
-            onClick={onOpenPlans}
-            className="mt-3 w-full py-2 px-3 rounded-lg border border-[#3a3a46] bg-[#1c1c23] hover:bg-[#25252f] text-[12px] font-medium text-white transition-colors cursor-pointer"
-          >
-            Explore plans
-          </button>
-        </div>
-      </div>
-
-      {/* User Footer */}
-      <div className="mt-4 px-4 py-4 border-t border-[#22222a] flex items-center gap-3">
-        <div className="w-9 h-9 rounded-full bg-gradient-to-br from-[#8b5cf6] to-[#6d28d9] flex items-center justify-center text-[11px] font-bold text-white shrink-0">
-          AP
-        </div>
-        <div className="min-w-0">
-          <div className="text-[13px] font-semibold text-white leading-tight truncate">
-            Aditya
-          </div>
-          <div className="text-[11.5px] text-[#71717a] leading-tight mt-0.5 truncate">
-            Free workspace
-          </div>
-        </div>
-      </div>
-    </div>
+    <span className="inline-flex items-center gap-2 select-none">
+      <svg
+        viewBox="0 0 24 24"
+        className="size-5 text-sv-ink shrink-0"
+        fill="none"
+        aria-hidden="true"
+      >
+        <rect
+          x="2.5"
+          y="4.5"
+          width="19"
+          height="15"
+          rx="2.5"
+          stroke="currentColor"
+          strokeWidth="1.7"
+        />
+        <line
+          x1="2.5"
+          y1="9"
+          x2="21.5"
+          y2="9"
+          stroke="currentColor"
+          strokeWidth="1.5"
+        />
+        <circle cx="17.5" cy="14.5" r="2.2" fill="#e14817" />
+        <line
+          x1="6"
+          y1="13"
+          x2="12"
+          y2="13"
+          stroke="currentColor"
+          strokeWidth="1.5"
+          strokeLinecap="round"
+        />
+        <line
+          x1="6"
+          y1="16"
+          x2="10"
+          y2="16"
+          stroke="currentColor"
+          strokeWidth="1.5"
+          strokeLinecap="round"
+        />
+      </svg>
+      <span className="font-editorial text-[1.15rem] font-medium tracking-[-0.02em] text-sv-text leading-none">
+        Story Verse
+      </span>
+    </span>
   );
 }
 
-export default function AppShell() {
-  const [mobileOpen, setMobileOpen] = useState(false);
+export function AppShell({ children }: { children: ReactNode }) {
+  const {
+    projects,
+    activeProject,
+    setActiveProjectId,
+    backendConnected,
+    toast,
+    dismissToast,
+    notify,
+  } = useStoryVerse();
+  const pathname = usePathname();
+  const router = useRouter();
+
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const [switcherOpen, setSwitcherOpen] = useState(false);
+  const [profileOpen, setProfileOpen] = useState(false);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [plansOpen, setPlansOpen] = useState(false);
-  const { toast, dismissToast, notify } = useStoryVerse();
+
+  const switcherRef = useRef<HTMLDivElement>(null);
+  const profileRef = useRef<HTMLDivElement>(null);
+
+  const isStudioFullBleed = pathname === "/script-studio";
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setPaletteOpen((v) => !v);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
+  useEffect(() => {
+    const onClickOutside = (e: MouseEvent) => {
+      if (
+        switcherRef.current &&
+        !switcherRef.current.contains(e.target as Node)
+      ) {
+        setSwitcherOpen(false);
+      }
+      if (
+        profileRef.current &&
+        !profileRef.current.contains(e.target as Node)
+      ) {
+        setProfileOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", onClickOutside);
+    return () => document.removeEventListener("mousedown", onClickOutside);
+  }, []);
+
+  useEffect(() => {
+    setMobileMenuOpen(false);
+    setSwitcherOpen(false);
+    setProfileOpen(false);
+  }, [pathname]);
 
   return (
-    <div className="min-h-screen flex bg-[#111115] text-[#f4f4f6]">
-      {/* Desktop Sidebar */}
-      <aside className="hidden lg:block w-[248px] shrink-0 border-r border-[#22222a] sticky top-0 h-screen">
-        <SidebarContent onOpenPlans={() => setPlansOpen(true)} />
-      </aside>
+    <MotionConfig reducedMotion="user">
+      <div className="min-h-dvh flex flex-col bg-sv-bg text-sv-text">
+        {/* Slim Top Studio Bar */}
+        <header className="sticky top-0 z-30 h-14 border-b border-sv-border bg-sv-bg">
+          <div className="h-full max-w-[1440px] mx-auto px-4 sm:px-6 flex items-center justify-between gap-3">
+            {/* Left: Brand + Active Project Switcher */}
+            <div className="flex items-center gap-3 min-w-0">
+              <Link
+                href="/"
+                className="shrink-0 rounded-md focus-visible:outline-offset-4"
+                aria-label="Story Verse home"
+              >
+                <BrandWordmark />
+              </Link>
 
-      {/* Mobile Drawer */}
-      {mobileOpen && (
-        <div className="fixed inset-0 z-50 lg:hidden flex">
-          <div
-            className="fixed inset-0 bg-black/70"
-            onClick={() => setMobileOpen(false)}
-          />
-          <aside className="relative z-10 w-[264px] max-w-[85vw] h-full border-r border-[#2a2a33]">
-            <button
-              type="button"
-              onClick={() => setMobileOpen(false)}
-              className="absolute top-4 right-3 p-2 rounded-lg text-[#a1a1aa] hover:text-white hover:bg-[#1e1e26] cursor-pointer"
-              aria-label="Close navigation"
-            >
-              <IconX className="w-4 h-4" />
-            </button>
-            <SidebarContent
-              onNavigate={() => setMobileOpen(false)}
-              onOpenPlans={() => {
-                setMobileOpen(false);
-                setPlansOpen(true);
-              }}
-            />
-          </aside>
-        </div>
-      )}
+              <span className="hidden sm:inline text-sv-border-strong select-none">
+                /
+              </span>
 
-      {/* Main Content */}
-      <div className="flex-1 min-w-0 flex flex-col min-h-screen">
-        {/* Mobile Header */}
-        <header className="lg:hidden sticky top-0 z-30 flex items-center justify-between px-4 h-14 bg-[#0d0d11]/95 backdrop-blur border-b border-[#22222a]">
-          <div className="flex items-center gap-2.5">
-            <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-[#9366ff] to-[#6d28d9] flex items-center justify-center text-[11px] font-bold text-white">
-              SV
+              {/* Project Switcher Dropdown */}
+              <div ref={switcherRef} className="relative hidden sm:block min-w-0">
+                <button
+                  type="button"
+                  onClick={() => setSwitcherOpen((v) => !v)}
+                  aria-expanded={switcherOpen}
+                  className="flex items-center gap-2 max-w-[210px] px-2 py-1 rounded-full hover:bg-sv-surface-subtle transition-colors text-[13px] font-medium text-sv-text cursor-pointer"
+                >
+                  <span
+                    className="size-1.5 rounded-full bg-sv-accent shrink-0"
+                    aria-hidden="true"
+                  />
+                  <span className="truncate">{activeProject.title}</span>
+                  <IconChevronDown className="size-3.5 text-sv-text-muted shrink-0" />
+                </button>
+
+                <AnimatePresence>
+                  {switcherOpen && (
+                    <motion.div
+                      initial={{ opacity: 0, y: -4, scale: 0.98 }}
+                      animate={{ opacity: 1, y: 0, scale: 1 }}
+                      exit={{ opacity: 0, y: -4, scale: 0.98 }}
+                      transition={{ duration: 0.14, ease: "easeOut" }}
+                      className="absolute left-0 top-full mt-2 w-72 rounded-xl bg-sv-surface border border-sv-border-strong shadow-xl shadow-[#111110]/10 py-1.5 z-40"
+                    >
+                      <div className="px-3.5 py-1.5 sv-mono-label text-[10px]">
+                        Active projects ({projects.length})
+                      </div>
+                      <div className="max-h-64 overflow-y-auto">
+                        {projects.map((p) => {
+                          const active = p.id === activeProject.id;
+                          return (
+                            <button
+                              key={p.id}
+                              type="button"
+                              onClick={() => {
+                                setActiveProjectId(p.id);
+                                setSwitcherOpen(false);
+                                notify(`Switched to "${p.title}"`);
+                              }}
+                              className="w-full flex items-center justify-between gap-2 px-3.5 py-2 text-left hover:bg-sv-surface-subtle transition-colors cursor-pointer"
+                            >
+                              <div className="min-w-0">
+                                <div className="text-[13px] font-medium text-sv-text truncate">
+                                  {p.title}
+                                </div>
+                                <div className="text-[11px] font-mono text-sv-text-muted truncate">
+                                  {p.genre} · {p.progress}%
+                                </div>
+                              </div>
+                              {active && (
+                                <IconCheck className="size-3.5 text-sv-accent shrink-0" />
+                              )}
+                            </button>
+                          );
+                        })}
+                      </div>
+                      <div className="mt-1 pt-1 border-t border-sv-border px-2">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSwitcherOpen(false);
+                            router.push("/story-creation");
+                          }}
+                          className="w-full flex items-center gap-2 px-2 py-2 rounded-lg text-[12.5px] font-medium text-sv-text hover:bg-sv-surface-subtle cursor-pointer"
+                        >
+                          <IconPlus className="size-3.5 text-sv-accent" />
+                          <span>New story brief</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSwitcherOpen(false);
+                            router.push("/projects");
+                          }}
+                          className="w-full text-left px-2 py-1.5 rounded-lg text-[12px] text-sv-text-secondary hover:bg-sv-surface-subtle cursor-pointer"
+                        >
+                          View all projects →
+                        </button>
+                      </div>
+                    </motion.div>
+                  )}
+                </AnimatePresence>
+              </div>
             </div>
-            <span className="text-xs font-semibold tracking-[0.12em]">
-              STORY VERSE
-            </span>
+
+            {/* Center: Segmented Phase Dock with Shared-Element Motion Pill */}
+            <nav
+              aria-label="Studio phases"
+              className="hidden lg:flex items-center p-1 rounded-full bg-sv-surface-subtle border border-sv-border"
+            >
+              {PHASE_LINKS.map((item) => {
+                const isActive =
+                  item.href === "/"
+                    ? pathname === "/"
+                    : pathname.startsWith(item.href);
+                return (
+                  <Link
+                    key={item.href}
+                    href={item.href}
+                    className={`relative px-3.5 py-1 rounded-full text-[12.5px] font-medium transition-colors whitespace-nowrap ${
+                      isActive
+                        ? "text-sv-text"
+                        : "text-sv-text-secondary hover:text-sv-text"
+                    }`}
+                  >
+                    {isActive && (
+                      <motion.span
+                        layoutId="sv-phase-active-pill"
+                        transition={{
+                          type: "spring",
+                          stiffness: 480,
+                          damping: 36,
+                        }}
+                        className="absolute inset-0 rounded-full bg-sv-surface shadow-[0_1px_2px_rgba(17,17,16,0.08)]"
+                        aria-hidden="true"
+                      />
+                    )}
+                    <span className="relative z-10">{item.label}</span>
+                  </Link>
+                );
+              })}
+            </nav>
+
+            {/* Right: Command Search, Library links, Avatar */}
+            <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+              <div className="hidden xl:flex items-center gap-1 mr-1">
+                {LIBRARY_LINKS.map((item) => {
+                  const isActive = pathname.startsWith(item.href);
+                  return (
+                    <Link
+                      key={item.href}
+                      href={item.href}
+                      className={`px-2.5 py-1 rounded-full text-[12.5px] transition-colors ${
+                        isActive
+                          ? "text-sv-text font-medium"
+                          : "text-sv-text-muted hover:text-sv-text"
+                      }`}
+                    >
+                      {item.label}
+                    </Link>
+                  );
+                })}
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setPaletteOpen(true)}
+                className="flex items-center gap-2 px-2.5 sm:px-3 py-1.5 rounded-full border border-sv-border bg-sv-surface hover:border-sv-border-strong text-[12px] text-sv-text-muted hover:text-sv-text transition-colors cursor-pointer"
+                aria-label="Open command palette"
+              >
+                <IconSearch className="size-3.5 shrink-0" />
+                <span className="hidden sm:inline">Search</span>
+                <kbd className="hidden md:inline font-mono text-[10px] px-1 rounded bg-sv-surface-subtle text-sv-text-muted">
+                  ⌘K
+                </kbd>
+              </button>
+
+              {/* User / Workspace menu */}
+              <div ref={profileRef} className="relative hidden sm:block">
+                <button
+                  type="button"
+                  onClick={() => setProfileOpen((v) => !v)}
+                  aria-label="Workspace menu"
+                  aria-expanded={profileOpen}
+                  className="size-8 rounded-full bg-sv-ink text-white text-[11px] font-semibold flex items-center justify-center hover:bg-sv-ink-hover transition-colors cursor-pointer"
+                >
+                  AP
+                </button>
+
+                <AnimatePresence>
+                  {profileOpen && (
+                    <motion.div
+                      initial={{ opacity: 0, y: -4, scale: 0.98 }}
+                      animate={{ opacity: 1, y: 0, scale: 1 }}
+                      exit={{ opacity: 0, y: -4, scale: 0.98 }}
+                      transition={{ duration: 0.14, ease: "easeOut" }}
+                      className="absolute right-0 top-full mt-2 w-60 rounded-xl bg-sv-surface border border-sv-border-strong shadow-xl shadow-[#111110]/10 p-3 z-40"
+                    >
+                      <div className="pb-2.5 border-b border-sv-border">
+                        <div className="text-[13px] font-semibold text-sv-text">
+                          Aditya
+                        </div>
+                        <div className="text-[11.5px] text-sv-text-muted">
+                          Free workspace
+                        </div>
+                        {backendConnected !== null && (
+                          <div className="mt-2 flex items-center gap-1.5 text-[11px] font-mono text-sv-text-muted">
+                            <span
+                              className={`size-1.5 rounded-full ${
+                                backendConnected ? "bg-[#16a34a]" : "bg-[#a8a29e]"
+                              }`}
+                            />
+                            <span>
+                              {backendConnected ? "API connected" : "Local mode"}
+                            </span>
+                          </div>
+                        )}
+                      </div>
+                      <div className="pt-2 space-y-0.5">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setProfileOpen(false);
+                            router.push("/projects");
+                          }}
+                          className="w-full text-left px-2.5 py-1.5 rounded-lg text-[13px] text-sv-text-secondary hover:text-sv-text hover:bg-sv-surface-subtle cursor-pointer"
+                        >
+                          My projects
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setProfileOpen(false);
+                            router.push("/templates");
+                          }}
+                          className="w-full text-left px-2.5 py-1.5 rounded-lg text-[13px] text-sv-text-secondary hover:text-sv-text hover:bg-sv-surface-subtle cursor-pointer"
+                        >
+                          Templates
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setProfileOpen(false);
+                            setPlansOpen(true);
+                          }}
+                          className="w-full text-left px-2.5 py-1.5 rounded-lg text-[13px] font-medium text-sv-accent hover:bg-sv-accent-soft cursor-pointer"
+                        >
+                          Compare plans
+                        </button>
+                      </div>
+                    </motion.div>
+                  )}
+                </AnimatePresence>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setMobileMenuOpen(true)}
+                className="lg:hidden p-2 -mr-1 rounded-full text-sv-text-secondary hover:text-sv-text hover:bg-sv-surface-subtle cursor-pointer"
+                aria-label="Open menu"
+              >
+                <IconMenu className="size-5" />
+              </button>
+            </div>
           </div>
-          <button
-            type="button"
-            onClick={() => setMobileOpen(true)}
-            className="p-2 rounded-lg text-[#a1a1aa] hover:text-white hover:bg-[#1c1c23] cursor-pointer"
-            aria-label="Open navigation"
-          >
-            <IconMenu className="w-5 h-5" />
-          </button>
         </header>
 
-        <main className="flex-1 w-full max-w-[1160px] mx-auto px-5 sm:px-8 lg:px-10 pt-7 lg:pt-8 pb-6 flex flex-col">
-          <div className="flex-1">
-            <Outlet />
-          </div>
+        {/* Mobile Drawer */}
+        <AnimatePresence>
+          {mobileMenuOpen && (
+            <div className="fixed inset-0 z-40 lg:hidden flex justify-end">
+              <motion.div
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                exit={{ opacity: 0 }}
+                transition={{ duration: 0.16 }}
+                className="fixed inset-0 bg-[#111110]/30"
+                onClick={() => setMobileMenuOpen(false)}
+              />
+              <motion.aside
+                initial={{ x: "100%" }}
+                animate={{ x: 0 }}
+                exit={{ x: "100%" }}
+                transition={{ type: "spring", stiffness: 420, damping: 38 }}
+                className="relative z-10 w-[280px] max-w-[88vw] h-full bg-sv-surface border-l border-sv-border flex flex-col p-5"
+              >
+                <div className="flex items-center justify-between pb-4 border-b border-sv-border">
+                  <BrandWordmark />
+                  <button
+                    type="button"
+                    onClick={() => setMobileMenuOpen(false)}
+                    className="p-1.5 rounded-full text-sv-text-muted hover:text-sv-text hover:bg-sv-surface-subtle cursor-pointer"
+                    aria-label="Close menu"
+                  >
+                    <IconX className="size-4" />
+                  </button>
+                </div>
+                <nav
+                  className="flex-1 py-4 space-y-1 overflow-y-auto"
+                  aria-label="Mobile navigation"
+                >
+                  <div className="sv-mono-label text-[10px] px-2 pb-1.5">
+                    Phases
+                  </div>
+                  {PHASE_LINKS.map((item) => {
+                    const isActive =
+                      item.href === "/"
+                        ? pathname === "/"
+                        : pathname.startsWith(item.href);
+                    return (
+                      <Link
+                        key={item.href}
+                        href={item.href}
+                        className={`block px-3 py-2.5 rounded-lg text-[14px] ${
+                          isActive
+                            ? "bg-sv-surface-subtle text-sv-text font-medium"
+                            : "text-sv-text-secondary"
+                        }`}
+                      >
+                        {item.label}
+                      </Link>
+                    );
+                  })}
+                  <div className="sv-mono-label text-[10px] px-2 pt-5 pb-1.5">
+                    Library
+                  </div>
+                  {LIBRARY_LINKS.map((item) => {
+                    const isActive = pathname.startsWith(item.href);
+                    return (
+                      <Link
+                        key={item.href}
+                        href={item.href}
+                        className={`block px-3 py-2.5 rounded-lg text-[14px] ${
+                          isActive
+                            ? "bg-sv-surface-subtle text-sv-text font-medium"
+                            : "text-sv-text-secondary"
+                        }`}
+                      >
+                        {item.label}
+                      </Link>
+                    );
+                  })}
+                </nav>
+                <div className="pt-4 border-t border-sv-border flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <div className="size-8 rounded-full bg-sv-ink text-white text-[11px] font-semibold flex items-center justify-center shrink-0">
+                      AP
+                    </div>
+                    <div className="min-w-0">
+                      <div className="text-[13px] font-medium truncate">
+                        Aditya
+                      </div>
+                      <div className="text-[11px] text-sv-text-muted">
+                        Free plan
+                      </div>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMobileMenuOpen(false);
+                      setPlansOpen(true);
+                    }}
+                    className="text-[12px] font-medium text-sv-accent cursor-pointer"
+                  >
+                    Plans
+                  </button>
+                </div>
+              </motion.aside>
+            </div>
+          )}
+        </AnimatePresence>
 
-          <footer className="mt-10 pt-5 border-t border-[#22222a] flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2 text-[11.5px] text-[#71717a]">
-            <span>Made for stories that deserve to be seen.</span>
-            <span className="tracking-[0.12em] uppercase text-[10.5px]">
-              STORY VERSE · WORKSPACE
-            </span>
-          </footer>
-        </main>
+        {/* Main Content with Subtle Motion Route Transition */}
+        {isStudioFullBleed ? (
+          <main className="flex-1 flex flex-col min-h-0">{children}</main>
+        ) : (
+          <main className="flex-1 w-full max-w-[1320px] mx-auto px-5 sm:px-8 lg:px-10 pt-8 lg:pt-10 pb-8 flex flex-col">
+            <motion.div
+              key={pathname}
+              initial={{ opacity: 0, y: 6 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+              className="flex-1"
+            >
+              {children}
+            </motion.div>
+            <footer className="mt-16 pt-6 border-t border-sv-border flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2 text-[12px] text-sv-text-muted">
+              <span className="font-editorial italic text-[14px] text-sv-text-secondary">
+                Story Verse — from first spark to screening room.
+              </span>
+              <span className="font-mono text-[11px] tabular-nums">
+                {backendConnected ? "API LIVE" : "LOCAL WORKSPACE"} · Press ⌘K
+                to jump
+              </span>
+            </footer>
+          </main>
+        )}
+
+        {/* Command Palette */}
+        <CommandPalette
+          open={paletteOpen}
+          onClose={() => setPaletteOpen(false)}
+        />
+
+        {/* Global Toast */}
+        <AnimatePresence>
+          {toast && (
+            <motion.div
+              key={toast.id}
+              initial={{ opacity: 0, y: 12, scale: 0.96 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: 8, scale: 0.96 }}
+              transition={{ duration: 0.18, ease: "easeOut" }}
+              className="fixed bottom-5 right-5 z-40 max-w-sm pb-[env(safe-area-inset-bottom)] pr-[env(safe-area-inset-right)]"
+              role="status"
+              aria-live="polite"
+            >
+              <div className="flex items-center gap-2.5 px-4 py-2.5 rounded-full border border-sv-border-strong bg-sv-ink text-white shadow-lg shadow-[#111110]/20 text-[13px]">
+                <IconCheckCircle
+                  className={`size-4 shrink-0 ${
+                    toast.tone === "success"
+                      ? "text-[#4ade80]"
+                      : "text-[#fb923c]"
+                  }`}
+                />
+                <span className="flex-1 leading-snug">{toast.text}</span>
+                <button
+                  type="button"
+                  onClick={dismissToast}
+                  className="text-white/60 hover:text-white cursor-pointer p-0.5 rounded-full"
+                  aria-label="Dismiss notification"
+                >
+                  <IconX className="size-3.5" />
+                </button>
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
+
+        {/* Plans Modal */}
+        <Modal
+          open={plansOpen}
+          onClose={() => setPlansOpen(false)}
+          eyebrow="Workspace billing"
+          title="Choose your studio tier"
+          subtitle="Scale from solo short films to multi-episode production pipelines."
+          maxWidthClass="max-w-2xl"
+        >
+          <div className="grid sm:grid-cols-2 gap-4">
+            <div className="p-5 rounded-xl border border-sv-border bg-sv-surface-subtle flex flex-col">
+              <div className="sv-mono-label text-[10px]">Current</div>
+              <h3 className="font-editorial text-2xl text-sv-text mt-1">
+                Free workspace
+              </h3>
+              <div className="text-3xl font-editorial text-sv-text mt-3 tabular-nums">
+                $0{" "}
+                <span className="text-xs font-sans text-sv-text-muted">
+                  / month
+                </span>
+              </div>
+              <ul className="mt-4 space-y-2 text-[13px] text-sv-text-secondary flex-1">
+                <li className="flex items-start gap-2">
+                  <IconCheck className="size-4 text-sv-success shrink-0 mt-0.5" />
+                  <span>Up to 4 active projects</span>
+                </li>
+                <li className="flex items-start gap-2">
+                  <IconCheck className="size-4 text-sv-success shrink-0 mt-0.5" />
+                  <span>Screenplay Studio &amp; PDF/TXT/DOCX export</span>
+                </li>
+                <li className="flex items-start gap-2">
+                  <IconCheck className="size-4 text-sv-success shrink-0 mt-0.5" />
+                  <span>Storyboard contact sheets</span>
+                </li>
+              </ul>
+              <button
+                type="button"
+                disabled
+                className="mt-5 w-full py-2 rounded-full border border-sv-border bg-sv-surface text-xs font-medium text-sv-text-muted"
+              >
+                Active plan
+              </button>
+            </div>
+
+            <div className="p-5 rounded-xl border border-sv-ink bg-sv-surface flex flex-col">
+              <div className="inline-flex self-start items-center gap-1.5 px-2 py-0.5 rounded-full bg-sv-accent-soft text-[10.5px] font-mono font-medium text-sv-accent">
+                Recommended
+              </div>
+              <h3 className="font-editorial text-2xl text-sv-text mt-2">
+                Creator Studio
+              </h3>
+              <div className="text-3xl font-editorial text-sv-text mt-3 tabular-nums">
+                $24{" "}
+                <span className="text-xs font-sans text-sv-text-muted">
+                  / month
+                </span>
+              </div>
+              <ul className="mt-4 space-y-2 text-[13px] text-sv-text-secondary flex-1">
+                <li className="flex items-start gap-2">
+                  <IconCheck className="size-4 text-sv-accent shrink-0 mt-0.5" />
+                  <span>Unlimited episodes &amp; longer renders</span>
+                </li>
+                <li className="flex items-start gap-2">
+                  <IconCheck className="size-4 text-sv-accent shrink-0 mt-0.5" />
+                  <span>Priority voice &amp; lip-sync queue</span>
+                </li>
+                <li className="flex items-start gap-2">
+                  <IconCheck className="size-4 text-sv-accent shrink-0 mt-0.5" />
+                  <span>Direct YouTube, IG &amp; FB scheduling</span>
+                </li>
+              </ul>
+              <button
+                type="button"
+                onClick={() => {
+                  setPlansOpen(false);
+                  notify("Creator Studio preview enabled (no charge in demo)");
+                }}
+                className="sv-btn-primary mt-5 w-full"
+              >
+                Start free trial
+              </button>
+            </div>
+          </div>
+        </Modal>
       </div>
-
-      {/* Global Toast */}
-      {toast && (
-        <div className="fixed bottom-5 right-5 z-50 max-w-sm">
-          <div className="flex items-center gap-3 px-4 py-3 rounded-xl border border-[#3a3a46] bg-[#191922] shadow-2xl shadow-black/50 text-sm text-[#f4f4f6]">
-            <IconCheckCircle
-              className={`w-4 h-4 shrink-0 ${
-                toast.tone === "success" ? "text-[#34d399]" : "text-[#9366ff]"
-              }`}
-            />
-            <span className="flex-1">{toast.text}</span>
-            <button
-              type="button"
-              onClick={dismissToast}
-              className="text-[#71717a] hover:text-white cursor-pointer"
-              aria-label="Dismiss notification"
-            >
-              <IconX className="w-3.5 h-3.5" />
-            </button>
-          </div>
-        </div>
-      )}
-
-      {/* Plans Modal */}
-      <Modal
-        open={plansOpen}
-        onClose={() => setPlansOpen(false)}
-        eyebrow="WORKSPACE BILLING"
-        title="Create without limits"
-        subtitle="Scale from solo short stories to multi-episode studio production."
-        maxWidthClass="max-w-2xl"
-      >
-        <div className="grid sm:grid-cols-2 gap-4">
-          <div className="sv-card-inner p-5 flex flex-col">
-            <div className="sv-eyebrow">Current plan</div>
-            <h3 className="font-editorial text-2xl mt-1">Free workspace</h3>
-            <div className="text-2xl font-semibold mt-3">
-              $0 <span className="text-xs font-normal text-[#71717a]">/ month</span>
-            </div>
-            <ul className="mt-4 space-y-2.5 text-sm text-[#a1a1aa] flex-1">
-              <li className="flex items-center gap-2">
-                <IconCheck className="w-4 h-4 text-[#34d399]" /> Up to 4 active projects
-              </li>
-              <li className="flex items-center gap-2">
-                <IconCheck className="w-4 h-4 text-[#34d399]" /> Script Studio & PDF/TXT/DOCX export
-              </li>
-              <li className="flex items-center gap-2">
-                <IconCheck className="w-4 h-4 text-[#34d399]" /> 720p/1080p storyboard drafts
-              </li>
-            </ul>
-            <button
-              type="button"
-              disabled
-              className="mt-5 w-full py-2.5 rounded-lg border border-[#2a2a33] text-xs font-medium text-[#71717a]"
-            >
-              Active plan
-            </button>
-          </div>
-
-          <div className="rounded-xl border border-[#7c3aed]/70 bg-gradient-to-b from-[#231938] to-[#14141b] p-5 flex flex-col">
-            <div className="text-[10px] font-semibold tracking-[0.12em] uppercase text-[#c4b5fd]">
-              Recommended
-            </div>
-            <h3 className="font-editorial text-2xl mt-1">Creator Studio</h3>
-            <div className="text-2xl font-semibold mt-3">
-              $24 <span className="text-xs font-normal text-[#a1a1aa]">/ month</span>
-            </div>
-            <ul className="mt-4 space-y-2.5 text-sm text-[#d4d4dc] flex-1">
-              <li className="flex items-center gap-2">
-                <IconCheck className="w-4 h-4 text-[#9366ff]" /> Unlimited episodes & longer renders
-              </li>
-              <li className="flex items-center gap-2">
-                <IconCheck className="w-4 h-4 text-[#9366ff]" /> Priority AI voice & lip-sync queue
-              </li>
-              <li className="flex items-center gap-2">
-                <IconCheck className="w-4 h-4 text-[#9366ff]" /> Direct YouTube, IG & FB scheduling
-              </li>
-            </ul>
-            <button
-              type="button"
-              onClick={() => {
-                setPlansOpen(false);
-                notify("Creator Studio preview enabled (no charge in demo)");
-              }}
-              className="sv-btn-primary mt-5 w-full"
-            >
-              Start free trial
-            </button>
-          </div>
-        </div>
-      </Modal>
-    </div>
+    </MotionConfig>
   );
 }
 
@@ -321,15 +686,17 @@ export function PageHeader({
   right?: ReactNode;
 }) {
   return (
-    <header className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-6">
-      <div>
-        <p className="sv-eyebrow mb-1.5">{eyebrow}</p>
-        <h1 className="font-editorial text-[2rem] sm:text-[2.35rem] leading-[1.12] font-medium tracking-[-0.015em] text-white">
+    <header className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pb-6 mb-8 border-b border-sv-border">
+      <div className="min-w-0">
+        <p className="sv-mono-label mb-2">{eyebrow}</p>
+        <h1 className="font-editorial text-[2.4rem] sm:text-[3rem] leading-[1.03] font-normal tracking-[-0.025em] text-sv-text text-balance">
           {title}
         </h1>
-        <p className="text-[14px] text-[#a1a1aa] mt-1.5 max-w-2xl">{subtitle}</p>
+        <p className="text-[14.5px] text-sv-text-secondary mt-2 max-w-2xl text-pretty">
+          {subtitle}
+        </p>
       </div>
-      {right && <div className="flex items-center gap-2.5 shrink-0">{right}</div>}
+      {right && <div className="flex items-center gap-2 shrink-0">{right}</div>}
     </header>
   );
 }
