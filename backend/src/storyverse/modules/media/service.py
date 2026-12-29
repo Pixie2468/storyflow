@@ -913,6 +913,7 @@ async def generate_comic_reel(
 
     semaphore = asyncio.Semaphore(2)
     failures: list[str] = []
+    panel_w, panel_h, panel_ar = (1024, 768, "4:3") if payload.layout == "split_2panel" else (1024, 1024, "1:1")
 
     async def _gen_panel(panel: dict) -> None:
         async with semaphore:
@@ -920,9 +921,9 @@ async def generate_comic_reel(
                 img = await image_provider.generate_image(
                     ImageGenerationRequest(
                         prompt=str(panel["image_prompt"]),
-                        width=1024,
-                        height=1024,
-                        aspect_ratio="1:1",
+                        width=panel_w,
+                        height=panel_h,
+                        aspect_ratio=panel_ar,
                         steps=payload.steps,
                     )
                 )
@@ -968,6 +969,8 @@ async def generate_comic_reel(
         punchline_banner=str(plan["punchline_banner"]),
         visual_style=plan["visual_style"],
         layout=plan["layout"],
+        character_style_sheet=plan.get("character_style_sheet"),
+        exact_sync=bool(plan.get("exact_sync", False)),
         total_duration_seconds=float(plan.get("total_duration_seconds") or 16.0),
         panels=[ComicReelPanelResponse.model_validate(p) for p in plan["panels"]],
         provider=image_provider.provider_name,
@@ -994,13 +997,15 @@ async def regenerate_comic_reel_panel(
     if target is None:
         raise DomainValidationError(f"Comic reel panel {panel_number} not found.")
 
+    panel_layout = str(plan.get("layout") or "split_2panel")
+    panel_w, panel_h, panel_ar = (1024, 768, "4:3") if panel_layout == "split_2panel" else (1024, 1024, "1:1")
     prompt = payload.prompt.strip() if payload.prompt and payload.prompt.strip() else str(target["image_prompt"])
     img = await image_provider.generate_image(
         ImageGenerationRequest(
             prompt=prompt,
-            width=1024,
-            height=1024,
-            aspect_ratio="1:1",
+            width=panel_w,
+            height=panel_h,
+            aspect_ratio=panel_ar,
             steps=payload.steps,
         )
     )
@@ -1024,6 +1029,8 @@ async def regenerate_comic_reel_panel(
         punchline_banner=str(plan.get("punchline_banner") or ""),
         visual_style=plan.get("visual_style") or "comic_explainer",
         layout=plan.get("layout") or "split_2panel",
+        character_style_sheet=plan.get("character_style_sheet"),
+        exact_sync=bool(plan.get("exact_sync", False)),
         total_duration_seconds=float(plan.get("total_duration_seconds") or 16.0),
         panels=[ComicReelPanelResponse.model_validate(p) for p in panels],
         provider=str(plan.get("provider") or image_provider.provider_name),

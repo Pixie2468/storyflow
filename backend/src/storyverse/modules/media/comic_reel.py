@@ -1,4 +1,4 @@
-"""Free-tier ($0) Hybrid Comic Reel planner and ffmpeg WebM->MP4 converter."""
+"""Clean 2D Comic Explainer & 2D Storybook video reel planner (zero video-gen distortion, $0)."""
 
 from __future__ import annotations
 
@@ -19,16 +19,35 @@ from storyverse.modules.stories.models import Story
 
 logger = logging.getLogger(__name__)
 
-ComicVisualStyle = Literal["comic_explainer", "2d_animation", "3d_animation", "real_person"]
+ComicVisualStyle = Literal[
+    "comic_explainer",
+    "storybook_2d",
+    "2d_animation",
+    "3d_animation",
+    "real_person",
+]
 ComicEffect = Literal["stamp_slam", "dust_puff", "sparkles", "shake", "dizzy", "pan_zoom"]
 ComicCamera = Literal["zoom_in", "zoom_out", "pan_left", "pan_right"]
 
+# Carefully tuned to produce the crisp, clean, distortion-free 2D stick-figure webcomic
+# look (matching test-storyflow.mp4): round cream heads, thin black limbs, solid-color
+# outfits, soft desaturated pastel backgrounds, crisp dark ink outlines, NO text inside images.
 _REEL_STYLE_GUIDES: dict[str, str] = {
     "comic_explainer": (
-        "clean minimalist 2D webcomic panel illustration, charming expressive stick-figure cartoon "
-        "characters with rounded heads and simple limbs, crisp dark ink outlines, soft warm pastel "
-        "backgrounds, clear visual storytelling, flat editorial colors, NO text, NO letters, "
-        "NO speech bubbles, NO captions, NO watermarks"
+        "flat 2D minimalist webcomic illustration on a clean pure-white background, charming "
+        "expressive stick-figure cartoon characters with simple round pale-cream heads, tiny "
+        "dot eyes, expressive curved eyebrows and mouths, thin crisp black ink arms and legs, "
+        "simple flat solid-color clothing (like a vest, turban, kurta, or coat) with bold dark "
+        "ink outlines, soft muted pastel background props (terracotta, sage green, warm beige, "
+        "light grey linework) so characters stand out clearly, hand-drawn Indian/global explainer "
+        "comic strip aesthetic, crisp vector-like clarity, NO text, NO letters, NO numbers, "
+        "NO speech bubbles, NO captions, NO stamps, NO watermarks, NO photorealism, NO 3D shading"
+    ),
+    "storybook_2d": (
+        "clean flat 2D illustrated storybook frame, charming modern vector cartoon art style, "
+        "bold readable dark ink outlines, warm harmonious pastel palette, clean simplified "
+        "backgrounds, clear expressive character silhouettes and emotions, children's/explainer "
+        "animated short quality, NO text, NO letters, NO speech bubbles, NO watermarks, NO 3D"
     ),
     "2d_animation": (
         "high-end 2D hand-painted anime film frame, clean expressive line art, warm atmospheric "
@@ -62,7 +81,7 @@ _DEFAULT_CAMERAS: tuple[ComicCamera, ...] = (
 
 
 class _LLMComicPanel(BaseModel):
-    panel_number: int = Field(ge=1, le=12)
+    panel_number: int = Field(ge=1, le=24)
     scene_number: int = Field(default=1, ge=1)
     visual_description: str = Field(min_length=12, max_length=500)
     caption: str = Field(min_length=3, max_length=180)
@@ -76,7 +95,27 @@ class _LLMComicPanel(BaseModel):
 class _LLMComicReelPlan(BaseModel):
     hook_banner: str = Field(min_length=3, max_length=90)
     punchline_banner: str = Field(min_length=3, max_length=90)
-    panels: list[_LLMComicPanel] = Field(min_length=2, max_length=8)
+    character_style_sheet: str = Field(default="", max_length=400)
+    panels: list[_LLMComicPanel] = Field(min_length=2, max_length=24)
+
+
+def _build_default_character_sheet(characters: list[Character]) -> str:
+    """Create a concise, repeatable 2D visual description so outfits/colors stay locked across panels."""
+    parts: list[str] = []
+    palette_hints = (
+        "orange-terracotta outfit",
+        "sage-green outfit",
+        "navy-blue coat",
+        "golden-yellow tunic",
+    )
+    for idx, c in enumerate(characters[:4]):
+        desc = (c.description or "").strip()[:80]
+        color = palette_hints[idx % len(palette_hints)]
+        if desc:
+            parts.append(f"{c.name}: round-head 2D character wearing {color} ({desc})")
+        else:
+            parts.append(f"{c.name}: round-head 2D character wearing {color}")
+    return "; ".join(parts)
 
 
 def _format_panel_prompt(
@@ -87,10 +126,14 @@ def _format_panel_prompt(
     character_hint: str,
 ) -> str:
     guide = _REEL_STYLE_GUIDES.get(visual_style, _REEL_STYLE_GUIDES["comic_explainer"])
-    char_clause = f" Consistent recurring characters: {character_hint}." if character_hint else ""
+    char_clause = (
+        f" Consistent recurring characters (keep exact outfit colors & silhouettes): {character_hint}."
+        if character_hint
+        else ""
+    )
     return (
         f"{visual_description.strip().rstrip('.')}.{char_clause} "
-        f"Genre mood: {genre}. Style: {guide}."
+        f"Mood: {genre}. Art style: {guide}."
     )
 
 
@@ -102,11 +145,8 @@ def _build_heuristic_panels(
     panel_count: int,
     visual_style: str,
 ) -> dict[str, Any]:
-    """Deterministic zero-latency comic reel blueprint used as fallback or without LLM."""
-    char_hint = ", ".join(
-        f"{c.name} ({(c.description or '').strip()[:70]})" if c.description else c.name
-        for c in characters[:3]
-    )
+    """Deterministic zero-latency 2D comic reel blueprint used as fallback or without LLM."""
+    char_hint = _build_default_character_sheet(characters)
 
     beats: list[tuple[int, str, str, str]] = []  # (scene_num, speaker, caption, visual)
     for ep in sorted(episodes, key=lambda e: e.episode_number):
@@ -116,16 +156,16 @@ def _build_heuristic_panels(
             slug = str(sc.get("slugline") or "").strip()
             if opening:
                 beats.append((sc_num, "NARRATOR", opening[:150], f"{slug}. {opening}"))
-            dialogue = sc.get("dialogue") or []
-            if dialogue and isinstance(dialogue[0], dict):
-                dl = dialogue[0]
+            for dl in (sc.get("dialogue") or [])[:3]:
+                if not isinstance(dl, dict):
+                    continue
                 sp = str(dl.get("speaker") or "NARRATOR").strip()
                 ln = str(dl.get("line") or "").strip()
                 if ln:
-                    beats.append((sc_num, sp, ln[:150], f"{sp} speaking expressively in {slug}: {ln}"))
+                    beats.append((sc_num, sp, ln[:150], f"{sp} reacting expressively in {slug}: {ln}"))
             closing = str(sc.get("action_closing") or "").strip()
             if closing:
-                beats.append((sc_num, "NARRATOR", closing[:150], f"Dramatic moment: {closing}"))
+                beats.append((sc_num, "NARRATOR", closing[:150], f"Reaction beat: {closing}"))
 
     if not beats:
         premise = (story.synopsis or story.enhanced_prompt or story.user_prompt or story.title).strip()
@@ -135,8 +175,7 @@ def _build_heuristic_panels(
         for idx, chunk in enumerate(chunks[:panel_count]):
             beats.append((idx + 1, "NARRATOR", chunk[:150], chunk))
 
-    # Evenly sample up to panel_count beats
-    target = max(2, min(panel_count, 8))
+    target = max(2, min(panel_count, 24))
     if len(beats) >= target:
         step = (len(beats) - 1) / max(1, target - 1)
         picked = [beats[round(i * step)] for i in range(target)]
@@ -144,22 +183,24 @@ def _build_heuristic_panels(
         picked = list(beats)
         while len(picked) < target:
             last = picked[-1]
-            picked.append((last[0], last[1], last[2], f"Close-up reaction of {last[3]}"))
+            picked.append((last[0], last[1], last[2], f"Close-up expressive reaction of {last[3]}"))
 
     panels: list[dict[str, Any]] = []
     for idx, (sc_num, speaker, caption, visual) in enumerate(picked):
         is_conflict = idx == 1 or any(
-            w in caption.lower() for w in ("don't", "never", "mistake", "wrong", "fall", "crash", "stop", "cut", "pillar", "trap")
+            w in caption.lower()
+            for w in ("don't", "never", "mistake", "wrong", "fall", "crash", "stop", "cut", "pillar", "trap", "mat karna", "galti")
         )
         is_ending = idx == len(picked) - 1
         effect: ComicEffect = (
             "stamp_slam"
-            if is_conflict
-            else ("sparkles" if is_ending else _DEFAULT_EFFECTS[idx % len(_DEFAULT_EFFECTS)])
+            if is_conflict and idx % 2 == 0 or (idx == 0 and is_conflict)
+            else ("sparkles" if is_ending else ("dizzy" if is_conflict else _DEFAULT_EFFECTS[idx % len(_DEFAULT_EFFECTS)]))
         )
         stamp_text = (
-            "WATCH OUT!" if is_conflict and "cut" in caption.lower()
-            else ("BIG MISTAKE!" if is_conflict else None)
+            "BIG MISTAKE!"
+            if effect == "stamp_slam"
+            else None
         )
         panels.append(
             {
@@ -179,6 +220,8 @@ def _build_heuristic_panels(
                 "camera": _DEFAULT_CAMERAS[idx % len(_DEFAULT_CAMERAS)],
                 "weight": 1.0,
                 "duration_seconds": 4.0,
+                "start_sec": None,
+                "end_sec": None,
             }
         )
 
@@ -193,6 +236,7 @@ def _build_heuristic_panels(
         "punchline_banner": punchline,
         "visual_style": visual_style,
         "layout": "split_2panel",
+        "character_style_sheet": char_hint,
         "panels": panels,
     }
 
@@ -201,23 +245,58 @@ def apply_panel_timings(
     plan: dict[str, Any],
     *,
     total_duration_seconds: float | None,
+    audio_timeline: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
-    """Scale panel durations so the animated reel matches the generated voice MP3 length."""
+    """Scale panel durations using exact `audio_timeline` bounds when available, else weight-proportional."""
     panels = plan.get("panels") or []
     if not panels:
         return plan
 
+    n = len(panels)
+    if audio_timeline:
+        ordered = sorted(audio_timeline, key=lambda b: float(b.get("start_sec") or 0.0))
+        total_dur = float(total_duration_seconds or ordered[-1].get("end_sec") or 4.0 * n)
+        if total_dur > 2.0:
+            # Map panels evenly onto exact audio beat boundaries so cuts feel natural & crisp.
+            cursor = 0.0
+            for idx, p in enumerate(panels):
+                if idx == n - 1:
+                    end = total_dur
+                else:
+                    beat_idx = min(len(ordered) - 1, round(((idx + 1) * len(ordered)) / n) - 1)
+                    raw_end = float(ordered[max(0, beat_idx)].get("end_sec") or ((idx + 1) * total_dur / n))
+                    end = max(cursor + 1.5, min(total_dur - (n - 1 - idx) * 1.2, raw_end))
+                p["start_sec"] = round(cursor, 3)
+                p["end_sec"] = round(end, 3)
+                p["duration_seconds"] = round(max(1.2, end - cursor), 2)
+                cursor = end
+            plan["total_duration_seconds"] = round(total_dur, 2)
+            plan["exact_sync"] = True
+            return plan
+
     if total_duration_seconds and total_duration_seconds > 2.0:
         total_weight = sum(max(0.5, float(p.get("weight") or 1.0)) for p in panels)
-        for p in panels:
+        cursor = 0.0
+        for idx, p in enumerate(panels):
             w = max(0.5, float(p.get("weight") or 1.0))
-            p["duration_seconds"] = round(max(1.8, (w / total_weight) * total_duration_seconds), 2)
+            dur = max(1.8, (w / total_weight) * total_duration_seconds)
+            end = total_duration_seconds if idx == n - 1 else cursor + dur
+            p["start_sec"] = round(cursor, 3)
+            p["end_sec"] = round(end, 3)
+            p["duration_seconds"] = round(max(1.5, end - cursor), 2)
+            cursor = end
     else:
+        cursor = 0.0
         for p in panels:
             words = len(str(p.get("caption") or "").split())
-            p["duration_seconds"] = round(max(3.0, min(8.0, (words / 2.6) + 1.5)), 2)
+            dur = round(max(3.0, min(8.0, (words / 2.6) + 1.5)), 2)
+            p["start_sec"] = round(cursor, 3)
+            p["end_sec"] = round(cursor + dur, 3)
+            p["duration_seconds"] = dur
+            cursor += dur
 
     plan["total_duration_seconds"] = round(sum(float(p["duration_seconds"]) for p in panels), 2)
+    plan["exact_sync"] = False
     return plan
 
 
@@ -227,13 +306,13 @@ async def plan_comic_reel(
     characters: list[Character],
     *,
     llm: LLMProvider | None,
-    panel_count: int = 4,
+    panel_count: int = 8,
     visual_style: ComicVisualStyle = "comic_explainer",
     layout: Literal["split_2panel", "single"] = "split_2panel",
     hook_override: str | None = None,
 ) -> dict[str, Any]:
-    """Generate a structured comic reel storyboard blueprint (LLM + heuristic fallback)."""
-    clamped_count = max(2, min(8, panel_count))
+    """Generate a structured 2D comic explainer / storybook blueprint (LLM + heuristic fallback)."""
+    clamped_count = max(2, min(24, panel_count))
     base_plan = _build_heuristic_panels(
         story,
         episodes,
@@ -245,10 +324,7 @@ async def plan_comic_reel(
     if hook_override and hook_override.strip():
         base_plan["hook_banner"] = hook_override.strip()[:90]
 
-    char_hint = ", ".join(
-        f"{c.name} ({(c.description or '').strip()[:70]})" if c.description else c.name
-        for c in characters[:3]
-    )
+    char_hint = _build_default_character_sheet(characters)
 
     if llm is not None and settings.ai_model.strip():
         script_summary_parts: list[str] = []
@@ -256,10 +332,10 @@ async def plan_comic_reel(
             if not ep.script_scenes:
                 continue
             script_summary_parts.append(f"EPISODE {ep.episode_number}: {ep.title or ''}")
-            for sc in ep.script_scenes[:6]:
+            for sc in ep.script_scenes[:10]:
                 lines = " | ".join(
                     f"{d.get('speaker')}: {str(d.get('line') or '')[:90]}"
-                    for d in (sc.get("dialogue") or [])[:4]
+                    for d in (sc.get("dialogue") or [])[:5]
                     if isinstance(d, dict)
                 )
                 script_summary_parts.append(
@@ -273,21 +349,31 @@ async def plan_comic_reel(
             else (story.synopsis or story.enhanced_prompt or story.user_prompt or story.title)
         )
 
+        style_instructions = (
+            "Each panel is drawn in a clean minimalist 2D stick-figure webcomic style on a pure white "
+            "background with soft pastel props (terracotta/sage/beige). Alternate funny/wrong 'DON'T' "
+            "panels (use `stamp_slam`, `dizzy`, or `shake` + short red `stamp_text`) with smart/winning "
+            "'DO' panels (use `sparkles` or `pan_zoom`) whenever using `split_2panel` layout. "
+            if visual_style == "comic_explainer"
+            else "Each panel is a crisp clean 2D flat storybook illustration with harmonious pastel colors. "
+        )
+
         messages = [
             LLMMessage(
                 role="system",
                 content=(
-                    f"You are a viral comic-reel storyboard director. Turn the story into EXACTLY "
-                    f"{clamped_count} crisp sequential visual panels designed for a short-form "
-                    "comic explainer video with animated banner & stamp overlays.\n"
+                    f"You are a 2D animated comic-explainer director. Turn the story into EXACTLY "
+                    f"{clamped_count} crisp sequential visual panels designed for a clean, zero-distortion "
+                    "2D animated video with banner & comic FX overlays.\n"
+                    f"{style_instructions}\n"
                     "Rules:\n"
                     "- `hook_banner`: short punchy uppercase scroll headline (4-9 words, same language as story).\n"
-                    "- `punchline_banner`: short punchy closing banner / twist takeaway (3-7 words).\n"
-                    "- Each panel's `visual_description` must describe clear character pose, facial expression, "
-                    "action, props, and pastel background — NEVER include text, letters, or speech bubbles inside the image description.\n"
-                    "- Keep recurring characters visually consistent across every panel.\n"
-                    "- Set `stamp_text` (short 2-4 words like 'BIG MISTAKE!' or 'PLOT TWIST!') on only 1-2 key conflict panels.\n"
-                    "- Pick varied `effect` ('stamp_slam', 'dust_puff', 'sparkles', 'shake', 'dizzy', 'pan_zoom') "
+                    "- `punchline_banner`: short punchy closing/takeaway golden banner (3-7 words).\n"
+                    "- `character_style_sheet`: lock 1-line exact outfit color/hat/silhouette for every recurring character.\n"
+                    "- Each panel's `visual_description`: describe pose, facial expression, action, and pastel props. "
+                    "NEVER include text, letters, numbers, stamps, or speech bubbles inside the image description.\n"
+                    "- Keep `stamp_text` short (2-4 words) on key conflict/mistake panels only.\n"
+                    "- Vary `effect` ('stamp_slam', 'dust_puff', 'sparkles', 'shake', 'dizzy', 'pan_zoom') "
                     "and `camera` ('zoom_in', 'zoom_out', 'pan_left', 'pan_right')."
                 ),
             ),
@@ -295,8 +381,9 @@ async def plan_comic_reel(
                 role="user",
                 content=(
                     f"Title: {story.title}\nGenre: {story.genre.value}\nLanguage: {story.language}\n"
-                    f"Characters: {char_hint or 'Create 1-2 clear recurring characters'}\n\n"
-                    f"Story:\n{source_text[:3500]}"
+                    f"Layout: {layout}\n"
+                    f"Characters: {char_hint or 'Create 1-2 distinct round-head 2D characters with clear outfit colors'}\n\n"
+                    f"Story:\n{source_text[:4500]}"
                 ),
             ),
         ]
@@ -305,8 +392,9 @@ async def plan_comic_reel(
             generated = await llm.generate_structured(
                 messages,
                 response_model=_LLMComicReelPlan,
-                temperature=0.5,
+                temperature=0.45,
             )
+            locked_chars = generated.character_style_sheet.strip() or char_hint
             panels: list[dict[str, Any]] = []
             for idx, p in enumerate(generated.panels[:clamped_count]):
                 panels.append(
@@ -317,7 +405,7 @@ async def plan_comic_reel(
                             p.visual_description,
                             visual_style=visual_style,
                             genre=story.genre.value,
-                            character_hint=char_hint,
+                            character_hint=locked_chars,
                         ),
                         "image_url": None,
                         "caption": p.caption.strip(),
@@ -327,6 +415,8 @@ async def plan_comic_reel(
                         "camera": p.camera,
                         "weight": p.weight,
                         "duration_seconds": 4.0,
+                        "start_sec": None,
+                        "end_sec": None,
                     }
                 )
             base_plan = {
@@ -338,6 +428,7 @@ async def plan_comic_reel(
                 "punchline_banner": generated.punchline_banner.strip(),
                 "visual_style": visual_style,
                 "layout": layout,
+                "character_style_sheet": locked_chars,
                 "panels": panels,
             }
         except Exception as exc:
@@ -346,6 +437,7 @@ async def plan_comic_reel(
     return apply_panel_timings(
         base_plan,
         total_duration_seconds=story.audio_duration_seconds,
+        audio_timeline=list(story.audio_timeline) if story.audio_timeline else None,
     )
 
 

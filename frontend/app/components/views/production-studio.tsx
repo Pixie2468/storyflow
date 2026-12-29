@@ -188,8 +188,8 @@ function ProductionStudioInner({
   const [scriptScope, setScriptScope] = useState<"all" | number>("all");
   const [showScriptInVideo, setShowScriptInVideo] = useState(false);
   const [brokenImgIds, setBrokenImgIds] = useState<Record<string, boolean>>({});
-  // Free Plan ($0) — Synced Animated GIF Video (default) vs Comic Strip (optional)
-  const [freeFormat, setFreeFormat] = useState<"gif_video" | "comic_strip">("gif_video");
+  // Free Plan ($0) — Clean 2D Comic Explainer / Storybook (default, zero distortion) vs AI Video
+  const [freeFormat, setFreeFormat] = useState<"comic_strip" | "gif_video">("comic_strip");
   const [videoReelPlan, setVideoReelPlan] = useState<VideoReelPlan | null>(
     activeProject.videoReelPlan ?? null,
   );
@@ -459,7 +459,7 @@ function ProductionStudioInner({
   const [reelStyle, setReelStyle] = useState<ComicReelVisualStyle>(
     activeProject.comicReelPlan?.visual_style ?? "comic_explainer",
   );
-  const [reelPanelCount, setReelPanelCount] = useState<number>(4);
+  const [reelPanelCount, setReelPanelCount] = useState<number>(8);
   const [reelHook, setReelHook] = useState<string>(
     activeProject.comicReelPlan?.hook_banner ?? activeProject.title.toUpperCase(),
   );
@@ -1494,20 +1494,9 @@ function ProductionStudioInner({
 
         {videoPlanTier === "free" ? (
           <div className="space-y-5">
-            {/* Format Switch: Synced Animated GIF Video (default) vs Comic Split-Panel */}
+            {/* Format Switch: Clean 2D Comic Explainer / Storybook (default) vs AI Video */}
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="inline-flex items-center p-1 rounded-full bg-sv-surface-subtle border border-sv-border">
-                <button
-                  type="button"
-                  onClick={() => setFreeFormat("gif_video")}
-                  className={`px-3.5 py-1.5 rounded-full text-xs font-medium transition-colors cursor-pointer ${
-                    freeFormat === "gif_video"
-                      ? "bg-sv-surface text-sv-text shadow-xs"
-                      : "text-sv-text-secondary hover:text-sv-text"
-                  }`}
-                >
-                  Full Video (Animated GIFs)
-                </button>
                 <button
                   type="button"
                   onClick={() => setFreeFormat("comic_strip")}
@@ -1517,16 +1506,25 @@ function ProductionStudioInner({
                       : "text-sv-text-secondary hover:text-sv-text"
                   }`}
                 >
-                  Comic Strip Layout
+                  2D Comic / Storybook (Clean · $0)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setFreeFormat("gif_video")}
+                  className={`px-3.5 py-1.5 rounded-full text-xs font-medium transition-colors cursor-pointer ${
+                    freeFormat === "gif_video"
+                      ? "bg-sv-surface text-sv-text shadow-xs"
+                      : "text-sv-text-secondary hover:text-sv-text"
+                  }`}
+                >
+                  AI Video (Agnes / Kaggle)
                 </button>
               </div>
-              {freeFormat === "gif_video" && (
-                <span className="font-mono text-[10.5px] text-sv-text-muted">
-                  {activeProject.audioTimeline?.length
-                    ? `Exact audio cues ready (${activeProject.audioTimeline.length} beats)`
-                    : "Tip: Regenerate story audio first for millisecond-exact sync"}
-                </span>
-              )}
+              <span className="font-mono text-[10.5px] text-sv-text-muted">
+                {activeProject.audioTimeline?.length
+                  ? `Exact audio cues ready (${activeProject.audioTimeline.length} beats)`
+                  : "Tip: Generate story audio first for exact sync"}
+              </span>
             </div>
 
             {freeFormat === "gif_video" ? (
@@ -1834,7 +1832,8 @@ function ProductionStudioInner({
                   onChange={(e) => setReelStyle(e.target.value as ComicReelVisualStyle)}
                   className="sv-input px-3 py-2 text-xs"
                 >
-                  <option value="comic_explainer">2D Comic Stick-Figure</option>
+                  <option value="comic_explainer">2D Stick-Figure Comic Explainer</option>
+                  <option value="storybook_2d">2D Illustrated Storybook</option>
                   <option value="2d_animation">2D Anime Illustration</option>
                   <option value="3d_animation">3D Animated Still</option>
                   <option value="real_person">Live-Action Film Still</option>
@@ -1849,10 +1848,11 @@ function ProductionStudioInner({
                   onChange={(e) => setReelPanelCount(Number(e.target.value))}
                   className="sv-input px-3 py-2 text-xs"
                 >
-                  <option value={2}>2 panels (quick teaser)</option>
-                  <option value={4}>4 panels (recommended)</option>
-                  <option value={6}>6 panels (full short)</option>
-                  <option value={8}>8 panels (extended)</option>
+                  <option value={4}>4 panels (quick short)</option>
+                  <option value={8}>8 panels (recommended · 1 min)</option>
+                  <option value={12}>12 panels (1.5–2 min)</option>
+                  <option value={16}>16 panels (2–2.5 min)</option>
+                  <option value={24}>24 panels (full 3–5 min)</option>
                 </select>
               </div>
             </div>

@@ -368,6 +368,7 @@ export function ComicReelPlayer({
   const [exporting, setExporting] = useState(false);
   const [exportProgress, setExportProgress] = useState(0);
   const [convertingMp4, setConvertingMp4] = useState(false);
+  const [showCaptions, setShowCaptions] = useState(true);
   const [imagesVersion, setImagesVersion] = useState(0);
 
   const { w, h } = useMemo(() => getCanvasSize(aspectRatio), [aspectRatio]);
@@ -376,9 +377,15 @@ export function ComicReelPlayer({
   const timeline = useMemo(() => {
     let cursor = 0;
     return panels.map((panel) => {
-      const dur = Math.max(1.8, Number(panel.duration_seconds) || 4.0);
-      const start = cursor;
-      const end = cursor + dur;
+      const hasExact =
+        typeof panel.start_sec === "number" &&
+        typeof panel.end_sec === "number" &&
+        panel.end_sec > panel.start_sec;
+      const start = hasExact ? panel.start_sec! : cursor;
+      const end = hasExact
+        ? panel.end_sec!
+        : cursor + Math.max(1.8, Number(panel.duration_seconds) || 4.0);
+      const dur = Math.max(1.0, end - start);
       cursor = end;
       return { panel, start, end, dur };
     });
@@ -428,9 +435,9 @@ export function ComicReelPlayer({
         Math.min(1, (clampedT - activeSeg.start) / Math.max(0.1, activeSeg.dur)),
       );
 
-      // Background comic paper canvas
+      // Pure crisp white comic paper canvas (matches test-storyflow.mp4!)
       ctx.save();
-      ctx.fillStyle = "#fcfbf7";
+      ctx.fillStyle = "#ffffff";
       ctx.fillRect(0, 0, w, h);
 
       // Camera shake on impact/stamp panels
@@ -446,9 +453,11 @@ export function ComicReelPlayer({
         );
       }
 
-      const pad = Math.round(w * 0.032);
+      const pad = Math.round(w * 0.028);
       const bannerH = Math.round(h * (aspectRatio === "9:16" ? 0.105 : 0.125));
-      const captionH = Math.round(h * (aspectRatio === "9:16" ? 0.12 : 0.145));
+      const captionH = showCaptions
+        ? Math.round(h * (aspectRatio === "9:16" ? 0.115 : 0.14))
+        : 22;
       const stageTop = pad + bannerH + 10;
       const stageBottom = h - captionH - pad;
       const stageH = Math.max(120, stageBottom - stageTop);
@@ -564,43 +573,49 @@ export function ComicReelPlayer({
         "#f5c85b",
       );
 
-      // Punchline banner pops in during the final panel!
+      // Punchline banner pops in right BETWEEN top & bottom panels (matches test-storyflow.mp4 frame 4!)
       if (activeIdx === timeline.length - 1 && (punchlineOverride || plan.punchline_banner)) {
+        const pFontSize = Math.round(w * (aspectRatio === "9:16" ? 0.038 : 0.023));
+        const midY = isSplit
+          ? stageTop + stageH / 2 - pFontSize * 1.15
+          : stageTop + stageH - pFontSize * 3.1;
         drawScrollBanner(
           ctx,
           punchlineOverride || plan.punchline_banner,
           w / 2,
-          stageTop + stageH * 0.45,
-          stageW * 0.9,
-          Math.round(w * (aspectRatio === "9:16" ? 0.036 : 0.022)),
-          "#fde68a",
+          midY,
+          stageW * 0.88,
+          pFontSize,
+          "#f5d27a",
           true,
           clampedT,
         );
       }
 
-      // Bottom crisp caption bar
-      const capY = stageBottom + 10;
-      ctx.fillStyle = "#1c1917";
-      drawRoundedRect(ctx, pad, capY, stageW, captionH - 8, 12);
-      ctx.fill();
+      // Bottom crisp caption bar (optional — toggle off for pure test-storyflow.mp4 look!)
+      if (showCaptions) {
+        const capY = stageBottom + 10;
+        ctx.fillStyle = "#1c1917";
+        drawRoundedRect(ctx, pad, capY, stageW, captionH - 8, 12);
+        ctx.fill();
 
-      const speaker = (activeSeg.panel.speaker || "NARRATOR").toUpperCase();
-      ctx.font = `700 ${Math.round(captionH * 0.16)}px "Inter", system-ui, sans-serif`;
-      ctx.fillStyle = "#f5c85b";
-      ctx.textAlign = "center";
-      ctx.textBaseline = "top";
-      ctx.fillText(speaker, w / 2, capY + 12);
+        const speaker = (activeSeg.panel.speaker || "NARRATOR").toUpperCase();
+        ctx.font = `700 ${Math.round(captionH * 0.16)}px "Inter", system-ui, sans-serif`;
+        ctx.fillStyle = "#f5c85b";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "top";
+        ctx.fillText(speaker, w / 2, capY + 12);
 
-      const capFontSize = Math.round(captionH * 0.24);
-      ctx.font = `600 ${capFontSize}px "Inter", "Noto Sans", system-ui, sans-serif`;
-      ctx.fillStyle = "#ffffff";
-      const capLines = wrapText(ctx, activeSeg.panel.caption, stageW - 44, 2);
-      const capLH = capFontSize * 1.24;
-      const capStartY = capY + 14 + Math.round(captionH * 0.24);
-      capLines.forEach((line, i) => {
-        ctx.fillText(line, w / 2, capStartY + i * capLH);
-      });
+        const capFontSize = Math.round(captionH * 0.24);
+        ctx.font = `600 ${capFontSize}px "Inter", "Noto Sans", system-ui, sans-serif`;
+        ctx.fillStyle = "#ffffff";
+        const capLines = wrapText(ctx, activeSeg.panel.caption, stageW - 44, 2);
+        const capLH = capFontSize * 1.24;
+        const capStartY = capY + 14 + Math.round(captionH * 0.24);
+        capLines.forEach((line, i) => {
+          ctx.fillText(line, w / 2, capStartY + i * capLH);
+        });
+      }
 
       // Subtle free-plan watermark tag in corner
       ctx.fillStyle = "rgba(28,25,23,0.45)";
@@ -618,6 +633,7 @@ export function ComicReelPlayer({
       plan.hook_banner,
       plan.punchline_banner,
       punchlineOverride,
+      showCaptions,
       timeline,
       totalDuration,
       w,
@@ -650,9 +666,24 @@ export function ComicReelPlayer({
     playStartRef.current = performance.now() - startOffset * 1000;
     setIsPlaying(true);
 
-    if (audioRef.current && audioUrl) {
-      audioRef.current.currentTime = startOffset;
-      void audioRef.current.play().catch(() => {});
+    const audioEl = audioRef.current;
+    if (audioEl && audioUrl) {
+      audioEl.currentTime = startOffset;
+      void audioEl.play().catch(() => {});
+      const tick = () => {
+        const t = audioEl.currentTime;
+        if (audioEl.ended || t >= totalDuration) {
+          setCurrentTime(totalDuration);
+          drawFrame(totalDuration);
+          stopPlayback();
+          return;
+        }
+        setCurrentTime(t);
+        drawFrame(t);
+        rafRef.current = requestAnimationFrame(tick);
+      };
+      rafRef.current = requestAnimationFrame(tick);
+      return;
     }
 
     const tick = () => {
@@ -837,15 +868,28 @@ export function ComicReelPlayer({
           </div>
 
           <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-white/10">
-            <span className="font-mono text-[10.5px] text-white/55">
-              {exporting
-                ? convertingMp4
-                  ? "Converting to H.264 MP4 via ffmpeg..."
-                  : `Recording reel… ${exportProgress}%`
-                : audioUrl
-                  ? "Synced with generated voice + SFX track"
-                  : "Generate story audio above to include voice + SFX"}
-            </span>
+            <div className="flex flex-wrap items-center gap-3">
+              <label className="inline-flex items-center gap-1.5 text-[11px] text-white/75 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={showCaptions}
+                  onChange={(e) => setShowCaptions(e.target.checked)}
+                  className="accent-sv-accent size-3.5 cursor-pointer"
+                />
+                <span>Bottom caption bar</span>
+              </label>
+              <span className="font-mono text-[10.5px] text-white/55">
+                {exporting
+                  ? convertingMp4
+                    ? "Converting to H.264 MP4 via ffmpeg..."
+                    : `Recording reel… ${exportProgress}%`
+                  : audioUrl
+                    ? plan.exact_sync
+                      ? "Exact audio timeline sync"
+                      : "Synced with generated voice + SFX track"
+                    : "Generate story audio above to include voice + SFX"}
+              </span>
+            </div>
             <div className="flex items-center gap-2">
               <button
                 type="button"

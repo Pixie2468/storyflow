@@ -160,14 +160,18 @@ class ComicReelPanelResponse(BaseModel):
     camera: Literal["zoom_in", "zoom_out", "pan_left", "pan_right"] = "zoom_in"
     weight: float = 1.0
     duration_seconds: float = 4.0
+    start_sec: float | None = None
+    end_sec: float | None = None
 
 
 class ComicReelPlanResponse(BaseModel):
     story_id: uuid.UUID
     hook_banner: str
     punchline_banner: str
-    visual_style: Literal["comic_explainer", "2d_animation", "3d_animation", "real_person"] = "comic_explainer"
+    visual_style: Literal["comic_explainer", "storybook_2d", "2d_animation", "3d_animation", "real_person"] = "comic_explainer"
     layout: Literal["split_2panel", "single"] = "split_2panel"
+    character_style_sheet: str | None = None
+    exact_sync: bool = False
     total_duration_seconds: float = 16.0
     panels: list[ComicReelPanelResponse] = Field(default_factory=list)
     provider: str = "cloudflare"
@@ -176,8 +180,8 @@ class ComicReelPlanResponse(BaseModel):
 
 
 class ComicReelGenerateRequest(BaseModel):
-    panel_count: int = Field(default=4, ge=2, le=8)
-    visual_style: Literal["comic_explainer", "2d_animation", "3d_animation", "real_person"] = "comic_explainer"
+    panel_count: int = Field(default=8, ge=2, le=24)
+    visual_style: Literal["comic_explainer", "storybook_2d", "2d_animation", "3d_animation", "real_person"] = "comic_explainer"
     layout: Literal["split_2panel", "single"] = "split_2panel"
     hook_banner: str | None = Field(default=None, max_length=90)
     steps: int | None = Field(default=None, ge=1, le=8)

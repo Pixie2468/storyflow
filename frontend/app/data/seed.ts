@@ -24,6 +24,7 @@ export type StoryMediaMode = "voice" | "video";
 
 export type ComicReelVisualStyle =
   | "comic_explainer"
+  | "storybook_2d"
   | "2d_animation"
   | "3d_animation"
   | "real_person";
@@ -42,6 +43,8 @@ export interface ComicReelPanel {
   camera: "zoom_in" | "zoom_out" | "pan_left" | "pan_right";
   weight: number;
   duration_seconds: number;
+  start_sec?: number | null;
+  end_sec?: number | null;
 }
 
 export interface ComicReelPlan {
@@ -49,6 +52,8 @@ export interface ComicReelPlan {
   punchline_banner: string;
   visual_style: ComicReelVisualStyle;
   layout: ComicReelLayout;
+  character_style_sheet?: string | null;
+  exact_sync?: boolean;
   total_duration_seconds: number;
   panels: ComicReelPanel[];
   provider?: string;
