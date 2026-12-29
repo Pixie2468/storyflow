@@ -135,3 +135,35 @@ async def trigger_kaggle_kernel(
     version_num = data.get("versionNumber")
     logger.info("Triggered Kaggle headless GPU worker %s (version=%s)", slug, version_num)
     return True, f"Started Kaggle GPU worker {slug}" + (f" (v{version_num})" if version_num else "")
+
+
+async def get_kaggle_kernel_status(
+    app_settings: Settings = settings,
+) -> tuple[str | None, str | None]:
+    """Fetch live Kaggle kernel state (`queued`, `running`, `complete`, `error`, `cancelAcknowledged`).
+
+    Returns `(status, failure_message)`. Safe to call frequently (read-only metadata endpoint).
+    """
+    username = app_settings.kaggle_username.strip()
+    api_key = app_settings.kaggle_key.strip()
+    slug_raw = app_settings.kaggle_kernel_slug.strip().strip("/")
+    if not (username and api_key and slug_raw):
+        return None, None
+    slug = slug_raw if "/" in slug_raw else f"{username}/{slug_raw}"
+    owner, kernel_name = slug.split("/", 1)
+    try:
+        async with httpx.AsyncClient(timeout=8.0) as client:
+            resp = await client.get(
+                f"{_KAGGLE_API_BASE}/kernels/status",
+                params={"userName": owner, "kernelSlug": kernel_name},
+                **_kaggle_auth_kwargs(username, api_key),
+            )
+    except httpx.RequestError as exc:
+        logger.debug("Kaggle status check unreachable: %s", exc)
+        return None, None
+    if resp.status_code >= 400:
+        return None, None
+    data = resp.json() if resp.headers.get("content-type", "").startswith("application/json") else {}
+    status = str(data.get("status") or "").strip().lower() or None
+    failure = str(data.get("failureMessage") or "").strip() or None
+    return status, failure

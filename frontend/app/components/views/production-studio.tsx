@@ -1658,11 +1658,31 @@ function ProductionStudioInner({
                               : gpuStatus?.kaggle_headless_online
                                 ? `Kaggle Headless · ${gpuStatus.model}`
                                 : gpuStatus?.kaggle_configured
-                                  ? `Kaggle Auto-Start Ready · ${gpuStatus.model}`
+                                  ? `Kaggle ${
+                                      gpuStatus.kaggle_kernel_status
+                                        ? gpuStatus.kaggle_kernel_status.toUpperCase()
+                                        : "Auto-Start Ready"
+                                    } · ${gpuStatus.model}`
                                   : gpuStatus?.online
                                     ? `GPU Online · ${gpuStatus.model}${gpuStatus.gpu_name ? ` (${gpuStatus.gpu_name})` : ""}`
                                     : "No AI Video Worker Ready (FLUX fallback active)"}
                           </span>
+                          {gpuStatus?.kaggle_kernel_status && (
+                            <span
+                              title={gpuStatus.kaggle_failure_message || undefined}
+                              className={`px-2 py-0.5 rounded-full font-mono text-[10px] uppercase tracking-[0.04em] border ${
+                                gpuStatus.kaggle_kernel_status === "running"
+                                  ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                                  : gpuStatus.kaggle_kernel_status === "queued"
+                                    ? "bg-amber-50 text-amber-800 border-amber-200"
+                                    : gpuStatus.kaggle_kernel_status === "error"
+                                      ? "bg-red-50 text-red-700 border-red-200"
+                                      : "bg-sv-surface text-sv-text-secondary border-sv-border"
+                              }`}
+                            >
+                              Kaggle: {gpuStatus.kaggle_kernel_status}
+                            </span>
+                          )}
                           <select
                             aria-label="Locked story video engine"
                             value={preferredProvider}

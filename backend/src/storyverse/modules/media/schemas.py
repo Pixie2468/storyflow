@@ -289,6 +289,8 @@ class GPUWorkerStatusResponse(BaseModel):
     agnes_configured: bool = False
     kaggle_configured: bool = False
     kaggle_headless_online: bool = False
+    kaggle_kernel_status: str | None = None
+    kaggle_failure_message: str | None = None
     worker_mode: str = "auto"
     last_heartbeat_at: str | None = None
 

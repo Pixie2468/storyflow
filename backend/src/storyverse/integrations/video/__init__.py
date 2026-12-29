@@ -14,6 +14,7 @@ from storyverse.integrations.video.base import (
 )
 from storyverse.integrations.video.gemini import GeminiVideoProvider
 from storyverse.integrations.video.kaggle_runner import (
+    get_kaggle_kernel_status,
     is_kaggle_auto_start_configured,
     trigger_kaggle_kernel,
 )
@@ -58,6 +59,7 @@ __all__ = [
     "VideoJobSubmission",
     "VideoProvider",
     "VideoWorkerHealth",
+    "get_kaggle_kernel_status",
     "get_video_provider",
     "is_kaggle_auto_start_configured",
     "trigger_kaggle_kernel",

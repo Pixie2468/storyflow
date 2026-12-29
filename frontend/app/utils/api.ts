@@ -1366,6 +1366,8 @@ export interface BackendGPUWorkerStatus {
   agnes_configured?: boolean;
   kaggle_configured?: boolean;
   kaggle_headless_online?: boolean;
+  kaggle_kernel_status?: string | null;
+  kaggle_failure_message?: string | null;
   worker_mode?: string;
   last_heartbeat_at?: string | null;
 }

@@ -26,6 +26,7 @@ from storyverse.integrations.video import (
     SelfHostGPUVideoProvider,
     VideoClipRequest,
     VideoProvider,
+    get_kaggle_kernel_status,
     is_kaggle_auto_start_configured,
     trigger_kaggle_kernel,
 )
@@ -1508,6 +1509,10 @@ async def get_gpu_worker_status(
     heartbeat_at = (
         str(_WORKER_HEARTBEAT["at"]) if isinstance(_WORKER_HEARTBEAT.get("at"), str) else None
     )
+    kaggle_status: str | None = None
+    kaggle_failure: str | None = None
+    if kaggle_configured:
+        kaggle_status, kaggle_failure = await get_kaggle_kernel_status(settings)
 
     if isinstance(video_provider, AgnesVideoProvider) and agnes_configured:
         return GPUWorkerStatusResponse(
@@ -1520,6 +1525,8 @@ async def get_gpu_worker_status(
             agnes_configured=True,
             kaggle_configured=kaggle_configured,
             kaggle_headless_online=headless_online,
+            kaggle_kernel_status=kaggle_status,
+            kaggle_failure_message=kaggle_failure,
             worker_mode="agnes_async",
             last_heartbeat_at=heartbeat_at,
         )
@@ -1535,6 +1542,8 @@ async def get_gpu_worker_status(
             agnes_configured=agnes_configured,
             kaggle_configured=kaggle_configured,
             kaggle_headless_online=True,
+            kaggle_kernel_status=kaggle_status,
+            kaggle_failure_message=kaggle_failure,
             worker_mode="kaggle_headless",
             last_heartbeat_at=heartbeat_at,
         )
@@ -1548,9 +1557,12 @@ async def get_gpu_worker_status(
             model=settings.gpu_worker_model,
             gpu_name="Kaggle Auto-Start (T4 x2 · headless)",
             queue_size=0,
+            error=kaggle_failure,
             agnes_configured=agnes_configured,
             kaggle_configured=True,
             kaggle_headless_online=False,
+            kaggle_kernel_status=kaggle_status,
+            kaggle_failure_message=kaggle_failure,
             worker_mode="kaggle_autostart",
             last_heartbeat_at=heartbeat_at,
         )
@@ -1562,10 +1574,12 @@ async def get_gpu_worker_status(
         model=health.model,
         gpu_name=health.gpu_name,
         queue_size=health.queue_size,
-        error=health.error,
+        error=health.error or kaggle_failure,
         agnes_configured=agnes_configured,
         kaggle_configured=kaggle_configured,
         kaggle_headless_online=headless_online,
+        kaggle_kernel_status=kaggle_status,
+        kaggle_failure_message=kaggle_failure,
         worker_mode="ngrok" if health.online and health.provider == "selfhost_gpu" else settings.video_provider,
         last_heartbeat_at=heartbeat_at,
     )
