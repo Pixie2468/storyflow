@@ -2,9 +2,9 @@
 .env
 .env.*
 !.env.prod.example
-media/
-tests/
+/media/
+/tests/
 ../notebooks/
 __pycache__/
 *.pyc
-.venv/
+/.venv/

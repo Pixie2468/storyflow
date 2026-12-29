@@ -207,6 +207,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       options: { redirectTo },
     });
     if (error) {
+      // Fallback cleanly if "Allow manual linking" is turned off in Supabase Auth settings.
+      if (error.message.toLowerCase().includes("manual linking is disabled")) {
+        const { error: oauthError } = await supabase.auth.signInWithOAuth({
+          provider: "google",
+          options: { redirectTo },
+        });
+        if (oauthError) throw oauthError;
+        return;
+      }
       throw error;
     }
   }, [session]);
