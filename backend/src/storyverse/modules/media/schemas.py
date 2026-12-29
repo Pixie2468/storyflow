@@ -214,6 +214,9 @@ class VideoReelShotResponse(BaseModel):
     clip_url: str | None = None
     keyframe_url: str | None = None
     external_job_id: str | None = None
+    output_url: str | None = None
+    provider: str | None = None
+    retry_count: int = 0
     status: Literal["pending", "queued", "running", "completed", "failed"] = "pending"
     error: str | None = None
     base_prompt: str = ""
@@ -235,14 +238,21 @@ class VideoReelPlanResponse(BaseModel):
     video_url: str | None = None
     provider: str = "cloudflare"
     model: str = ""
+    locked_provider: str | None = None
+    locked_model: str | None = None
+    pipeline_status: str = "idle"
+    status_message: str | None = None
+    next_submit_at: str | None = None
+    auto_started_kaggle: bool = False
+    can_resume: bool = False
     failures: list[str] = Field(default_factory=list)
 
 
 class VideoReelGenerateRequest(BaseModel):
     aspect_ratio: Literal["9:16", "16:9", "1:1"] = "9:16"
     visual_style: Literal["2d_anime", "2d_cartoon", "3d_animation", "real_person"] = "2d_anime"
-    target_shot_seconds: float = Field(default=4.5, ge=2.5, le=8.0)
-    max_shots: int = Field(default=45, ge=2, le=45)
+    target_shot_seconds: float = Field(default=4.5, ge=2.5, le=12.0)
+    max_shots: int = Field(default=60, ge=2, le=60)
     poses_per_shot: int = Field(default=2, ge=2, le=3)
     episode_number: int | None = Field(default=None, ge=1)
 
@@ -260,10 +270,12 @@ class VideoRenderRequest(BaseModel):
 class VideoRenderResponse(BaseModel):
     job_id: uuid.UUID
     story_id: uuid.UUID
-    video_url: str
+    video_url: str = ""
     duration_seconds: float
     aspect_ratio: Literal["9:16", "16:9", "1:1"]
     shot_count: int
+    status: Literal["completed", "queued_remote_stitch"] = "completed"
+    message: str | None = None
 
 
 class GPUWorkerStatusResponse(BaseModel):
@@ -274,12 +286,67 @@ class GPUWorkerStatusResponse(BaseModel):
     gpu_name: str | None = None
     queue_size: int = 0
     error: str | None = None
+    agnes_configured: bool = False
+    kaggle_configured: bool = False
+    kaggle_headless_online: bool = False
+    worker_mode: str = "auto"
+    last_heartbeat_at: str | None = None
 
 
 class AIVideoSubmitRequest(BaseModel):
     aspect_ratio: Literal["9:16", "16:9", "1:1"] = "16:9"
     visual_style: Literal["2d_anime", "2d_cartoon", "3d_animation", "real_person"] = "3d_animation"
-    target_shot_seconds: float = Field(default=5.0, ge=3.0, le=6.0)
-    max_shots: int = Field(default=36, ge=1, le=45)
+    target_shot_seconds: float = Field(default=5.0, ge=3.0, le=12.0)
+    max_shots: int = Field(default=60, ge=1, le=60)
     episode_number: int | None = Field(default=None, ge=1)
     use_keyframe_i2v: bool = True
+    preferred_provider: Literal["auto", "agnes", "selfhost_gpu", "flux_motion"] = "auto"
+
+
+class WorkerClaimedJob(BaseModel):
+    story_id: uuid.UUID
+    shot_number: int
+    prompt: str
+    negative_prompt: str = (
+        "worst quality, blurry, jittery, distorted, static image, watermark, text, subtitles, logo"
+    )
+    width: int = 704
+    height: int = 480
+    duration_seconds: float = 4.5
+    fps: int = 24
+    keyframe_url: str | None = None
+    model: str = "ltx-video"
+
+
+class WorkerStitchClip(BaseModel):
+    url: str
+    duration_sec: float = 4.5
+    ext: str = "mp4"
+
+
+class WorkerStitchJob(BaseModel):
+    story_id: uuid.UUID
+    aspect_ratio: Literal["9:16", "16:9", "1:1"] = "16:9"
+    width: int = 1280
+    height: int = 720
+    include_subtitles: bool = True
+    clips: list[WorkerStitchClip] = Field(default_factory=list)
+    audio_url: str | None = None
+    audio_start_sec: float = 0.0
+    ass_subtitles: str | None = None
+
+
+class WorkerClaimResponse(BaseModel):
+    job: WorkerClaimedJob | None = None
+    stitch_job: WorkerStitchJob | None = None
+    pending_count: int = 0
+
+
+class WorkerFailRequest(BaseModel):
+    error: str = Field(default="Worker reported failure.", max_length=1000)
+
+
+class WorkerHeartbeatRequest(BaseModel):
+    gpu_name: str | None = Field(default=None, max_length=160)
+    model: str | None = Field(default=None, max_length=100)
+    queue_size: int = Field(default=0, ge=0)

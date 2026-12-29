@@ -50,11 +50,13 @@ class SupabaseMediaStorage(MediaStorage):
         encoded_path = self._encode_path(path)
         upload_url = f"{supabase_url}/storage/v1/object/{bucket}/{encoded_path}"
         headers = {
-            "Authorization": f"Bearer {service_key}",
             "apikey": service_key,
             "Content-Type": content_type,
             "x-upsert": "true",
         }
+        # New Supabase Secret keys (`sb_secret_...`) use `apikey` only; legacy `service_role` JWTs use Bearer too.
+        if not service_key.startswith("sb_secret_"):
+            headers["Authorization"] = f"Bearer {service_key}"
 
         async with httpx.AsyncClient(timeout=60.0) as client:
             try:
@@ -77,10 +79,9 @@ class SupabaseMediaStorage(MediaStorage):
         supabase_url, service_key, bucket = self._ensure_configured()
         encoded_path = self._encode_path(path)
         delete_url = f"{supabase_url}/storage/v1/object/{bucket}/{encoded_path}"
-        headers = {
-            "Authorization": f"Bearer {service_key}",
-            "apikey": service_key,
-        }
+        headers = {"apikey": service_key}
+        if not service_key.startswith("sb_secret_"):
+            headers["Authorization"] = f"Bearer {service_key}"
         async with httpx.AsyncClient(timeout=30.0) as client:
             response = await client.delete(delete_url, headers=headers)
             if response.status_code >= 400 and response.status_code != 404:

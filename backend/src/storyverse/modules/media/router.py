@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import hmac
 import uuid
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Request, Response
+from fastapi import APIRouter, Depends, File, Header, HTTPException, Request, Response, UploadFile
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from storyverse.config import settings
 from storyverse.core.auth import CurrentUser
 from storyverse.core.exceptions import DomainValidationError, MediaConfigurationError
 from storyverse.db.session import get_db
@@ -44,10 +46,28 @@ from storyverse.modules.media.schemas import (
     VideoRenderRequest,
     VideoRenderResponse,
     VoiceOptionResponse,
+    WorkerClaimResponse,
+    WorkerFailRequest,
+    WorkerHeartbeatRequest,
 )
 from storyverse.modules.stories import service as stories_service
 
 router = APIRouter(tags=["Media"])
+
+
+def _verify_worker_secret(authorization: str | None = Header(default=None)) -> None:
+    """Authenticate headless Kaggle/Colab workers & cron ticks using GPU_WORKER_SECRET."""
+    expected = settings.gpu_worker_secret.strip()
+    if not expected:
+        raise HTTPException(
+            status_code=503,
+            detail="GPU_WORKER_SECRET is not configured on the backend.",
+        )
+    if not authorization or not authorization.startswith("Bearer "):
+        raise HTTPException(status_code=401, detail="Missing worker Bearer token.")
+    provided = authorization.removeprefix("Bearer ").strip()
+    if not hmac.compare_digest(provided, expected):
+        raise HTTPException(status_code=401, detail="Invalid worker Bearer token.")
 
 
 @router.get("/media/config", response_model=MediaConfigResponse)
@@ -453,7 +473,7 @@ async def regenerate_ai_video_shot_endpoint(
     db: Annotated[AsyncSession, Depends(get_db)],
     video_provider: Annotated[VideoProvider, Depends(get_video_provider)],
 ) -> VideoReelPlanResponse:
-    """Re-submit a single shot to the Kaggle/Colab GPU worker."""
+    """Re-submit a single shot on the story's SAME locked model."""
     await stories_service.assert_guest_job_quota(db, user)
     return await service.regenerate_ai_video_shot(
         db,
@@ -462,3 +482,126 @@ async def regenerate_ai_video_shot_endpoint(
         shot_number=shot_number,
         owner_id=user.sub,
     )
+
+
+@router.post(
+    "/stories/{story_id}/ai-video/resume",
+    response_model=VideoReelPlanResponse,
+)
+async def resume_ai_video_shots_endpoint(
+    story_id: uuid.UUID,
+    user: CurrentUser,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    video_provider: Annotated[VideoProvider, Depends(get_video_provider)],
+) -> VideoReelPlanResponse:
+    """Resume paused/failed shots on the EXACT SAME locked model (keeps finished clips)."""
+    await stories_service.assert_guest_job_quota(db, user)
+    return await service.resume_ai_video_shots(
+        db,
+        video_provider=video_provider,
+        story_id=story_id,
+        owner_id=user.sub,
+    )
+
+
+# ---------------------------------------------------------------------------
+# Headless Kaggle / Colab Outbound Worker & Cron Routes (Bearer GPU_WORKER_SECRET)
+# ---------------------------------------------------------------------------
+
+
+@router.post("/media/worker/heartbeat")
+async def worker_heartbeat_endpoint(
+    payload: WorkerHeartbeatRequest,
+    _: Annotated[None, Depends(_verify_worker_secret)],
+) -> dict:
+    """Record live heartbeat from an outbound-polling Kaggle/Colab GPU worker."""
+    return service.record_worker_heartbeat(payload)
+
+
+@router.post("/media/worker/claim", response_model=WorkerClaimResponse)
+async def worker_claim_job_endpoint(
+    db: Annotated[AsyncSession, Depends(get_db)],
+    _: Annotated[None, Depends(_verify_worker_secret)],
+) -> WorkerClaimResponse:
+    """Atomically claim the next pending headless-Kaggle shot across all stories."""
+    return await service.claim_next_worker_shot(db)
+
+
+@router.post("/media/worker/jobs/{story_id}/shots/{shot_number}/complete")
+async def worker_complete_job_endpoint(
+    story_id: uuid.UUID,
+    shot_number: int,
+    file: Annotated[UploadFile, File(...)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+    storage: Annotated[MediaStorage, Depends(get_media_storage)],
+    _: Annotated[None, Depends(_verify_worker_secret)],
+) -> dict:
+    """Upload a finished MP4 clip from the headless Kaggle worker and auto-stitch when ready."""
+    mp4_bytes = await file.read()
+    return await service.complete_worker_shot(
+        db,
+        storage=storage,
+        story_id=story_id,
+        shot_number=shot_number,
+        mp4_bytes=mp4_bytes,
+    )
+
+
+@router.post("/media/worker/jobs/{story_id}/shots/{shot_number}/fail")
+async def worker_fail_job_endpoint(
+    story_id: uuid.UUID,
+    shot_number: int,
+    payload: WorkerFailRequest,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    _: Annotated[None, Depends(_verify_worker_secret)],
+) -> dict:
+    """Report a failed shot from the headless Kaggle worker (retries on SAME locked model)."""
+    return await service.fail_worker_shot(
+        db,
+        story_id=story_id,
+        shot_number=shot_number,
+        error_message=payload.error,
+    )
+
+
+@router.post("/media/worker/stitch/{story_id}/complete")
+async def worker_complete_stitch_endpoint(
+    story_id: uuid.UUID,
+    file: Annotated[UploadFile, File(...)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+    storage: Annotated[MediaStorage, Depends(get_media_storage)],
+    _: Annotated[None, Depends(_verify_worker_secret)],
+) -> dict:
+    """Upload the final ffmpeg-stitched MP4 from the headless Kaggle worker."""
+    mp4_bytes = await file.read()
+    return await service.complete_worker_stitch(
+        db,
+        storage=storage,
+        story_id=story_id,
+        mp4_bytes=mp4_bytes,
+    )
+
+
+@router.post("/media/worker/stitch/{story_id}/fail")
+async def worker_fail_stitch_endpoint(
+    story_id: uuid.UUID,
+    payload: WorkerFailRequest,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    _: Annotated[None, Depends(_verify_worker_secret)],
+) -> dict:
+    """Report a failed remote stitch job (retries on Kaggle)."""
+    return await service.fail_worker_stitch(
+        db,
+        story_id=story_id,
+        error_message=payload.error,
+    )
+
+
+@router.post("/media/cron/advance-videos")
+async def cron_advance_videos_endpoint(
+    db: Annotated[AsyncSession, Depends(get_db)],
+    storage: Annotated[MediaStorage, Depends(get_media_storage)],
+    _: Annotated[None, Depends(_verify_worker_secret)],
+) -> dict:
+    """Advance all active Agnes queues in the background (safe for 60+ min wait times)."""
+    return await service.advance_all_active_video_plans(db, storage=storage)

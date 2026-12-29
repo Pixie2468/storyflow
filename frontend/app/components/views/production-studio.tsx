@@ -52,6 +52,7 @@ import {
   regenerateComicReelPanelApi,
   regenerateVideoReelShotApi,
   renderStoryVideoMp4Api,
+  resumeAiVideoShotsApi,
   submitAiVideoShotsApi,
   type BackendEpisodeSoundCue,
   type BackendGPUWorkerStatus,
@@ -213,17 +214,20 @@ function ProductionStudioInner({
   const [generatingGifReel, setGeneratingGifReel] = useState(false);
   const [regeneratingShot, setRegeneratingShot] = useState<number | null>(null);
   const [renderingFinalMp4, setRenderingFinalMp4] = useState(false);
-  // Free Plan Open-Source GPU Worker (Kaggle / Google Colab + ngrok -> LTX-Video / Wan2.1)
+  // Free Plan Open-Source & Async Video Engine (Agnes AI -> Headless/Local Kaggle LTX -> FLUX)
   const [gpuStatus, setGpuStatus] = useState<BackendGPUWorkerStatus | null>(null);
   const [checkingGpu, setCheckingGpu] = useState(false);
   const [useKeyframeI2V, setUseKeyframeI2V] = useState(true);
   const [submittingGpu, setSubmittingGpu] = useState(false);
+  const [resumingVideo, setResumingVideo] = useState(false);
+  const [preferredProvider, setPreferredProvider] = useState<
+    "auto" | "agnes" | "selfhost_gpu" | "flux_motion"
+  >("auto");
   const isLocalDevEnv =
     process.env.NEXT_PUBLIC_APP_ENV !== "production" &&
     gpuStatus?.provider !== "gemini";
 
   const checkGpuWorker = async () => {
-    if (process.env.NEXT_PUBLIC_APP_ENV === "production") return;
     setCheckingGpu(true);
     try {
       setGpuStatus(await getGpuWorkerStatusApi());
@@ -235,32 +239,52 @@ function ProductionStudioInner({
   };
 
   useEffect(() => {
-    if (process.env.NEXT_PUBLIC_APP_ENV === "production") return;
     void checkGpuWorker();
   }, []);
 
-  // Auto-poll any queued/running GPU video jobs every 6s until finished.
+  // Adaptive auto-poll: 30s for Agnes free queue (tolerates 60+ min wait), 8s for Kaggle/LTX & stitching.
   useEffect(() => {
     if (!activeProject.backendId || !videoReelPlan) return;
-    const hasPending = videoReelPlan.shots.some(
-      (s) => s.status === "queued" || s.status === "running",
-    );
+    const isStitching = videoReelPlan.pipeline_status === "stitching";
+    const hasPending =
+      isStitching ||
+      videoReelPlan.shots.some(
+        (s) =>
+          s.status === "pending" ||
+          s.status === "queued" ||
+          s.status === "running",
+      );
     if (!hasPending) return;
+    const isAgnes =
+      !isStitching &&
+      (videoReelPlan.locked_provider || videoReelPlan.provider) === "agnes";
+    const intervalMs = isAgnes ? 30_000 : 8_000;
     const id = window.setInterval(async () => {
       try {
         const updated = await pollAiVideoShotsApi(activeProject.backendId!);
         setVideoReelPlan(updated);
-        const stillPending = updated.shots.some(
-          (s) => s.status === "queued" || s.status === "running",
-        );
+        if (updated.video_url) setRenderedVideoUrl(updated.video_url);
+        const stillPending =
+          updated.pipeline_status === "stitching" ||
+          updated.shots.some(
+            (s) =>
+              s.status === "pending" ||
+              s.status === "queued" ||
+              s.status === "running",
+          );
         if (!stillPending) {
           await refreshBackendProject(activeProject.backendId!);
-          notify("All GPU AI video clips finished!", "success");
+          notify(
+            updated.video_url
+              ? "All clips finished & final MP4 rendered!"
+              : "Video queue finished!",
+            "success",
+          );
         }
       } catch {
-        // Keep polling softly if tunnel blips.
+        // Keep polling softly if network/tunnel blips.
       }
-    }, 6000);
+    }, intervalMs);
     return () => window.clearInterval(id);
   }, [activeProject.backendId, videoReelPlan, refreshBackendProject, notify]);
 
@@ -268,28 +292,56 @@ function ProductionStudioInner({
     if (!activeProject.backendId) return;
     setSubmittingGpu(true);
     try {
+      const effectiveShotSec =
+        preferredProvider === "agnes" ||
+        (preferredProvider === "auto" && gpuStatus?.agnes_configured)
+          ? Math.max(8, Math.min(12, vidShotSeconds >= 8 ? vidShotSeconds : 10))
+          : Math.min(5, vidShotSeconds);
       const res = await submitAiVideoShotsApi(activeProject.backendId, {
         aspect_ratio: vidAspect,
         visual_style: vidStyle,
-        target_shot_seconds: vidShotSeconds,
-        max_shots: 36,
+        target_shot_seconds: effectiveShotSec,
+        max_shots: 60,
         episode_number: vidEpisodeNum,
         use_keyframe_i2v: useKeyframeI2V,
+        preferred_provider: preferredProvider,
       });
       setVideoReelPlan(res);
+      if (res.video_url) setRenderedVideoUrl(res.video_url);
       await refreshBackendProject(activeProject.backendId);
-      const queued = res.shots.filter((s) => s.external_job_id).length;
       notify(
-        `Submitted ${queued} AI video clip(s) to GPU worker — auto-fetching as each finishes!`,
+        res.status_message ||
+          `Locked story to ${res.locked_model || res.locked_provider} — clips are generating in the background!`,
         res.failures.length > 0 ? "info" : "success",
       );
     } catch (err) {
       notify(
-        err instanceof Error ? err.message : "Failed to submit GPU video jobs.",
+        err instanceof Error ? err.message : "Failed to submit AI video jobs.",
         "info",
       );
     } finally {
       setSubmittingGpu(false);
+    }
+  };
+
+  const handleResumeAiVideo = async () => {
+    if (!activeProject.backendId) return;
+    setResumingVideo(true);
+    try {
+      const res = await resumeAiVideoShotsApi(activeProject.backendId);
+      setVideoReelPlan(res);
+      await refreshBackendProject(activeProject.backendId);
+      notify(
+        `Resumed remaining clips on ${res.locked_model || res.locked_provider} (keeps completed clips & art style!)`,
+        "success",
+      );
+    } catch (err) {
+      notify(
+        err instanceof Error ? err.message : "Failed to resume video queue.",
+        "info",
+      );
+    } finally {
+      setResumingVideo(false);
     }
   };
 
@@ -375,10 +427,14 @@ function ProductionStudioInner({
         aspect_ratio: vidAspect,
         include_subtitles: vidSubtitles,
       });
-      setRenderedVideoUrl(res.video_url);
+      if (res.video_url) {
+        setRenderedVideoUrl(res.video_url);
+      }
       await refreshBackendProject(activeProject.backendId);
       notify(
-        `Rendered final synced MP4 (${formatMmSs(res.duration_seconds)})!`,
+        res.status === "queued_remote_stitch"
+          ? res.message || "Queued final MP4 stitch on headless Kaggle worker!"
+          : `Rendered final synced MP4 (${formatMmSs(res.duration_seconds)})!`,
         "success",
       );
     } catch (err) {
@@ -1478,7 +1534,7 @@ function ProductionStudioInner({
                 <div className="grid sm:grid-cols-2 lg:grid-cols-5 gap-3">
                   <div>
                     <label className="sv-mono-label text-[10px] block mb-1.5">
-                      Episode Scope (max 3:00)
+                      Episode Scope (max 5:00)
                     </label>
                     <select
                       value={vidEpisodeNum === null ? "all" : String(vidEpisodeNum)}
@@ -1494,7 +1550,7 @@ function ProductionStudioInner({
                           EP {String(ep.number).padStart(2, "0")} · {ep.title.slice(0, 18)}
                         </option>
                       ))}
-                      <option value="all">Full story (first 3:00)</option>
+                      <option value="all">Full story (first 5:00)</option>
                     </select>
                   </div>
                   <div>
@@ -1537,9 +1593,10 @@ function ProductionStudioInner({
                       onChange={(e) => setVidShotSeconds(Number(e.target.value))}
                       className="sv-input px-3 py-2 text-xs"
                     >
-                      <option value="3.5">Fast (~3.5s / GIF)</option>
-                      <option value="4.5">Balanced (~4.5s / GIF)</option>
-                      <option value="6">Relaxed (~6.0s / GIF)</option>
+                      <option value="4">LTX / Fast (~4s / clip)</option>
+                      <option value="4.5">Balanced (~4.5s / clip)</option>
+                      <option value="10">Agnes 720p (~10s / clip)</option>
+                      <option value="12">Agnes Max (~12s / clip)</option>
                     </select>
                   </div>
                   <div>
@@ -1559,111 +1616,125 @@ function ProductionStudioInner({
 
                 {(() => {
                   const estDur = Math.min(
-                    180,
+                    300,
                     activeProject.audioDurationSeconds ||
                       activeProject.targetDurationSeconds ||
-                      120,
+                      150,
                   );
+                  const isAgnesActive =
+                    preferredProvider === "agnes" ||
+                    (preferredProvider === "auto" && Boolean(gpuStatus?.agnes_configured));
+                  const effectiveClipSec = isAgnesActive ? Math.max(8, Math.min(12, vidShotSeconds)) : Math.min(5, vidShotSeconds);
                   const estShots = Math.min(
-                    45,
-                    Math.max(2, Math.round(estDur / vidShotSeconds)),
+                    60,
+                    Math.max(2, Math.round(estDur / effectiveClipSec)),
+                  );
+                  const canRunAiVideo = Boolean(
+                    gpuStatus?.online ||
+                      gpuStatus?.agnes_configured ||
+                      gpuStatus?.kaggle_configured ||
+                      preferredProvider === "flux_motion",
                   );
                   return (
                     <div className="space-y-3">
-                      {/* Kaggle / Colab GPU Worker bar is strictly LOCAL DEV ONLY */}
-                      {isLocalDevEnv && (
-                        <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-sv-border bg-sv-surface-subtle px-3.5 py-2.5 text-xs">
-                          <div className="flex flex-wrap items-center gap-2">
+                      <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-sv-border bg-sv-surface-subtle px-3.5 py-2.5 text-xs">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span
+                            className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full font-mono text-[10px] uppercase tracking-[0.05em] ${
+                              gpuStatus?.online || gpuStatus?.agnes_configured || gpuStatus?.kaggle_configured
+                                ? "bg-emerald-100 text-emerald-800 border border-emerald-200"
+                                : "bg-amber-100 text-amber-800 border border-amber-200"
+                            }`}
+                          >
                             <span
-                              className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full font-mono text-[10px] uppercase tracking-[0.05em] ${
-                                gpuStatus?.online
-                                  ? "bg-emerald-100 text-emerald-800 border border-emerald-200"
-                                  : "bg-amber-100 text-amber-800 border border-amber-200"
+                              className={`size-1.5 rounded-full ${
+                                gpuStatus?.online || gpuStatus?.agnes_configured || gpuStatus?.kaggle_configured
+                                  ? "bg-emerald-600"
+                                  : "bg-amber-500"
                               }`}
-                            >
-                              <span
-                                className={`size-1.5 rounded-full ${
-                                  gpuStatus?.online ? "bg-emerald-600" : "bg-amber-500"
-                                }`}
-                              />
-                              {gpuStatus?.online
-                                ? `Local Dev GPU · ${gpuStatus.model}${gpuStatus.gpu_name ? ` (${gpuStatus.gpu_name})` : ""}`
-                                : "Local Dev GPU Offline"}
-                            </span>
-                            <span className="text-sv-text-secondary">
-                              {gpuStatus?.online
-                                ? `Queue: ${gpuStatus.queue_size}`
-                                : gpuStatus?.error ||
-                                  "Run notebooks/storyverse_gpu_worker.ipynb on Kaggle or Colab and paste GPU_WORKER_URL in backend/.env."}
-                            </span>
-                          </div>
-                          <div className="flex items-center gap-3">
-                            <label className="inline-flex items-center gap-1.5 text-[11.5px] text-sv-text-secondary cursor-pointer">
-                              <input
-                                type="checkbox"
-                                checked={useKeyframeI2V}
-                                onChange={(e) => setUseKeyframeI2V(e.target.checked)}
-                                className="accent-sv-accent size-3.5 cursor-pointer"
-                              />
-                              <span>Cloudflare keyframe (I2V)</span>
-                            </label>
-                            <button
-                              type="button"
-                              onClick={() => void checkGpuWorker()}
-                              disabled={checkingGpu}
-                              className="sv-btn-secondary py-1 px-2.5 text-[11px]"
-                            >
-                              {checkingGpu ? "Checking…" : "Refresh GPU"}
-                            </button>
-                          </div>
+                            />
+                            {gpuStatus?.agnes_configured && preferredProvider !== "selfhost_gpu"
+                              ? `Agnes 2.5 Flash · Ready ($0)`
+                              : gpuStatus?.kaggle_headless_online
+                                ? `Kaggle Headless · ${gpuStatus.model}`
+                                : gpuStatus?.kaggle_configured
+                                  ? `Kaggle Auto-Start Ready · ${gpuStatus.model}`
+                                  : gpuStatus?.online
+                                    ? `GPU Online · ${gpuStatus.model}${gpuStatus.gpu_name ? ` (${gpuStatus.gpu_name})` : ""}`
+                                    : "No AI Video Worker Ready (FLUX fallback active)"}
+                          </span>
+                          <select
+                            aria-label="Locked story video engine"
+                            value={preferredProvider}
+                            onChange={(e) =>
+                              setPreferredProvider(
+                                e.target.value as "auto" | "agnes" | "selfhost_gpu" | "flux_motion",
+                              )
+                            }
+                            className="sv-input px-2.5 py-1 text-[11px] bg-sv-surface"
+                          >
+                            <option value="auto">Auto lock (1 model/story)</option>
+                            <option value="agnes">Agnes AI (720p · 12s · async)</option>
+                            <option value="selfhost_gpu">Kaggle / Colab LTX-Video</option>
+                            <option value="flux_motion">FLUX Motion Clips ($0 instant)</option>
+                          </select>
                         </div>
-                      )}
+                        <div className="flex items-center gap-3">
+                          <label className="inline-flex items-center gap-1.5 text-[11.5px] text-sv-text-secondary cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={useKeyframeI2V}
+                              onChange={(e) => setUseKeyframeI2V(e.target.checked)}
+                              className="accent-sv-accent size-3.5 cursor-pointer"
+                            />
+                            <span>Keyframe (auto T2V if 429)</span>
+                          </label>
+                          <button
+                            type="button"
+                            onClick={() => void checkGpuWorker()}
+                            disabled={checkingGpu}
+                            className="sv-btn-secondary py-1 px-2.5 text-[11px]"
+                          >
+                            {checkingGpu ? "Checking…" : "Refresh status"}
+                          </button>
+                        </div>
+                      </div>
 
                       <div className="flex flex-wrap items-center justify-between gap-3">
                         <p className="text-[12.5px] text-sv-text-secondary">
-                          {isLocalDevEnv ? (
-                            <>
-                              <strong>Local Dev Free Plan (1–3 min max):</strong> Generates{" "}
-                              <strong>~{estShots} real AI video clips</strong> via your Kaggle/Colab T4 worker, synced to your Deepgram voice timeline &amp; rendered to <strong>.MP4</strong>.
-                            </>
-                          ) : (
-                            <>
-                              <strong>Production Video (1–3 min max):</strong> Uses the shared{" "}
-                              <strong>Google AI Studio Gemini API</strong> key (Veo enabled once billing is turned on). Local Colab/Kaggle worker is disabled in production.
-                            </>
-                          )}
+                          <strong>Story-Locked Free Video (2–5 min max):</strong> Locks{" "}
+                          <strong>ONE model</strong> for all ~{estShots} clips so art style never changes mid-story.{" "}
+                          {isAgnesActive
+                            ? "Agnes free queue can take 30–60+ min — safe to close tab; clips save automatically."
+                            : isLocalDevEnv
+                              ? "Kaggle auto-starts headlessly (or uses local ngrok) and falls back to T2V on Cloudflare 429."
+                              : "Runs completely in the background and auto-stitches your .MP4 when finished."}
                         </p>
                         <div className="flex flex-wrap items-center gap-2 shrink-0">
-                          {isLocalDevEnv && (
-                            <button
-                              type="button"
-                              onClick={() => void handleSubmitGpuAiVideo()}
-                              disabled={submittingGpu || !activeProject.backendId || !gpuStatus?.online}
-                              title={
-                                gpuStatus?.online
-                                  ? "Submit real AI video clip jobs to your Kaggle/Colab GPU worker"
-                                  : "Start notebooks/storyverse_gpu_worker.ipynb first"
-                              }
-                              className="sv-btn-primary py-2.5 px-5 text-xs disabled:opacity-45"
-                            >
-                              <IconFilm className="size-3.5" />
-                              <span>
-                                {submittingGpu
-                                  ? `Submitting ~${estShots} clips…`
-                                  : "Generate AI video (Colab/Kaggle)"}
-                              </span>
-                            </button>
-                          )}
+                          <button
+                            type="button"
+                            onClick={() => void handleSubmitGpuAiVideo()}
+                            disabled={submittingGpu || !activeProject.backendId || !canRunAiVideo}
+                            title="Lock ONE model for this entire story and generate all clips in the background"
+                            className="sv-btn-primary py-2.5 px-5 text-xs disabled:opacity-45"
+                          >
+                            <IconFilm className="size-3.5" />
+                            <span>
+                              {submittingGpu
+                                ? `Queueing ~${estShots} clips…`
+                                : "Generate story video (1 locked model)"}
+                            </span>
+                          </button>
                           <button
                             type="button"
                             onClick={() => void handleGenerateVideoReel()}
                             disabled={generatingGifReel || !activeProject.backendId}
                             className="sv-btn-secondary py-2.5 px-3.5 text-xs"
-                            title="Generate animated multi-pose clips using Cloudflare FLUX.2 klein"
+                            title="Generate animated multi-pose clips using Cloudflare FLUX"
                           >
                             <IconSparkles className="size-3.5" />
                             <span>
-                              {generatingGifReel ? "Generating…" : "Generate FLUX clips"}
+                              {generatingGifReel ? "Generating…" : "Instant FLUX clips"}
                             </span>
                           </button>
                         </div>
@@ -1690,6 +1761,8 @@ function ProductionStudioInner({
                     renderingMp4={renderingFinalMp4}
                     onRegenerateShot={(n) => void handleRegenerateVideoShot(n)}
                     regeneratingShot={regeneratingShot}
+                    onResume={() => void handleResumeAiVideo()}
+                    resuming={resumingVideo}
                   />
                 ) : (
                   <div className="rounded-xl border border-dashed border-sv-border-strong bg-sv-surface-subtle/50 p-10 text-center space-y-2">

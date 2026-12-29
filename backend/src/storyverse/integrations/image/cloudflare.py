@@ -23,6 +23,16 @@ logger = logging.getLogger(__name__)
 _CLOUDFLARE_API_BASE = "https://api.cloudflare.com/client/v4/accounts"
 
 
+def _parse_retry_after(response: httpx.Response, default_wait: float) -> float:
+    raw = response.headers.get("retry-after", "").strip()
+    if raw:
+        try:
+            return max(1.0, min(30.0, float(raw)))
+        except ValueError:
+            pass
+    return default_wait
+
+
 class CloudflareImageProvider(ImageProvider):
     """Calls Cloudflare Workers AI REST API to generate story thumbnails and portraits."""
 
@@ -118,12 +128,13 @@ class CloudflareImageProvider(ImageProvider):
                     ) from exc
 
                 if response.status_code in {429, 500, 502, 503, 504} and attempt + 1 < max_attempts:
-                    wait_sec = 1.5 * (attempt + 1)
+                    wait_sec = _parse_retry_after(response, 2.0 * (attempt + 1))
                     logger.warning(
-                        "Transient Cloudflare AI failure (%s) on attempt %d/%d; retrying in %.1fs",
+                        "Transient Cloudflare AI failure (%s) on attempt %d/%d (%s); retrying in %.1fs",
                         response.status_code,
                         attempt + 1,
                         max_attempts,
+                        response.text[:220].replace("\n", " "),
                         wait_sec,
                     )
                     await asyncio.sleep(wait_sec)
@@ -243,8 +254,33 @@ class CloudflareImageProvider(ImageProvider):
                     ) from exc
 
                 if response.status_code in {429, 500, 502, 503, 504} and attempt + 1 < max_attempts:
-                    await asyncio.sleep(1.5 * (attempt + 1))
+                    wait_sec = _parse_retry_after(response, 2.5 * (attempt + 1))
+                    logger.warning(
+                        "Transient Cloudflare FLUX.2 failure (%s) on attempt %d/%d (%s); retrying in %.1fs",
+                        response.status_code,
+                        attempt + 1,
+                        max_attempts,
+                        response.text[:220].replace("\n", " "),
+                        wait_sec,
+                    )
+                    await asyncio.sleep(wait_sec)
                     continue
+
+                if response.status_code == 429 and input_image_bytes is None:
+                    fallback_model = "@cf/black-forest-labs/flux-1-schnell"
+                    if self._edit_model.lower() != fallback_model:
+                        logger.warning(
+                            "Cloudflare %s returned 429 (%s); falling back to %s for base frame.",
+                            self._edit_model,
+                            response.text[:220].replace("\n", " "),
+                            fallback_model,
+                        )
+                        return await self._generate_schnell_fallback(
+                            account_id=account_id,
+                            api_token=api_token,
+                            model=fallback_model,
+                            prompt=prompt,
+                        )
 
                 if response.status_code >= 400:
                     raise MediaGenerationError(
@@ -279,4 +315,44 @@ class CloudflareImageProvider(ImageProvider):
         raise MediaGenerationError(
             last_error or "Cloudflare FLUX.2 pose generation failed.",
             details={"provider": self.provider_name, "model": self._edit_model},
+        )
+
+    async def _generate_schnell_fallback(
+        self,
+        *,
+        account_id: str,
+        api_token: str,
+        model: str,
+        prompt: str,
+    ) -> ImageGenerationResult:
+        """Fallback to cheaper FLUX.1-schnell JSON endpoint when FLUX.2 hits HTTP 429."""
+        url = f"{_CLOUDFLARE_API_BASE}/{account_id}/ai/run/{model}"
+        headers = {
+            "Authorization": f"Bearer {api_token}",
+            "Content-Type": "application/json",
+        }
+        payload = {"prompt": prompt.strip(), "steps": max(1, min(4, self._default_steps))}
+        async with httpx.AsyncClient(timeout=self._timeout) as client:
+            response = await client.post(url, headers=headers, json=payload)
+        if response.status_code >= 400:
+            raise MediaGenerationError(
+                f"Cloudflare fallback {model} returned HTTP {response.status_code}: {response.text[:350]}",
+                details={"provider": self.provider_name, "model": model},
+            )
+        body = response.json()
+        result_obj = body.get("result") or {}
+        b64_image = result_obj.get("image") if isinstance(result_obj, dict) else None
+        if not isinstance(b64_image, str) or not b64_image.strip():
+            raise MediaGenerationError(
+                f"Cloudflare fallback {model} returned no image payload.",
+                details={"provider": self.provider_name, "model": model},
+            )
+        raw_bytes = base64.b64decode(b64_image.strip())
+        detected_ct, ext = detect_image_format(raw_bytes, "image/jpeg")
+        return ImageGenerationResult(
+            data=raw_bytes,
+            content_type=detected_ct,
+            extension=ext,
+            provider=self.provider_name,
+            model=model,
         )

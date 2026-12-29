@@ -119,8 +119,8 @@ def build_fallback_timeline(
     return timeline
 
 
-FREE_PLAN_MAX_VIDEO_SECONDS = 180.0
-FREE_PLAN_MAX_SHOTS = 45
+FREE_PLAN_MAX_VIDEO_SECONDS = 300.0
+FREE_PLAN_MAX_SHOTS = 60
 
 
 def filter_timeline_for_free_plan(
@@ -190,7 +190,7 @@ def group_timeline_into_shots(
         return []
     ordered = sorted(timeline, key=lambda b: float(b.get("start_sec") or 0.0))
     total_dur = float(total_audio_duration or ordered[-1].get("end_sec") or 10.0)
-    safe_target = max(2.5, min(8.0, float(target_shot_seconds)))
+    safe_target = max(2.5, min(12.0, float(target_shot_seconds)))
     clamped_max = max(2, min(FREE_PLAN_MAX_SHOTS, max_shots))
 
     # Build contiguous shot windows strictly following beat boundaries until each shot
@@ -562,6 +562,8 @@ def _render_full_mp4_sync(
                 "-c:v", "libx264",
                 "-preset", "veryfast",
                 "-crf", "23",
+                "-pix_fmt", "yuv420p",
+                "-vsync", "cfr",
                 "-an",
                 str(seg_path),
             ]

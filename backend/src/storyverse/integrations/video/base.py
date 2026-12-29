@@ -11,17 +11,19 @@ VideoStatusLiteral = Literal["queued", "running", "completed", "failed"]
 
 @dataclass(frozen=True, slots=True)
 class VideoClipRequest:
-    """Normalized request for generating one short AI video clip (~3–6s)."""
+    """Normalized request for generating one short AI video clip (~3–12s)."""
 
     prompt: str
     width: int = 704
     height: int = 480
     duration_seconds: float = 5.0
     fps: int = 24
+    aspect_ratio: str = "16:9"
     negative_prompt: str = (
         "worst quality, blurry, jittery, distorted, static image, watermark, text, subtitles, logo"
     )
     image_bytes: bytes | None = None  # Optional reference frame for Image-to-Video (I2V)
+    reference_image_urls: tuple[str, ...] = ()  # Up to 5 character/style ref URLs (Agnes)
     seed: int | None = None
 
 
@@ -44,6 +46,7 @@ class VideoJobStatus:
     progress_pct: int = 0
     error: str | None = None
     model: str | None = None
+    output_url: str | None = None
 
 
 @dataclass(frozen=True, slots=True)

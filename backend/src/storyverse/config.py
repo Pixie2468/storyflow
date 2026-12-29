@@ -94,10 +94,24 @@ class Settings(BaseSettings):
     sfx_ambience_volume: float = Field(default=0.0, ge=0.0, le=0.6)
     sfx_effect_volume: float = Field(default=0.65, ge=0.0, le=1.0)
 
-    # Video generation ("selfhost_gpu" local dev only; "gemini" Veo in production / Vercel)
-    video_provider: str = Field(
-        default_factory=lambda: "gemini" if os.getenv("VERCEL") == "1" else "selfhost_gpu"
-    )
+    # Video generation:
+    # - "auto": story-level lock (Agnes AI -> Kaggle/Colab LTX-Video -> FLUX motion clips)
+    # - "agnes": Agnes AI free promo (agnes-video-2.5-flash, 720p, 4-12s clips, ~1 req/min)
+    # - "selfhost_gpu": Kaggle/Colab LTX-Video (headless outbound poll OR local ngrok)
+    # - "gemini": Google AI Studio Veo (paid Creator Studio later)
+    # - "flux_motion": Cloudflare FLUX animated motion clips
+    video_provider: str = Field(default="auto")
+    agnes_api_key: str = ""
+    agnes_base_url: str = "https://apihub.agnes-ai.com/v1"
+    agnes_video_model: str = "agnes-video-2.5-flash"
+    agnes_min_interval_seconds: int = Field(default=62, ge=0, le=600)
+    agnes_timeout_seconds: float = Field(default=45.0, gt=0.0)
+    # Kaggle headless auto-starter (uses Kaggle REST API — works on Vercel too)
+    kaggle_username: str = ""
+    kaggle_key: str = ""
+    kaggle_kernel_slug: str = ""  # e.g. "your-username/storyverse-gpu-worker"
+    kaggle_auto_start: bool = True
+    kaggle_start_cooldown_seconds: int = Field(default=300, ge=30, le=3600)
     gpu_worker_url: str = ""
     gpu_worker_secret: str = ""
     gpu_worker_model: str = "ltx-video"

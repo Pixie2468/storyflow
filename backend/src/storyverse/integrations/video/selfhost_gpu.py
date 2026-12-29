@@ -20,6 +20,16 @@ from storyverse.integrations.video.base import (
 logger = logging.getLogger(__name__)
 
 
+def _clean_worker_error(status_code: int, body: str) -> str:
+    """Turn verbose ngrok HTML error pages into crisp actionable messages."""
+    text = body or ""
+    if "ERR_NGROK_3200" in text or "is offline" in text.lower():
+        return "GPU worker tunnel is offline (ERR_NGROK_3200). Start the Kaggle/Colab notebook or enable headless Kaggle auto-start."
+    if "<html" in text.lower() or "<!doctype" in text.lower():
+        return f"GPU worker returned HTML error (HTTP {status_code}). Check that the notebook is still running."
+    return f"HTTP {status_code}: {text[:250]}"
+
+
 class SelfHostGPUVideoProvider(VideoProvider):
     """Calls the FastAPI worker running inside a Kaggle or Colab notebook via ngrok/tunnel."""
 
@@ -72,7 +82,7 @@ class SelfHostGPUVideoProvider(VideoProvider):
                     online=False,
                     provider=self.provider_name,
                     model=self._model,
-                    error=f"Worker returned HTTP {resp.status_code}",
+                    error=_clean_worker_error(resp.status_code, resp.text),
                 )
             data = resp.json()
             return VideoWorkerHealth(
@@ -125,7 +135,7 @@ class SelfHostGPUVideoProvider(VideoProvider):
 
         if resp.status_code >= 400:
             raise MediaGenerationError(
-                f"GPU worker rejected job (HTTP {resp.status_code}): {resp.text[:350]}",
+                f"GPU worker rejected job ({_clean_worker_error(resp.status_code, resp.text)})",
                 details={"provider": self.provider_name},
             )
 
@@ -159,7 +169,7 @@ class SelfHostGPUVideoProvider(VideoProvider):
             return VideoJobStatus(
                 external_job_id=external_job_id,
                 status="failed",
-                error=f"HTTP {resp.status_code}: {resp.text[:250]}",
+                error=_clean_worker_error(resp.status_code, resp.text),
             )
         data = resp.json()
         raw_status = str(data.get("status") or "running").lower()
@@ -187,7 +197,7 @@ class SelfHostGPUVideoProvider(VideoProvider):
 
         if resp.status_code >= 400:
             raise MediaGenerationError(
-                f"GPU worker video download failed (HTTP {resp.status_code}): {resp.text[:250]}"
+                f"GPU worker video download failed ({_clean_worker_error(resp.status_code, resp.text)})"
             )
         if not resp.content:
             raise MediaGenerationError(f"GPU worker returned empty MP4 for job {external_job_id}.")

@@ -24,6 +24,8 @@ interface VideoReelPlayerProps {
   renderingMp4: boolean;
   onRegenerateShot: (shotNumber: number) => void;
   regeneratingShot: number | null;
+  onResume?: () => void;
+  resuming?: boolean;
 }
 
 function fmtSec(sec: number): string {
@@ -44,6 +46,8 @@ export function VideoReelPlayer({
   renderingMp4,
   onRegenerateShot,
   regeneratingShot,
+  onResume,
+  resuming = false,
 }: VideoReelPlayerProps) {
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const rafRef = useRef<number | null>(null);
@@ -137,8 +141,10 @@ export function VideoReelPlayer({
 
   const readyCount = shots.filter((s) => Boolean(s.clip_url || s.gif_url)).length;
   const pendingCount = shots.filter(
-    (s) => s.status === "queued" || s.status === "running",
+    (s) => s.status === "pending" || s.status === "queued" || s.status === "running",
   ).length;
+  const failedCount = shots.filter((s) => s.status === "failed").length;
+  const lockedLabel = plan.locked_model || plan.model || plan.locked_provider || plan.provider;
   const activeVideoRef = useRef<HTMLVideoElement | null>(null);
 
   useEffect(() => {
@@ -163,6 +169,46 @@ export function VideoReelPlayer({
         />
       )}
 
+      {/* Story-Locked Provider Status Banner (async safe-to-close + Resume on SAME model) */}
+      {(plan.status_message || pendingCount > 0 || plan.can_resume || failedCount > 0) && (
+        <div
+          className={`rounded-xl border px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs ${
+            plan.can_resume || failedCount > 0
+              ? "border-amber-300 bg-amber-50 text-amber-900"
+              : "border-sv-border bg-sv-surface-subtle text-sv-text-secondary"
+          }`}
+        >
+          <div className="space-y-0.5 min-w-0">
+            <div className="flex flex-wrap items-center gap-2">
+              {lockedLabel && (
+                <span className="px-2 py-0.5 rounded-full bg-sv-surface border border-sv-border font-mono text-[10px] uppercase tracking-[0.04em] text-sv-text">
+                  Locked · {lockedLabel}
+                </span>
+              )}
+              <span className="font-mono text-[10.5px] uppercase tracking-[0.05em]">
+                {readyCount}/{shots.length} clips saved
+                {pendingCount > 0 ? ` · ${pendingCount} queued` : ""}
+                {failedCount > 0 ? ` · ${failedCount} failed` : ""}
+              </span>
+            </div>
+            {plan.status_message && (
+              <p className="text-[12px] leading-snug">{plan.status_message}</p>
+            )}
+          </div>
+          {onResume && (plan.can_resume || failedCount > 0) && (
+            <button
+              type="button"
+              disabled={resuming}
+              onClick={onResume}
+              className="sv-btn-primary py-1.5 px-3.5 text-xs shrink-0"
+            >
+              <IconSparkles className="size-3.5" />
+              <span>{resuming ? "Resuming…" : "Resume on same model"}</span>
+            </button>
+          )}
+        </div>
+      )}
+
       {/* Clean Full-Bleed Cinematic Preview Stage (Synced directly to audio.currentTime!) */}
       <div className="rounded-xl bg-[#0e0e0d] text-white p-5 flex flex-col items-center gap-4">
         <div className="w-full flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono text-white/65">
@@ -183,8 +229,8 @@ export function VideoReelPlayer({
             </span>
             <span>
               {plan.aspect_ratio} · {readyCount}/{shots.length} clips ready
-              {pendingCount > 0 ? ` · ${pendingCount} rendering on GPU…` : ""}
-              {plan.capped_to_free_limit ? " · capped 3:00 Free" : ""}
+              {pendingCount > 0 ? ` · ${pendingCount} rendering…` : ""}
+              {plan.capped_to_free_limit ? " · capped 5:00 Free" : ""}
             </span>
           </div>
           {activeShot && (

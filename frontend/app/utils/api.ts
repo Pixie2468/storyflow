@@ -1300,6 +1300,8 @@ export interface BackendVideoRenderResponse {
   duration_seconds: number;
   aspect_ratio: AspectRatio;
   shot_count: number;
+  status?: "completed" | "queued_remote_stitch";
+  message?: string | null;
 }
 
 export function generateVideoReelApi(
@@ -1361,6 +1363,11 @@ export interface BackendGPUWorkerStatus {
   gpu_name: string | null;
   queue_size: number;
   error: string | null;
+  agnes_configured?: boolean;
+  kaggle_configured?: boolean;
+  kaggle_headless_online?: boolean;
+  worker_mode?: string;
+  last_heartbeat_at?: string | null;
 }
 
 export function getGpuWorkerStatusApi() {
@@ -1376,6 +1383,7 @@ export function submitAiVideoShotsApi(
     max_shots?: number;
     episode_number?: number | null;
     use_keyframe_i2v?: boolean;
+    preferred_provider?: "auto" | "agnes" | "selfhost_gpu" | "flux_motion";
   },
 ) {
   return apiFetch<BackendVideoReelPlanResponse>(
@@ -1390,6 +1398,13 @@ export function submitAiVideoShotsApi(
 export function pollAiVideoShotsApi(storyId: string) {
   return apiFetch<BackendVideoReelPlanResponse>(
     `/stories/${encodeURIComponent(storyId)}/ai-video/poll`,
+    { method: "POST" },
+  );
+}
+
+export function resumeAiVideoShotsApi(storyId: string) {
+  return apiFetch<BackendVideoReelPlanResponse>(
+    `/stories/${encodeURIComponent(storyId)}/ai-video/resume`,
     { method: "POST" },
   );
 }

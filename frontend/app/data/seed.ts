@@ -87,6 +87,9 @@ export interface VideoReelShot {
   clip_url?: string | null;
   keyframe_url?: string | null;
   external_job_id?: string | null;
+  output_url?: string | null;
+  provider?: string | null;
+  retry_count?: number;
   status?: "pending" | "queued" | "running" | "completed" | "failed";
   error?: string | null;
   base_prompt: string;
@@ -107,6 +110,13 @@ export interface VideoReelPlan {
   video_url?: string | null;
   provider?: string;
   model?: string;
+  locked_provider?: string | null;
+  locked_model?: string | null;
+  pipeline_status?: string;
+  status_message?: string | null;
+  next_submit_at?: string | null;
+  auto_started_kaggle?: boolean;
+  can_resume?: boolean;
 }
 
 export type StoryLanguage = "English" | "Hindi" | "Gujarati";

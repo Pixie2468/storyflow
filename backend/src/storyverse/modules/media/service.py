@@ -6,7 +6,9 @@ import asyncio
 import os
 import time
 import uuid
-from typing import Literal
+from datetime import UTC, datetime, timedelta
+from typing import Any, Literal
+import logging
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -19,7 +21,14 @@ from storyverse.integrations.image.cloudflare import CloudflareImageProvider
 from storyverse.integrations.llm.base import LLMProvider
 from storyverse.integrations.sfx import SFXProvider, is_ffmpeg_available
 from storyverse.integrations.storage.base import MediaStorage
-from storyverse.integrations.video import VideoClipRequest, VideoProvider
+from storyverse.integrations.video import (
+    AgnesVideoProvider,
+    SelfHostGPUVideoProvider,
+    VideoClipRequest,
+    VideoProvider,
+    is_kaggle_auto_start_configured,
+    trigger_kaggle_kernel,
+)
 from storyverse.core.exceptions import MediaConfigurationError
 import httpx
 from storyverse.modules.characters import service as characters_service
@@ -31,9 +40,11 @@ from storyverse.modules.media.comic_reel import plan_comic_reel
 from storyverse.modules.media.video_reel import (
     FREE_PLAN_MAX_VIDEO_SECONDS,
     VideoAspectRatio,
+    build_ass_subtitles,
     build_fallback_timeline,
     filter_timeline_for_free_plan,
     get_generation_dims,
+    get_render_dims,
     group_timeline_into_shots,
     plan_shot_motion_prompts,
     render_full_mp4,
@@ -74,6 +85,11 @@ from storyverse.modules.media.schemas import (
     VideoReelShotResponse,
     VideoRenderRequest,
     VideoRenderResponse,
+    WorkerClaimedJob,
+    WorkerClaimResponse,
+    WorkerHeartbeatRequest,
+    WorkerStitchClip,
+    WorkerStitchJob,
 )
 from storyverse.modules.media.sound_design import (
     plan_scene_sounds_heuristic,
@@ -82,6 +98,43 @@ from storyverse.modules.media.sound_design import (
 from storyverse.modules.scripts import service as scripts_service
 from storyverse.modules.stories import service as stories_service
 from storyverse.modules.stories.models import Story
+
+logger = logging.getLogger(__name__)
+
+_MAX_CLIP_RETRIES = 2
+_WORKER_HEARTBEAT: dict[str, Any] = {
+    "at": None,
+    "gpu_name": None,
+    "model": None,
+    "queue_size": 0,
+}
+
+
+def record_worker_heartbeat(payload: WorkerHeartbeatRequest) -> dict[str, Any]:
+    """Track latest outbound heartbeat from a headless Kaggle / Colab GPU worker."""
+    now_iso = datetime.now(UTC).isoformat()
+    _WORKER_HEARTBEAT.update(
+        {
+            "at": now_iso,
+            "gpu_name": payload.gpu_name or "Kaggle/Colab GPU",
+            "model": payload.model or settings.gpu_worker_model,
+            "queue_size": payload.queue_size,
+        }
+    )
+    return {"status": "ok", "last_heartbeat_at": now_iso}
+
+
+def _is_headless_worker_recent(max_age_seconds: int = 180) -> bool:
+    raw = _WORKER_HEARTBEAT.get("at")
+    if not isinstance(raw, str) or not raw:
+        return False
+    try:
+        dt = datetime.fromisoformat(raw)
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=UTC)
+        return (datetime.now(UTC) - dt).total_seconds() <= max_age_seconds
+    except ValueError:
+        return False
 
 
 def _with_cache_bust(url: str) -> str:
@@ -1001,16 +1054,33 @@ async def _generate_shot_gif_bytes(
     width: int,
     height: int,
     shot_duration_sec: float = 4.5,
+    reference_portrait_bytes: bytes | None = None,
 ) -> tuple[bytes, str]:
     """Generate 2-3 consistent character pose frames (FLUX.2 klein) and stitch into a looping GIF."""
     frame_bytes: list[bytes] = []
     if isinstance(image_provider, CloudflareImageProvider):
-        pose1 = await image_provider.generate_pose_frame(
-            prompt=base_prompt,
-            width=width,
-            height=height,
-            input_image_bytes=None,
+        seeded_prompt = (
+            f"Keep the exact character face, outfit, colors, and style from the reference portrait. {base_prompt}"
+            if reference_portrait_bytes is not None
+            else base_prompt
         )
+        try:
+            pose1 = await image_provider.generate_pose_frame(
+                prompt=seeded_prompt,
+                width=width,
+                height=height,
+                input_image_bytes=reference_portrait_bytes,
+            )
+        except Exception:
+            if reference_portrait_bytes is None:
+                raise
+            # Retry unseeded so Cloudflare can fall back to flux-1-schnell on HTTP 429.
+            pose1 = await image_provider.generate_pose_frame(
+                prompt=base_prompt,
+                width=width,
+                height=height,
+                input_image_bytes=None,
+            )
         frame_bytes.append(pose1.data)
         for edit_prompt in pose_edits:
             try:
@@ -1124,11 +1194,18 @@ async def generate_video_reel(
     sem = asyncio.Semaphore(4)
     failures: list[str] = []
     model_used = image_provider.model_name
+    portrait_cache: dict[str, bytes | None] = {}
 
     async def _build_shot(shot: dict) -> None:
         nonlocal model_used
         async with sem:
             try:
+                matched_char = _match_character_for_shot(shot, characters)
+                ref_portrait = (
+                    await _load_character_portrait_bytes(matched_char, portrait_cache)
+                    if matched_char is not None
+                    else None
+                )
                 gif_bytes, used = await _generate_shot_gif_bytes(
                     image_provider,
                     base_prompt=str(shot["base_prompt"]),
@@ -1136,6 +1213,7 @@ async def generate_video_reel(
                     width=width,
                     height=height,
                     shot_duration_sec=float(shot.get("duration_sec") or payload.target_shot_seconds),
+                    reference_portrait_bytes=ref_portrait,
                 )
                 model_used = used
                 storage_path = f"stories/{story.id}/clips/shot-{int(shot['shot_number']):02d}.gif"
@@ -1287,11 +1365,11 @@ async def render_story_video_mp4(
     owner_id: str,
     owner_email: str | None = None,
 ) -> VideoRenderResponse:
-    """Stitch all animated GIF shots + exact subtitles + exact voice/SFX MP3 -> final H.264 MP4."""
-    if not is_ffmpeg_available():
-        raise MediaConfigurationError(
-            "Rendering the final MP4 requires ffmpeg on the server. Rebuild Docker backend to enable it."
-        )
+    """Stitch all animated GIF/MP4 shots + exact subtitles + exact voice/SFX MP3 -> final H.264 MP4.
+
+    On Vercel (no local ffmpeg), automatically queues a remote `stitch_job` on the
+    headless Kaggle worker so final MP4 rendering works 100% in production for $0.
+    """
     story = await stories_service.get_story(db, story_id, owner_id=owner_id)
     plan = dict(story.video_reel_plan or {})
     shots = list(plan.get("shots") or [])
@@ -1302,7 +1380,39 @@ async def render_story_video_mp4(
         )
 
     aspect_ratio: VideoAspectRatio = payload.aspect_ratio or plan.get("aspect_ratio") or "9:16"
-    # Use the sliced plan timeline so burned subtitles match the 1-3 min Free Plan video!
+    total_dur = round(sum(float(s.get("duration_sec") or 4.5) for s in ready_shots), 2)
+
+    if not is_ffmpeg_available():
+        if not is_kaggle_auto_start_configured(settings) and not _is_headless_worker_recent():
+            raise MediaConfigurationError(
+                "No local ffmpeg binary found (Vercel serverless) and headless Kaggle stitching is not configured. "
+                "Set KAGGLE_USERNAME, KAGGLE_KEY, KAGGLE_KERNEL_SLUG, and GPU_WORKER_SECRET."
+            )
+        new_plan = {
+            **plan,
+            "stitch_status": "pending",
+            "stitch_aspect_ratio": aspect_ratio,
+            "stitch_include_subtitles": payload.include_subtitles,
+            "stitch_retries": 0,
+            "pipeline_status": "stitching",
+            "status_message": "Queued final MP4 stitch on headless Kaggle worker (runs ffmpeg in ~20s — safe to close tab).",
+        }
+        story.video_reel_plan = new_plan
+        await db.flush()
+        if not _is_headless_worker_recent() and is_kaggle_auto_start_configured(settings):
+            await trigger_kaggle_kernel(settings)
+        return VideoRenderResponse(
+            job_id=story.id,
+            story_id=story.id,
+            video_url="",
+            duration_seconds=total_dur,
+            aspect_ratio=aspect_ratio,
+            shot_count=len(ready_shots),
+            status="queued_remote_stitch",
+            message=new_plan["status_message"],
+        )
+
+    # Use the sliced plan timeline so burned subtitles match the 1-5 min Free Plan video!
     timeline = list(plan.get("timeline") or story.audio_timeline or [])
 
     job = await jobs_service.create_running_job(
@@ -1391,16 +1501,73 @@ async def get_gpu_worker_status(
     *,
     video_provider: VideoProvider,
 ) -> GPUWorkerStatusResponse:
-    """Return live status of the configured Colab/Kaggle GPU worker (or paid Veo slot)."""
+    """Return unified status for Agnes AI, headless Kaggle worker, and local ngrok worker."""
+    agnes_configured = bool(settings.agnes_api_key.strip())
+    kaggle_configured = is_kaggle_auto_start_configured(settings)
+    headless_online = _is_headless_worker_recent()
+    heartbeat_at = (
+        str(_WORKER_HEARTBEAT["at"]) if isinstance(_WORKER_HEARTBEAT.get("at"), str) else None
+    )
+
+    if isinstance(video_provider, AgnesVideoProvider) and agnes_configured:
+        return GPUWorkerStatusResponse(
+            configured=True,
+            online=True,
+            provider="agnes",
+            model=video_provider.model_name,
+            gpu_name="Agnes Cloud (720P · 12s clips · async queue)",
+            queue_size=0,
+            agnes_configured=True,
+            kaggle_configured=kaggle_configured,
+            kaggle_headless_online=headless_online,
+            worker_mode="agnes_async",
+            last_heartbeat_at=heartbeat_at,
+        )
+
+    if headless_online:
+        return GPUWorkerStatusResponse(
+            configured=True,
+            online=True,
+            provider="selfhost_gpu",
+            model=str(_WORKER_HEARTBEAT.get("model") or settings.gpu_worker_model),
+            gpu_name=str(_WORKER_HEARTBEAT.get("gpu_name") or "Kaggle GPU"),
+            queue_size=int(_WORKER_HEARTBEAT.get("queue_size") or 0),
+            agnes_configured=agnes_configured,
+            kaggle_configured=kaggle_configured,
+            kaggle_headless_online=True,
+            worker_mode="kaggle_headless",
+            last_heartbeat_at=heartbeat_at,
+        )
+
     health = await video_provider.check_health()
+    if not health.online and kaggle_configured:
+        return GPUWorkerStatusResponse(
+            configured=True,
+            online=True,
+            provider="selfhost_gpu",
+            model=settings.gpu_worker_model,
+            gpu_name="Kaggle Auto-Start (T4 x2 · headless)",
+            queue_size=0,
+            agnes_configured=agnes_configured,
+            kaggle_configured=True,
+            kaggle_headless_online=False,
+            worker_mode="kaggle_autostart",
+            last_heartbeat_at=heartbeat_at,
+        )
+
     return GPUWorkerStatusResponse(
-        configured=health.configured,
+        configured=health.configured or agnes_configured or kaggle_configured,
         online=health.online,
         provider=health.provider,
         model=health.model,
         gpu_name=health.gpu_name,
         queue_size=health.queue_size,
         error=health.error,
+        agnes_configured=agnes_configured,
+        kaggle_configured=kaggle_configured,
+        kaggle_headless_online=headless_online,
+        worker_mode="ngrok" if health.online and health.provider == "selfhost_gpu" else settings.video_provider,
+        last_heartbeat_at=heartbeat_at,
     )
 
 
@@ -1413,11 +1580,66 @@ def _clip_dims(aspect_ratio: str) -> tuple[int, int]:
     return 704, 480
 
 
+def _compute_pipeline_state(plan: dict[str, Any]) -> tuple[str, str, bool]:
+    """Derive human-readable pipeline_status, status_message, and can_resume from shot states."""
+    shots = list(plan.get("shots") or [])
+    if not shots:
+        return "idle", "No shots queued yet.", False
+    locked = str(plan.get("locked_provider") or plan.get("provider") or "selfhost_gpu")
+    model = str(plan.get("locked_model") or plan.get("model") or "")
+    total = len(shots)
+    done = sum(1 for s in shots if s.get("clip_url") or s.get("gif_url"))
+    active = sum(1 for s in shots if s.get("status") in {"queued", "running"})
+    pending = sum(1 for s in shots if (s.get("status") or "pending") == "pending")
+    failed = sum(1 for s in shots if s.get("status") == "failed")
+
+    if done == total:
+        if plan.get("rendered_video_url"):
+            return "completed", f"All {total} clips ready and rendered to MP4 ({model}).", False
+        if plan.get("stitch_status") in {"pending", "running"}:
+            return (
+                "stitching",
+                "All clips finished! Stitching final H.264 .MP4 with audio & subtitles on headless Kaggle worker…",
+                False,
+            )
+        return "ready_to_render", f"All {total} clips ready on {model}! Rendering final MP4…", False
+
+    if active > 0 or pending > 0:
+        if locked == "agnes":
+            return (
+                "waiting_queue",
+                f"Clip {done}/{total} ready · Locked to Agnes ({model}). Free queue can take 30–60+ min — safe to close this tab; every clip saves automatically.",
+                False,
+            )
+        if locked == "selfhost_gpu":
+            return (
+                "running",
+                f"Clip {done}/{total} ready · Locked to Kaggle/Colab ({model}). Safe to close this tab while clips render.",
+                False,
+            )
+        return ("running", f"Clip {done}/{total} ready · Locked to {locked}.", False)
+
+    if failed > 0:
+        return (
+            "paused",
+            f"Paused with {done}/{total} clips saved and {failed} failed on {model}. Click Resume to retry on the SAME model (keeps consistent art style).",
+            True,
+        )
+    return "idle", f"{done}/{total} clips ready.", False
+
+
 def _to_video_plan_response(
     story: Story,
     plan: dict,
     failures: list[str] | None = None,
 ) -> VideoReelPlanResponse:
+    enriched_plan = {**plan, "rendered_video_url": story.video_url}
+    computed_status, computed_msg, can_resume = _compute_pipeline_state(enriched_plan)
+    pipeline_status = str(plan.get("pipeline_status") or computed_status)
+    # Prefer live computed terminal/progress status over stale stored values.
+    if computed_status in {"ready_to_render", "completed", "paused"}:
+        pipeline_status = computed_status
+    status_message = computed_msg if computed_status != "idle" else plan.get("status_message")
     return VideoReelPlanResponse(
         story_id=story.id,
         aspect_ratio=plan.get("aspect_ratio") or "16:9",
@@ -1433,8 +1655,305 @@ def _to_video_plan_response(
         video_url=story.video_url,
         provider=str(plan.get("provider") or "selfhost_gpu"),
         model=str(plan.get("model") or ""),
+        locked_provider=plan.get("locked_provider") or plan.get("provider"),
+        locked_model=plan.get("locked_model") or plan.get("model"),
+        pipeline_status=pipeline_status,
+        status_message=status_message,
+        next_submit_at=plan.get("next_submit_at"),
+        auto_started_kaggle=bool(plan.get("auto_started_kaggle", False)),
+        can_resume=can_resume,
         failures=failures or [],
     )
+
+
+def _build_agnes_reference_context(
+    characters: list[Character],
+    limit: int = 5,
+) -> tuple[tuple[str, ...], str]:
+    """Build public portrait URLs + Agnes `<Picture N>` mapping prefix for cast consistency."""
+    urls: list[str] = []
+    labels: list[str] = []
+    for char in characters:
+        url = (char.image_url or "").strip()
+        if not url.startswith(("http://", "https://")):
+            continue
+        if "localhost" in url.lower() or "127.0.0.1" in url:
+            continue
+        idx = len(urls) + 1
+        urls.append(url)
+        short_desc = (char.description or "").strip()[:60]
+        if short_desc:
+            labels.append(f"<Picture {idx}> is {char.name} ({short_desc})")
+        else:
+            labels.append(f"<Picture {idx}> is {char.name}")
+        if len(urls) >= limit:
+            break
+    if not labels:
+        return (), ""
+    prefix = (
+        "Reference cast: "
+        + "; ".join(labels)
+        + ". Keep each character's exact face, outfit, colors, and style consistent."
+    )
+    return tuple(urls), prefix
+
+
+def _format_agnes_shot_prompt(
+    base_prompt: str,
+    motion_hint: str,
+    ref_prefix: str,
+) -> str:
+    """Combine `<Picture N>` cast tags with scene description and motion hint."""
+    parts = [p.strip() for p in (ref_prefix, base_prompt, "Smooth natural cinematic video motion.", motion_hint) if p and p.strip()]
+    return " ".join(parts)[:1150]
+
+
+def _match_character_for_shot(
+    shot: dict[str, Any],
+    characters: list[Character],
+) -> Character | None:
+    """Pick the active speaker's character (or first character named in the caption) with a portrait."""
+    with_portraits = [c for c in characters if (c.image_url or "").strip()]
+    if not with_portraits:
+        return None
+    speaker = str(shot.get("speaker") or "").strip().upper()
+    if speaker and speaker not in {"NARRATOR", "VOICEOVER", "VO", "V.O."}:
+        for char in with_portraits:
+            if char.name.strip().upper() == speaker:
+                return char
+    caption_low = str(shot.get("caption") or "").lower()
+    for char in with_portraits:
+        name_low = char.name.strip().lower()
+        if name_low and name_low in caption_low:
+            return char
+    return with_portraits[0]
+
+
+async def _load_character_portrait_bytes(
+    char: Character,
+    cache: dict[str, bytes | None],
+) -> bytes | None:
+    """Load and cache character portrait bytes once per batch for portrait-seeded keyframes."""
+    key = str(char.id)
+    if key in cache:
+        return cache[key]
+    url = (char.image_url or "").strip()
+    if not url:
+        cache[key] = None
+        return None
+    try:
+        raw = await _read_media_bytes(url)
+        cache[key] = raw
+        return raw
+    except Exception as exc:
+        logger.warning("Could not load portrait for character '%s' (%s); skipping seed.", char.name, exc)
+        cache[key] = None
+        return None
+
+
+async def _try_generate_optional_keyframe(
+    image_provider: ImageProvider,
+    storage: MediaStorage,
+    *,
+    story_id: uuid.UUID,
+    shot_number: int,
+    prompt: str,
+    width: int,
+    height: int,
+    aspect_ratio: str,
+    reference_portrait_bytes: bytes | None = None,
+) -> tuple[bytes | None, str | None]:
+    """Best-effort portrait-seeded keyframe generation; NEVER crashes or kills a video shot on HTTP 429."""
+    try:
+        if isinstance(image_provider, CloudflareImageProvider):
+            seeded_prompt = (
+                f"Using the exact character appearance, face, outfit, and colors from the reference portrait: {prompt}"
+                if reference_portrait_bytes is not None
+                else prompt
+            )
+            try:
+                kf = await image_provider.generate_pose_frame(
+                    prompt=seeded_prompt,
+                    width=width,
+                    height=height,
+                    input_image_bytes=reference_portrait_bytes,
+                )
+            except Exception as seed_exc:
+                if reference_portrait_bytes is None:
+                    raise
+                logger.warning(
+                    "Portrait-seeded keyframe for shot %s failed (%s); retrying unseeded (enables FLUX.1 fallback).",
+                    shot_number,
+                    seed_exc,
+                )
+                kf = await image_provider.generate_pose_frame(
+                    prompt=prompt,
+                    width=width,
+                    height=height,
+                    input_image_bytes=None,
+                )
+        else:
+            kf = await image_provider.generate_image(
+                ImageGenerationRequest(
+                    prompt=prompt,
+                    width=width,
+                    height=height,
+                    aspect_ratio=aspect_ratio,
+                )
+            )
+        kf_path = f"stories/{story_id}/clips/keyframe-{shot_number:02d}.{kf.extension}"
+        kf_url = _with_cache_bust(
+            await storage.upload_bytes(
+                path=kf_path,
+                data=kf.data,
+                content_type=kf.content_type,
+            )
+        )
+        return kf.data, kf_url
+    except Exception as exc:
+        logger.warning(
+            "Optional keyframe for story %s shot %s skipped (%s); falling back to T2V on same locked model.",
+            story_id,
+            shot_number,
+            exc,
+        )
+        return None, None
+
+
+async def _select_locked_video_provider(
+    preferred: str,
+    *,
+    active_video_provider: VideoProvider,
+) -> tuple[str, str, bool]:
+    """Lock ONE video model for the entire story BEFORE shot #1 so art style never changes mid-video.
+
+    Returns `(locked_provider_key, model_name, uses_headless_kaggle)`.
+    """
+    choice = preferred.strip().lower() or "auto"
+    agnes_ready = bool(settings.agnes_api_key.strip())
+    kaggle_headless = is_kaggle_auto_start_configured(settings) or _is_headless_worker_recent()
+    ngrok_online = False
+
+    if choice in {"auto", "selfhost_gpu"} and settings.gpu_worker_url.strip():
+        check_prov = (
+            active_video_provider
+            if isinstance(active_video_provider, SelfHostGPUVideoProvider)
+            else SelfHostGPUVideoProvider(settings)
+        )
+        h = await check_prov.check_health()
+        ngrok_online = h.online
+
+    if choice == "agnes":
+        if not agnes_ready:
+            raise MediaConfigurationError(
+                "AGNES_API_KEY is not set. Create a free key at https://platform.agnes-ai.com and add it to backend/.env."
+            )
+        return "agnes", settings.agnes_video_model, False
+
+    if choice == "selfhost_gpu":
+        if ngrok_online:
+            return "selfhost_gpu", settings.gpu_worker_model, False
+        if kaggle_headless:
+            return "selfhost_gpu", settings.gpu_worker_model, True
+        raise MediaConfigurationError(
+            "Kaggle/Colab GPU worker is offline and headless Kaggle API keys are not set. "
+            "Start notebooks/storyverse_gpu_worker.ipynb OR set KAGGLE_USERNAME, KAGGLE_KEY, and KAGGLE_KERNEL_SLUG."
+        )
+
+    if choice == "flux_motion":
+        return "flux_motion", settings.cloudflare_image_model, False
+
+    # Auto waterfall: locked ONCE for the entire story!
+    if agnes_ready:
+        return "agnes", settings.agnes_video_model, False
+    if ngrok_online:
+        return "selfhost_gpu", settings.gpu_worker_model, False
+    if kaggle_headless:
+        return "selfhost_gpu", settings.gpu_worker_model, True
+    return "flux_motion", settings.cloudflare_image_model, False
+
+
+async def _maybe_auto_render_mp4(
+    db: AsyncSession,
+    *,
+    storage: MediaStorage,
+    story: Story,
+) -> None:
+    """Auto-stitch H.264 MP4 locally when ffmpeg exists, or enqueue remote Kaggle stitch on Vercel."""
+    plan = dict(story.video_reel_plan or {})
+    shots = list(plan.get("shots") or [])
+    if not shots or not all(s.get("clip_url") or s.get("gif_url") for s in shots):
+        return
+    if not is_ffmpeg_available():
+        if plan.get("stitch_status") in {"pending", "running", "completed"}:
+            return
+        if is_kaggle_auto_start_configured(settings) or _is_headless_worker_recent():
+            story.video_reel_plan = {
+                **plan,
+                "stitch_status": "pending",
+                "stitch_aspect_ratio": plan.get("aspect_ratio") or "16:9",
+                "stitch_include_subtitles": True,
+                "stitch_retries": 0,
+                "pipeline_status": "stitching",
+                "status_message": "All clips ready! Queued final MP4 stitch on headless Kaggle worker.",
+            }
+            await db.flush()
+            if not _is_headless_worker_recent() and is_kaggle_auto_start_configured(settings):
+                await trigger_kaggle_kernel(settings)
+        return
+    try:
+        aspect_ratio: VideoAspectRatio = plan.get("aspect_ratio") or "16:9"
+        timeline = list(plan.get("timeline") or story.audio_timeline or [])
+        shot_clips: list[tuple[bytes, float, str]] = []
+        for s in shots:
+            src_url = str(s["clip_url"]) if s.get("clip_url") else str(s["gif_url"])
+            ext = "mp4" if s.get("clip_url") else "gif"
+            clip_bytes = await _read_media_bytes(src_url)
+            shot_clips.append((clip_bytes, float(s.get("duration_sec") or 4.5), ext))
+
+        audio_bytes = None
+        audio_start_sec = 0.0
+        ep_num = plan.get("episode_number")
+        if ep_num is not None:
+            episodes = await scripts_service.list_episodes(db, story.id)
+            target_ep = next((e for e in episodes if e.episode_number == int(ep_num)), None)
+            if target_ep and target_ep.audio_url:
+                audio_bytes = await _read_media_bytes(target_ep.audio_url)
+            elif story.audio_url:
+                audio_bytes = await _read_media_bytes(story.audio_url)
+                match_beat = next(
+                    (b for b in (story.audio_timeline or []) if int(b.get("episode_number") or 1) == int(ep_num)),
+                    None,
+                )
+                if match_beat:
+                    audio_start_sec = float(match_beat.get("start_sec") or 0.0)
+        elif story.audio_url:
+            audio_bytes = await _read_media_bytes(story.audio_url)
+
+        mp4_bytes = await render_full_mp4(
+            shot_clips=shot_clips,
+            audio_bytes=audio_bytes,
+            timeline=timeline,
+            aspect_ratio=aspect_ratio,
+            include_subtitles=True,
+            audio_start_sec=audio_start_sec,
+        )
+        public_url = _with_cache_bust(
+            await storage.upload_bytes(
+                path=f"stories/{story.id}/video/final.mp4",
+                data=mp4_bytes,
+                content_type="video/mp4",
+            )
+        )
+        story.video_url = public_url
+        story.video_reel_plan = {
+            **plan,
+            "pipeline_status": "completed",
+            "status_message": f"All {len(shots)} clips stitched into final MP4!",
+        }
+        await db.flush()
+    except Exception as exc:
+        logger.warning("Auto-render MP4 skipped for story %s: %s", story.id, exc)
 
 
 async def submit_ai_video_shots(
@@ -1449,12 +1968,38 @@ async def submit_ai_video_shots(
     owner_id: str,
     owner_email: str | None = None,
 ) -> VideoReelPlanResponse:
-    """Free Plan: Generate optional I2V keyframes (Cloudflare) & queue real AI video clips on Colab/Kaggle GPU."""
-    health = await video_provider.check_health()
-    if not health.online:
-        raise MediaConfigurationError(
-            health.error
-            or "GPU video worker is offline. Start notebooks/storyverse_gpu_worker.ipynb on Kaggle or Colab."
+    """Lock ONE video model for the entire story & enqueue all shots (supports up to 5 min / 300s).
+
+    - `agnes`: 12s clips @ 720p, up to 5 character refs, submits shot #1 immediately and paces
+      remaining shots at >= 62s intervals via `next_submit_at` (survives 60+ min queue waits!).
+    - `selfhost_gpu` (headless Kaggle): marks shots `pending` and auto-starts Kaggle kernel via
+      Kaggle REST API (no ngrok needed!).
+    - `selfhost_gpu` (local ngrok): submits shots directly to the live notebook server, degrading
+      gracefully from I2V -> T2V if Cloudflare returns 429 so shots NEVER fail on keyframe 429!
+    - `flux_motion`: generates unified FLUX animated motion clips for the entire story.
+    """
+    locked_provider, locked_model, use_headless_kaggle = await _select_locked_video_provider(
+        payload.preferred_provider,
+        active_video_provider=video_provider,
+    )
+
+    if locked_provider == "flux_motion":
+        return await generate_video_reel(
+            db,
+            image_provider=image_provider,
+            storage=storage,
+            llm=llm,
+            story_id=story_id,
+            payload=VideoReelGenerateRequest(
+                aspect_ratio=payload.aspect_ratio,
+                visual_style=payload.visual_style,
+                target_shot_seconds=min(8.0, payload.target_shot_seconds),
+                max_shots=payload.max_shots,
+                poses_per_shot=2,
+                episode_number=payload.episode_number,
+            ),
+            owner_id=owner_id,
+            owner_email=owner_email,
         )
 
     story = await stories_service.get_story(db, story_id, owner_id=owner_id)
@@ -1476,9 +2021,15 @@ async def submit_ai_video_shots(
         max_duration_seconds=FREE_PLAN_MAX_VIDEO_SECONDS,
         episode_number=payload.episode_number,
     )
+    # Match shot pacing cleanly to the locked provider's native clip length.
+    shot_duration_target = (
+        max(4.0, min(12.0, payload.target_shot_seconds))
+        if locked_provider == "agnes"
+        else max(3.0, min(5.0, payload.target_shot_seconds))
+    )
     shots = group_timeline_into_shots(
         timeline,
-        target_shot_seconds=payload.target_shot_seconds,
+        target_shot_seconds=shot_duration_target,
         max_shots=payload.max_shots,
         total_audio_duration=capped_duration,
     )
@@ -1493,108 +2044,287 @@ async def submit_ai_video_shots(
         poses_per_shot=2,
         llm=llm,
     )
+    for shot in shots:
+        shot["status"] = "pending"
+        shot["retry_count"] = 0
+        shot["provider"] = locked_provider
+        shot["error"] = None
+        shot["clip_url"] = None
+        shot["external_job_id"] = None
 
     width, height = _clip_dims(payload.aspect_ratio)
     gen_w, gen_h = get_generation_dims(payload.aspect_ratio)
+    ref_urls, ref_prefix = _build_agnes_reference_context(characters, limit=5)
 
     job = await jobs_service.create_running_job(
         db,
         job_type=JobType.VIDEO_GENERATION,
-        provider=video_provider.provider_name,
+        provider=locked_provider,
         story_id=story.id,
         owner_id=owner_id,
         owner_email=owner_email,
         payload={
-            "mode": "ai_video_async",
-            "model": health.model,
+            "mode": "story_locked_async",
+            "locked_provider": locked_provider,
+            "locked_model": locked_model,
             "shot_count": len(shots),
             "use_keyframe_i2v": payload.use_keyframe_i2v,
+            "headless_kaggle": use_headless_kaggle,
         },
     )
 
     failures: list[str] = []
-    sem = asyncio.Semaphore(3)
+    auto_started_kaggle = False
+    next_submit_at: str | None = None
+    kaggle_last_triggered_at: str | None = None
 
-    async def _submit_one(shot: dict) -> None:
-        async with sem:
-            try:
+    if locked_provider == "agnes":
+        agnes_prov = AgnesVideoProvider(settings)
+        # Submit ONLY shot #1 right away to respect Agnes free-tier ~1 req/min pacing!
+        first = shots[0]
+        motion_hint = (first.get("pose_edits") or [""])[0]
+        full_prompt = _format_agnes_shot_prompt(str(first["base_prompt"]), motion_hint, ref_prefix)
+        try:
+            sub = await agnes_prov.submit_clip(
+                VideoClipRequest(
+                    prompt=full_prompt,
+                    width=1280 if payload.aspect_ratio == "16:9" else 720,
+                    height=720 if payload.aspect_ratio == "16:9" else 1280,
+                    duration_seconds=max(4.0, min(12.0, float(first.get("duration_sec") or 10.0))),
+                    aspect_ratio=payload.aspect_ratio,
+                    reference_image_urls=ref_urls,
+                )
+            )
+            first["external_job_id"] = sub.external_job_id
+            first["status"] = sub.status
+            first["error"] = None
+            next_submit_at = (
+                datetime.now(UTC) + timedelta(seconds=settings.agnes_min_interval_seconds)
+            ).isoformat()
+        except Exception as exc:
+            first["status"] = "pending"
+            first["error"] = str(exc)[:300]
+            next_submit_at = (datetime.now(UTC) + timedelta(seconds=60)).isoformat()
+            failures.append(f"Shot 1 deferred (will retry on Agnes): {exc}")
+    elif use_headless_kaggle:
+        # Outbound polling mode: shots stay `pending`; trigger Kaggle headless kernel if idle.
+        if not _is_headless_worker_recent() and is_kaggle_auto_start_configured(settings):
+            ok, msg = await trigger_kaggle_kernel(settings)
+            auto_started_kaggle = ok
+            kaggle_last_triggered_at = datetime.now(UTC).isoformat()
+            if not ok:
+                failures.append(f"Kaggle auto-start warning: {msg}")
+    else:
+        # Local ngrok mode: submit directly to live notebook worker, degrading I2V->T2V on Cloudflare 429!
+        gpu_prov = (
+            video_provider
+            if isinstance(video_provider, SelfHostGPUVideoProvider)
+            else SelfHostGPUVideoProvider(settings)
+        )
+        sem = asyncio.Semaphore(2)
+        portrait_cache: dict[str, bytes | None] = {}
+
+        async def _submit_one(shot: dict[str, Any]) -> None:
+            async with sem:
                 keyframe_bytes: bytes | None = None
                 if payload.use_keyframe_i2v:
-                    if isinstance(image_provider, CloudflareImageProvider):
-                        kf = await image_provider.generate_pose_frame(
-                            prompt=str(shot["base_prompt"]),
-                            width=gen_w,
-                            height=gen_h,
-                            input_image_bytes=None,
-                        )
-                    else:
-                        kf = await image_provider.generate_image(
-                            ImageGenerationRequest(
-                                prompt=str(shot["base_prompt"]),
-                                width=gen_w,
-                                height=gen_h,
-                                aspect_ratio=payload.aspect_ratio,
-                            )
-                        )
-                    keyframe_bytes = kf.data
-                    kf_path = f"stories/{story.id}/clips/keyframe-{int(shot['shot_number']):02d}.{kf.extension}"
-                    shot["keyframe_url"] = _with_cache_bust(
-                        await storage.upload_bytes(
-                            path=kf_path,
-                            data=kf.data,
-                            content_type=kf.content_type,
-                        )
+                    matched_char = _match_character_for_shot(shot, characters)
+                    ref_portrait = (
+                        await _load_character_portrait_bytes(matched_char, portrait_cache)
+                        if matched_char is not None
+                        else None
                     )
+                    keyframe_bytes, kf_url = await _try_generate_optional_keyframe(
+                        image_provider,
+                        storage,
+                        story_id=story.id,
+                        shot_number=int(shot["shot_number"]),
+                        prompt=str(shot["base_prompt"]),
+                        width=gen_w,
+                        height=gen_h,
+                        aspect_ratio=payload.aspect_ratio,
+                        reference_portrait_bytes=ref_portrait,
+                    )
+                    if kf_url:
+                        shot["keyframe_url"] = kf_url
 
                 motion_hint = (shot.get("pose_edits") or [""])[0]
                 full_prompt = (
                     f"{shot['base_prompt']} Smooth natural cinematic video motion. {motion_hint}".strip()[:650]
                 )
-                sub = await video_provider.submit_clip(
-                    VideoClipRequest(
-                        prompt=full_prompt,
-                        width=width,
-                        height=height,
-                        duration_seconds=min(5.5, max(2.5, float(shot.get("duration_sec") or 4.5))),
-                        fps=24,
-                        image_bytes=keyframe_bytes,
+                try:
+                    sub = await gpu_prov.submit_clip(
+                        VideoClipRequest(
+                            prompt=full_prompt,
+                            width=width,
+                            height=height,
+                            duration_seconds=min(4.5, max(2.5, float(shot.get("duration_sec") or 4.0))),
+                            fps=24,
+                            aspect_ratio=payload.aspect_ratio,
+                            image_bytes=keyframe_bytes,
+                        )
                     )
-                )
-                shot["external_job_id"] = sub.external_job_id
-                shot["status"] = sub.status
-                shot["error"] = None
-            except Exception as exc:
-                shot["status"] = "failed"
-                shot["error"] = str(exc)[:300]
-                failures.append(f"Shot {shot['shot_number']}: {exc}")
+                    shot["external_job_id"] = sub.external_job_id
+                    shot["status"] = sub.status
+                    shot["error"] = None
+                except Exception as exc:
+                    shot["status"] = "failed"
+                    shot["error"] = str(exc)[:300]
+                    failures.append(f"Shot {shot['shot_number']}: {exc}")
 
-    await asyncio.gather(*[_submit_one(s) for s in shots])
+        await asyncio.gather(*[_submit_one(s) for s in shots])
 
     total_dur = round(float(capped_duration or shots[-1]["end_sec"]), 2)
-    plan = {
+    plan: dict[str, Any] = {
         "aspect_ratio": payload.aspect_ratio,
         "visual_style": payload.visual_style,
         "poses_per_shot": 1,
-        "target_shot_seconds": payload.target_shot_seconds,
+        "target_shot_seconds": shot_duration_target,
         "episode_number": payload.episode_number,
         "capped_to_free_limit": was_capped,
         "exact_sync": exact_sync,
         "total_duration_seconds": total_dur,
         "shots": shots,
         "timeline": timeline,
-        "provider": video_provider.provider_name,
-        "model": health.model,
+        "provider": locked_provider,
+        "model": locked_model,
+        "locked_provider": locked_provider,
+        "locked_model": locked_model,
+        "headless_kaggle": use_headless_kaggle,
+        "auto_started_kaggle": auto_started_kaggle,
+        "kaggle_last_triggered_at": kaggle_last_triggered_at,
+        "next_submit_at": next_submit_at,
+        "reference_image_urls": list(ref_urls),
+        "reference_cast_prefix": ref_prefix,
     }
     story.video_reel_plan = plan
+    story.video_url = None
     await db.flush()
 
-    submitted_count = sum(1 for s in shots if s.get("external_job_id"))
+    queued_count = sum(1 for s in shots if s.get("status") in {"pending", "queued", "running"})
     await jobs_service.complete_job(
         db,
         job,
-        result={"submitted": submitted_count, "failed": len(failures), "model": health.model},
+        result={
+            "locked_provider": locked_provider,
+            "locked_model": locked_model,
+            "queued": queued_count,
+            "failed": len(failures),
+            "headless_kaggle": use_headless_kaggle,
+        },
     )
     return _to_video_plan_response(story, plan, failures)
+
+
+async def _advance_agnes_plan(
+    db: AsyncSession,
+    *,
+    story: Story,
+    storage: MediaStorage,
+    agnes_prov: AgnesVideoProvider,
+) -> tuple[dict[str, Any], bool, list[str]]:
+    """Advance an Agnes story-locked queue: poll active shots + submit next paced clip."""
+    plan = dict(story.video_reel_plan or {})
+    shots = [dict(s) for s in (plan.get("shots") or [])]
+    failures: list[str] = []
+    changed = False
+
+    # 1. Poll every in-flight Agnes clip
+    for shot in shots:
+        ext_id = shot.get("external_job_id")
+        if not ext_id or shot.get("status") not in {"queued", "running"}:
+            continue
+        try:
+            st = await agnes_prov.get_status(str(ext_id))
+            if st.status == "completed":
+                mp4_bytes = await agnes_prov.download_clip(str(ext_id), output_url=st.output_url)
+                clip_path = f"stories/{story.id}/clips/shot-{int(shot['shot_number']):02d}.mp4"
+                url = _with_cache_bust(
+                    await storage.upload_bytes(path=clip_path, data=mp4_bytes, content_type="video/mp4")
+                )
+                shot["clip_url"] = url
+                shot["status"] = "completed"
+                shot["output_url"] = st.output_url
+                shot["error"] = None
+                changed = True
+            elif st.status == "failed":
+                retries = int(shot.get("retry_count") or 0)
+                if retries < _MAX_CLIP_RETRIES:
+                    shot["retry_count"] = retries + 1
+                    shot["external_job_id"] = None
+                    shot["status"] = "pending"
+                    shot["error"] = f"Retrying ({retries + 1}/{_MAX_CLIP_RETRIES}): {st.error or 'transient error'}"
+                else:
+                    shot["status"] = "failed"
+                    shot["error"] = st.error or "Agnes generation failed."
+                    failures.append(f"Shot {shot['shot_number']}: {shot['error']}")
+                changed = True
+            elif st.status != shot.get("status"):
+                shot["status"] = st.status
+                changed = True
+        except Exception as exc:
+            # Never fail an Agnes clip on a transient poll timeout during a 60+ min queue!
+            failures.append(f"Shot {shot['shot_number']} poll notice: {exc}")
+
+    # 2. Submit at most ONE next pending shot when pacing window has elapsed
+    now = datetime.now(UTC)
+    next_submit_raw = plan.get("next_submit_at")
+    can_submit = True
+    if isinstance(next_submit_raw, str) and next_submit_raw:
+        try:
+            due = datetime.fromisoformat(next_submit_raw)
+            if due.tzinfo is None:
+                due = due.replace(tzinfo=UTC)
+            can_submit = now >= due
+        except ValueError:
+            can_submit = True
+
+    if can_submit:
+        next_shot = next((s for s in shots if (s.get("status") or "pending") == "pending"), None)
+        if next_shot is not None:
+            ref_urls = tuple(str(u) for u in (plan.get("reference_image_urls") or [])[:5])
+            ref_prefix = str(plan.get("reference_cast_prefix") or "")
+            aspect_ratio = str(plan.get("aspect_ratio") or "16:9")
+            motion_hint = (next_shot.get("pose_edits") or [""])[0]
+            full_prompt = _format_agnes_shot_prompt(
+                str(next_shot.get("base_prompt", "")),
+                motion_hint,
+                ref_prefix,
+            )
+            try:
+                sub = await agnes_prov.submit_clip(
+                    VideoClipRequest(
+                        prompt=full_prompt,
+                        width=1280 if aspect_ratio == "16:9" else 720,
+                        height=720 if aspect_ratio == "16:9" else 1280,
+                        duration_seconds=max(4.0, min(12.0, float(next_shot.get("duration_sec") or 10.0))),
+                        aspect_ratio=aspect_ratio,
+                        reference_image_urls=ref_urls,
+                    )
+                )
+                next_shot["external_job_id"] = sub.external_job_id
+                next_shot["status"] = sub.status
+                next_shot["error"] = None
+                plan["next_submit_at"] = (
+                    now + timedelta(seconds=settings.agnes_min_interval_seconds)
+                ).isoformat()
+                changed = True
+            except Exception as exc:
+                next_shot["error"] = str(exc)[:300]
+                # Back off 60s on rate limit / transient error — keep SAME locked model!
+                plan["next_submit_at"] = (now + timedelta(seconds=60)).isoformat()
+                failures.append(f"Shot {next_shot['shot_number']} deferred on Agnes: {exc}")
+                changed = True
+
+    if changed:
+        new_plan = {**plan, "shots": shots}
+        story.video_reel_plan = new_plan
+        await db.flush()
+        plan = new_plan
+        if all(s.get("clip_url") or s.get("gif_url") for s in shots) and not story.video_url:
+            await _maybe_auto_render_mp4(db, storage=storage, story=story)
+            plan = dict(story.video_reel_plan or plan)
+    return plan, changed, failures
 
 
 async def poll_ai_video_shots(
@@ -1605,13 +2335,37 @@ async def poll_ai_video_shots(
     story_id: uuid.UUID,
     owner_id: str,
 ) -> VideoReelPlanResponse:
-    """Poll queued/running GPU worker shots and persist finished MP4 clips locally/Supabase."""
+    """Poll queued/running video shots using the story's LOCKED provider (never switches models)."""
     story = await stories_service.get_story(db, story_id, owner_id=owner_id)
     plan = dict(story.video_reel_plan or {})
     shots = [dict(s) for s in (plan.get("shots") or [])]
     if not shots:
         raise DomainValidationError("No video shots have been submitted yet.")
 
+    locked = str(plan.get("locked_provider") or plan.get("provider") or video_provider.provider_name)
+
+    if locked == "agnes":
+        plan, _changed, failures = await _advance_agnes_plan(
+            db,
+            story=story,
+            storage=storage,
+            agnes_prov=AgnesVideoProvider(settings),
+        )
+        return _to_video_plan_response(story, plan, failures)
+
+    if locked == "selfhost_gpu" and plan.get("headless_kaggle"):
+        # Headless Kaggle worker uploads clips directly via /media/worker/* endpoints.
+        if all(s.get("clip_url") or s.get("gif_url") for s in shots) and not story.video_url:
+            await _maybe_auto_render_mp4(db, storage=storage, story=story)
+            plan = dict(story.video_reel_plan or plan)
+        return _to_video_plan_response(story, plan, [])
+
+    # Local ngrok selfhost_gpu polling + retry-in-place on the SAME locked model
+    gpu_prov = (
+        video_provider
+        if isinstance(video_provider, SelfHostGPUVideoProvider)
+        else SelfHostGPUVideoProvider(settings)
+    )
     changed = False
     failures: list[str] = []
     for shot in shots:
@@ -1620,9 +2374,9 @@ async def poll_ai_video_shots(
         if not ext_id or cur_status in {"completed", "failed"}:
             continue
         try:
-            st = await video_provider.get_status(str(ext_id))
+            st = await gpu_prov.get_status(str(ext_id))
             if st.status == "completed":
-                mp4_bytes = await video_provider.download_clip(str(ext_id))
+                mp4_bytes = await gpu_prov.download_clip(str(ext_id))
                 clip_path = f"stories/{story.id}/clips/shot-{int(shot['shot_number']):02d}.mp4"
                 url = _with_cache_bust(
                     await storage.upload_bytes(
@@ -1636,10 +2390,37 @@ async def poll_ai_video_shots(
                 shot["error"] = None
                 changed = True
             elif st.status == "failed":
-                shot["status"] = "failed"
-                shot["error"] = st.error or "Video generation failed on GPU worker."
-                failures.append(f"Shot {shot['shot_number']}: {shot['error']}")
-                changed = True
+                retries = int(shot.get("retry_count") or 0)
+                if retries < _MAX_CLIP_RETRIES:
+                    # Retry in-place on the SAME LTX-Video model!
+                    width, height = _clip_dims(str(plan.get("aspect_ratio") or "16:9"))
+                    kf_bytes = (
+                        await _read_media_bytes(str(shot["keyframe_url"]))
+                        if shot.get("keyframe_url")
+                        else None
+                    )
+                    motion_hint = (shot.get("pose_edits") or [""])[0]
+                    full_prompt = f"{shot.get('base_prompt', '')} Smooth natural cinematic video motion. {motion_hint}".strip()[:650]
+                    sub = await gpu_prov.submit_clip(
+                        VideoClipRequest(
+                            prompt=full_prompt,
+                            width=width,
+                            height=height,
+                            duration_seconds=min(4.5, max(2.5, float(shot.get("duration_sec") or 4.0))),
+                            fps=24,
+                            image_bytes=kf_bytes,
+                        )
+                    )
+                    shot["external_job_id"] = sub.external_job_id
+                    shot["status"] = sub.status
+                    shot["retry_count"] = retries + 1
+                    shot["error"] = f"Auto-retrying ({retries + 1}/{_MAX_CLIP_RETRIES})"
+                    changed = True
+                else:
+                    shot["status"] = "failed"
+                    shot["error"] = st.error or "Video generation failed on GPU worker."
+                    failures.append(f"Shot {shot['shot_number']}: {shot['error']}")
+                    changed = True
             elif st.status != cur_status:
                 shot["status"] = st.status
                 changed = True
@@ -1647,11 +2428,83 @@ async def poll_ai_video_shots(
             failures.append(f"Shot {shot['shot_number']}: {exc}")
 
     if changed:
-        plan["shots"] = shots
+        plan = {**plan, "shots": shots}
         story.video_reel_plan = plan
         await db.flush()
+        if all(s.get("clip_url") or s.get("gif_url") for s in shots) and not story.video_url:
+            await _maybe_auto_render_mp4(db, storage=storage, story=story)
+            plan = dict(story.video_reel_plan or plan)
 
     return _to_video_plan_response(story, plan, failures)
+
+
+async def resume_ai_video_shots(
+    db: AsyncSession,
+    *,
+    video_provider: VideoProvider,
+    story_id: uuid.UUID,
+    owner_id: str,
+) -> VideoReelPlanResponse:
+    """Resume paused/failed shots on the EXACT SAME locked model without losing completed clips."""
+    story = await stories_service.get_story(db, story_id, owner_id=owner_id)
+    plan = dict(story.video_reel_plan or {})
+    shots = [dict(s) for s in (plan.get("shots") or [])]
+    if not shots:
+        raise DomainValidationError("No video plan found to resume.")
+
+    locked = str(plan.get("locked_provider") or plan.get("provider") or "selfhost_gpu")
+    requeued = 0
+    for shot in shots:
+        if shot.get("clip_url") or shot.get("gif_url"):
+            continue
+        if shot.get("status") in {"failed", "pending"} or not shot.get("external_job_id"):
+            shot["status"] = "pending"
+            shot["external_job_id"] = None
+            shot["retry_count"] = 0
+            shot["error"] = None
+            requeued += 1
+
+    if locked == "agnes":
+        plan["next_submit_at"] = datetime.now(UTC).isoformat()
+    elif locked == "selfhost_gpu" and plan.get("headless_kaggle"):
+        if not _is_headless_worker_recent() and is_kaggle_auto_start_configured(settings):
+            ok, _msg = await trigger_kaggle_kernel(settings)
+            plan["auto_started_kaggle"] = ok
+            plan["kaggle_last_triggered_at"] = datetime.now(UTC).isoformat()
+    elif locked == "selfhost_gpu" and requeued > 0:
+        gpu_prov = (
+            video_provider
+            if isinstance(video_provider, SelfHostGPUVideoProvider)
+            else SelfHostGPUVideoProvider(settings)
+        )
+        width, height = _clip_dims(str(plan.get("aspect_ratio") or "16:9"))
+        for shot in shots:
+            if shot.get("status") != "pending":
+                continue
+            kf_bytes = (
+                await _read_media_bytes(str(shot["keyframe_url"]))
+                if shot.get("keyframe_url")
+                else None
+            )
+            motion_hint = (shot.get("pose_edits") or [""])[0]
+            full_prompt = f"{shot.get('base_prompt', '')} Smooth natural cinematic video motion. {motion_hint}".strip()[:650]
+            sub = await gpu_prov.submit_clip(
+                VideoClipRequest(
+                    prompt=full_prompt,
+                    width=width,
+                    height=height,
+                    duration_seconds=min(4.5, max(2.5, float(shot.get("duration_sec") or 4.0))),
+                    fps=24,
+                    image_bytes=kf_bytes,
+                )
+            )
+            shot["external_job_id"] = sub.external_job_id
+            shot["status"] = sub.status
+
+    new_plan = {**plan, "shots": shots, "pipeline_status": "running"}
+    story.video_reel_plan = new_plan
+    await db.flush()
+    return _to_video_plan_response(story, new_plan)
 
 
 async def regenerate_ai_video_shot(
@@ -1662,7 +2515,7 @@ async def regenerate_ai_video_shot(
     shot_number: int,
     owner_id: str,
 ) -> VideoReelPlanResponse:
-    """Re-submit one shot to the GPU worker using its existing keyframe & prompt."""
+    """Re-submit one shot on the story's SAME locked model (preserves art style!)."""
     story = await stories_service.get_story(db, story_id, owner_id=owner_id)
     plan = dict(story.video_reel_plan or {})
     shots = [dict(s) for s in (plan.get("shots") or [])]
@@ -1670,26 +2523,332 @@ async def regenerate_ai_video_shot(
     if target is None:
         raise DomainValidationError(f"Shot {shot_number} not found.")
 
-    width, height = _clip_dims(str(plan.get("aspect_ratio") or "16:9"))
-    keyframe_bytes = await _read_media_bytes(str(target["keyframe_url"])) if target.get("keyframe_url") else None
-    motion_hint = (target.get("pose_edits") or [""])[0]
-    full_prompt = f"{target.get('base_prompt', '')} Smooth natural cinematic video motion. {motion_hint}".strip()[:650]
-
-    sub = await video_provider.submit_clip(
-        VideoClipRequest(
-            prompt=full_prompt,
-            width=width,
-            height=height,
-            duration_seconds=min(5.5, max(2.5, float(target.get("duration_sec") or 4.5))),
-            fps=24,
-            image_bytes=keyframe_bytes,
-        )
-    )
-    target["external_job_id"] = sub.external_job_id
-    target["status"] = sub.status
+    locked = str(plan.get("locked_provider") or plan.get("provider") or "selfhost_gpu")
+    target["retry_count"] = 0
     target["error"] = None
     target["clip_url"] = None
-    plan["shots"] = shots
-    story.video_reel_plan = plan
+    target["external_job_id"] = None
+
+    if locked == "agnes":
+        target["status"] = "pending"
+        plan["next_submit_at"] = datetime.now(UTC).isoformat()
+    elif locked == "selfhost_gpu" and plan.get("headless_kaggle"):
+        target["status"] = "pending"
+        if not _is_headless_worker_recent() and is_kaggle_auto_start_configured(settings):
+            await trigger_kaggle_kernel(settings)
+            plan["kaggle_last_triggered_at"] = datetime.now(UTC).isoformat()
+    else:
+        gpu_prov = (
+            video_provider
+            if isinstance(video_provider, SelfHostGPUVideoProvider)
+            else SelfHostGPUVideoProvider(settings)
+        )
+        width, height = _clip_dims(str(plan.get("aspect_ratio") or "16:9"))
+        keyframe_bytes = await _read_media_bytes(str(target["keyframe_url"])) if target.get("keyframe_url") else None
+        motion_hint = (target.get("pose_edits") or [""])[0]
+        full_prompt = f"{target.get('base_prompt', '')} Smooth natural cinematic video motion. {motion_hint}".strip()[:650]
+        sub = await gpu_prov.submit_clip(
+            VideoClipRequest(
+                prompt=full_prompt,
+                width=width,
+                height=height,
+                duration_seconds=min(4.5, max(2.5, float(target.get("duration_sec") or 4.0))),
+                fps=24,
+                image_bytes=keyframe_bytes,
+            )
+        )
+        target["external_job_id"] = sub.external_job_id
+        target["status"] = sub.status
+
+    new_plan = {**plan, "shots": shots}
+    story.video_reel_plan = new_plan
+    story.video_url = None
     await db.flush()
-    return _to_video_plan_response(story, plan)
+    return _to_video_plan_response(story, new_plan)
+
+
+# ---------------------------------------------------------------------------
+# Headless Kaggle / Colab Outbound Worker Endpoints (NO ngrok required!)
+# ---------------------------------------------------------------------------
+
+
+async def claim_next_worker_shot(db: AsyncSession) -> WorkerClaimResponse:
+    """Claim the next pending work item: prioritizes remote `stitch_job` first, then AI video shots."""
+    stmt = select(Story).where(Story.video_reel_plan.isnot(None)).order_by(Story.updated_at.asc())
+    stories = list((await db.execute(stmt)).scalars().all())
+    pending_total = 0
+
+    # 1. Prioritize fast ffmpeg stitch jobs (~20s) so finished stories deliver immediately!
+    for story in stories:
+        plan = dict(story.video_reel_plan or {})
+        if plan.get("stitch_status") != "pending":
+            continue
+        shots = list(plan.get("shots") or [])
+        ready_shots = [s for s in shots if s.get("clip_url") or s.get("gif_url")]
+        if not ready_shots:
+            continue
+        aspect_ratio: VideoAspectRatio = plan.get("stitch_aspect_ratio") or plan.get("aspect_ratio") or "16:9"
+        width, height = get_render_dims(aspect_ratio)
+        include_subs = bool(plan.get("stitch_include_subtitles", True))
+        timeline = list(plan.get("timeline") or story.audio_timeline or [])
+        ass_text = build_ass_subtitles(timeline, width=width, height=height) if include_subs and timeline else None
+
+        audio_url: str | None = None
+        audio_start_sec = 0.0
+        ep_num = plan.get("episode_number")
+        if ep_num is not None:
+            episodes = await scripts_service.list_episodes(db, story.id)
+            target_ep = next((e for e in episodes if e.episode_number == int(ep_num)), None)
+            if target_ep and target_ep.audio_url:
+                audio_url = target_ep.audio_url
+            elif story.audio_url:
+                audio_url = story.audio_url
+                match_beat = next(
+                    (b for b in (story.audio_timeline or []) if int(b.get("episode_number") or 1) == int(ep_num)),
+                    None,
+                )
+                if match_beat:
+                    audio_start_sec = float(match_beat.get("start_sec") or 0.0)
+        elif story.audio_url:
+            audio_url = story.audio_url
+
+        story.video_reel_plan = {**plan, "stitch_status": "running", "pipeline_status": "stitching"}
+        await db.flush()
+        stitch_job = WorkerStitchJob(
+            story_id=story.id,
+            aspect_ratio=aspect_ratio,
+            width=width,
+            height=height,
+            include_subtitles=include_subs,
+            clips=[
+                WorkerStitchClip(
+                    url=str(s["clip_url"]) if s.get("clip_url") else str(s["gif_url"]),
+                    duration_sec=float(s.get("duration_sec") or 4.5),
+                    ext="mp4" if s.get("clip_url") else "gif",
+                )
+                for s in ready_shots
+            ],
+            audio_url=audio_url,
+            audio_start_sec=audio_start_sec,
+            ass_subtitles=ass_text,
+        )
+        return WorkerClaimResponse(stitch_job=stitch_job, pending_count=0)
+
+    # 2. Otherwise claim the next pending headless-Kaggle LTX-Video clip shot.
+    claimed_job: WorkerClaimedJob | None = None
+    for story in stories:
+        plan = dict(story.video_reel_plan or {})
+        locked = str(plan.get("locked_provider") or plan.get("provider") or "")
+        if locked != "selfhost_gpu" or not plan.get("headless_kaggle"):
+            continue
+        shots = [dict(s) for s in (plan.get("shots") or [])]
+        for shot in shots:
+            if (shot.get("status") or "pending") == "pending" and not shot.get("clip_url"):
+                pending_total += 1
+                if claimed_job is None:
+                    width, height = _clip_dims(str(plan.get("aspect_ratio") or "16:9"))
+                    motion_hint = (shot.get("pose_edits") or [""])[0]
+                    full_prompt = (
+                        f"{shot.get('base_prompt', '')} Smooth natural cinematic video motion. {motion_hint}".strip()[:650]
+                    )
+                    shot["status"] = "running"
+                    shot["error"] = None
+                    shot["claimed_at"] = datetime.now(UTC).isoformat()
+                    story.video_reel_plan = {**plan, "shots": shots}
+                    await db.flush()
+                    claimed_job = WorkerClaimedJob(
+                        story_id=story.id,
+                        shot_number=int(shot["shot_number"]),
+                        prompt=full_prompt,
+                        width=width,
+                        height=height,
+                        duration_seconds=min(4.5, max(2.5, float(shot.get("duration_sec") or 4.0))),
+                        fps=24,
+                        keyframe_url=shot.get("keyframe_url"),
+                        model=str(plan.get("locked_model") or settings.gpu_worker_model),
+                    )
+    return WorkerClaimResponse(job=claimed_job, pending_count=max(0, pending_total - (1 if claimed_job else 0)))
+
+
+async def complete_worker_stitch(
+    db: AsyncSession,
+    *,
+    storage: MediaStorage,
+    story_id: uuid.UUID,
+    mp4_bytes: bytes,
+) -> dict[str, Any]:
+    """Save the remotely stitched final H.264/AAC MP4 uploaded by Kaggle."""
+    if not mp4_bytes:
+        raise DomainValidationError("Uploaded stitched MP4 file is empty.")
+    stmt = select(Story).where(Story.id == story_id)
+    story = (await db.execute(stmt)).scalar_one_or_none()
+    if story is None:
+        raise DomainValidationError(f"Story '{story_id}' not found.")
+
+    public_url = _with_cache_bust(
+        await storage.upload_bytes(
+            path=f"stories/{story.id}/video/final.mp4",
+            data=mp4_bytes,
+            content_type="video/mp4",
+        )
+    )
+    plan = dict(story.video_reel_plan or {})
+    story.video_url = public_url
+    story.video_reel_plan = {
+        **plan,
+        "stitch_status": "completed",
+        "pipeline_status": "completed",
+        "status_message": "Final H.264 .MP4 stitched on Kaggle and ready to download!",
+    }
+    await db.flush()
+    return {"status": "completed", "story_id": str(story.id), "video_url": public_url}
+
+
+async def fail_worker_stitch(
+    db: AsyncSession,
+    *,
+    story_id: uuid.UUID,
+    error_message: str,
+) -> dict[str, Any]:
+    """Retry a failed remote stitch job up to 2 times on Kaggle."""
+    stmt = select(Story).where(Story.id == story_id)
+    story = (await db.execute(stmt)).scalar_one_or_none()
+    if story is None:
+        raise DomainValidationError(f"Story '{story_id}' not found.")
+
+    plan = dict(story.video_reel_plan or {})
+    retries = int(plan.get("stitch_retries") or 0)
+    if retries < _MAX_CLIP_RETRIES:
+        next_status = "pending"
+        msg = f"Retrying final MP4 stitch ({retries + 1}/{_MAX_CLIP_RETRIES}): {error_message[:220]}"
+    else:
+        next_status = "failed"
+        msg = f"MP4 stitch failed: {error_message[:300]}"
+    story.video_reel_plan = {
+        **plan,
+        "stitch_status": next_status,
+        "stitch_retries": retries + 1,
+        "status_message": msg,
+    }
+    await db.flush()
+    return {"status": next_status, "error": msg}
+
+
+async def complete_worker_shot(
+    db: AsyncSession,
+    *,
+    storage: MediaStorage,
+    story_id: uuid.UUID,
+    shot_number: int,
+    mp4_bytes: bytes,
+) -> dict[str, Any]:
+    """Accept an uploaded MP4 clip from the headless Kaggle worker and auto-stitch when complete."""
+    if not mp4_bytes:
+        raise DomainValidationError("Uploaded MP4 file is empty.")
+    stmt = select(Story).where(Story.id == story_id)
+    story = (await db.execute(stmt)).scalar_one_or_none()
+    if story is None:
+        raise DomainValidationError(f"Story '{story_id}' not found.")
+
+    plan = dict(story.video_reel_plan or {})
+    shots = [dict(s) for s in (plan.get("shots") or [])]
+    target = next((s for s in shots if int(s.get("shot_number") or 0) == shot_number), None)
+    if target is None:
+        raise DomainValidationError(f"Shot {shot_number} not found.")
+
+    clip_url = _with_cache_bust(
+        await storage.upload_bytes(
+            path=f"stories/{story.id}/clips/shot-{shot_number:02d}.mp4",
+            data=mp4_bytes,
+            content_type="video/mp4",
+        )
+    )
+    target["clip_url"] = clip_url
+    target["status"] = "completed"
+    target["error"] = None
+    new_plan = {**plan, "shots": shots}
+    story.video_reel_plan = new_plan
+    await db.flush()
+
+    all_done = all(s.get("clip_url") or s.get("gif_url") for s in shots)
+    if all_done and not story.video_url:
+        await _maybe_auto_render_mp4(db, storage=storage, story=story)
+
+    return {
+        "status": "completed",
+        "story_id": str(story.id),
+        "shot_number": shot_number,
+        "clip_url": clip_url,
+        "all_done": all_done,
+        "video_url": story.video_url,
+    }
+
+
+async def fail_worker_shot(
+    db: AsyncSession,
+    *,
+    story_id: uuid.UUID,
+    shot_number: int,
+    error_message: str,
+) -> dict[str, Any]:
+    """Record a shot failure from headless Kaggle; auto-retries on the SAME locked model."""
+    stmt = select(Story).where(Story.id == story_id)
+    story = (await db.execute(stmt)).scalar_one_or_none()
+    if story is None:
+        raise DomainValidationError(f"Story '{story_id}' not found.")
+
+    plan = dict(story.video_reel_plan or {})
+    shots = [dict(s) for s in (plan.get("shots") or [])]
+    target = next((s for s in shots if int(s.get("shot_number") or 0) == shot_number), None)
+    if target is None:
+        raise DomainValidationError(f"Shot {shot_number} not found.")
+
+    retries = int(target.get("retry_count") or 0)
+    if retries < _MAX_CLIP_RETRIES:
+        target["retry_count"] = retries + 1
+        target["status"] = "pending"
+        target["error"] = f"Retrying ({retries + 1}/{_MAX_CLIP_RETRIES}): {error_message[:250]}"
+    else:
+        target["status"] = "failed"
+        target["error"] = error_message[:400]
+
+    story.video_reel_plan = {**plan, "shots": shots}
+    await db.flush()
+    return {
+        "status": target["status"],
+        "retry_count": target.get("retry_count", 0),
+        "error": target.get("error"),
+    }
+
+
+async def advance_all_active_video_plans(
+    db: AsyncSession,
+    *,
+    storage: MediaStorage,
+) -> dict[str, Any]:
+    """Cron tick helper: advance every active Agnes queue & check headless Kaggle stories."""
+    stmt = select(Story).where(Story.video_reel_plan.isnot(None))
+    stories = list((await db.execute(stmt)).scalars().all())
+    advanced = 0
+    errors: list[str] = []
+    agnes_prov = AgnesVideoProvider(settings)
+
+    for story in stories:
+        plan = dict(story.video_reel_plan or {})
+        locked = str(plan.get("locked_provider") or plan.get("provider") or "")
+        shots = list(plan.get("shots") or [])
+        has_unfinished = any(
+            not (s.get("clip_url") or s.get("gif_url"))
+            and s.get("status") in {"pending", "queued", "running"}
+            for s in shots
+        )
+        if not has_unfinished:
+            continue
+        if locked == "agnes" and settings.agnes_api_key.strip():
+            _, changed, errs = await _advance_agnes_plan(
+                db, story=story, storage=storage, agnes_prov=agnes_prov
+            )
+            if changed:
+                advanced += 1
+            errors.extend(f"{story.id}: {e}" for e in errs)
+    return {"advanced_stories": advanced, "errors": errors[:20]}
