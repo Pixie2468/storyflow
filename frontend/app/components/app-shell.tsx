@@ -92,6 +92,7 @@ export function AppShell({ children }: { children: ReactNode }) {
     displayName,
     avatarUrl,
     initials,
+    profile,
     isAnonymous,
     loading: authLoading,
     configured: authConfigured,
@@ -121,12 +122,6 @@ export function AppShell({ children }: { children: ReactNode }) {
 
   const isLoginRoute = pathname === "/login";
   const isStudioFullBleed = pathname === "/script-studio";
-
-  useEffect(() => {
-    if (!authLoading && authConfigured && !user && !isLoginRoute) {
-      router.replace("/login");
-    }
-  }, [authConfigured, authLoading, isLoginRoute, router, user]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -353,18 +348,11 @@ export function AppShell({ children }: { children: ReactNode }) {
                 <button
                   type="button"
                   onClick={() => {
-                    void linkGoogleAccount(pathname).catch((err: unknown) => {
-                      notify(
-                        err instanceof Error
-                          ? err.message
-                          : "Could not link Google account",
-                        "info",
-                      );
-                    });
+                    router.push("/profile");
                   }}
                   className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-sv-accent-soft border border-sv-accent-border text-[12px] font-medium text-sv-accent hover:bg-sv-accent hover:text-white transition-colors cursor-pointer whitespace-nowrap"
                 >
-                  Save with Google
+                  Sign in
                 </button>
               )}
 
@@ -388,7 +376,10 @@ export function AppShell({ children }: { children: ReactNode }) {
                   onClick={() => setProfileOpen((v) => !v)}
                   aria-label="Workspace menu"
                   aria-expanded={profileOpen}
-                  className="size-8 rounded-full bg-sv-ink text-white text-[11px] font-semibold flex items-center justify-center hover:bg-sv-ink-hover transition-colors cursor-pointer overflow-hidden"
+                  className="size-8 rounded-full text-white text-[11px] font-semibold flex items-center justify-center hover:opacity-90 transition-opacity cursor-pointer overflow-hidden"
+                  style={{
+                    backgroundColor: avatarUrl ? undefined : profile.avatarColor,
+                  }}
                 >
                   {avatarUrl ? (
                     <img
@@ -437,6 +428,16 @@ export function AppShell({ children }: { children: ReactNode }) {
                           type="button"
                           onClick={() => {
                             setProfileOpen(false);
+                            router.push("/profile");
+                          }}
+                          className="w-full text-left px-2.5 py-1.5 rounded-lg text-[13px] font-medium text-sv-text hover:bg-sv-surface-subtle cursor-pointer"
+                        >
+                          Profile &amp; account
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setProfileOpen(false);
                             router.push("/projects");
                           }}
                           className="w-full text-left px-2.5 py-1.5 rounded-lg text-[13px] text-sv-text-secondary hover:text-sv-text hover:bg-sv-surface-subtle cursor-pointer"
@@ -463,53 +464,37 @@ export function AppShell({ children }: { children: ReactNode }) {
                         >
                           Compare plans
                         </button>
-                        {user ? (
-                          <>
-                            {isAnonymous && (
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setProfileOpen(false);
-                                  void linkGoogleAccount(pathname).catch(
-                                    (err: unknown) => {
-                                      notify(
-                                        err instanceof Error
-                                          ? err.message
-                                          : "Could not link Google account",
-                                        "info",
-                                      );
-                                    },
-                                  );
-                                }}
-                                className="w-full text-left px-2.5 py-1.5 rounded-lg text-[13px] font-medium text-sv-accent hover:bg-sv-accent-soft cursor-pointer mt-1 border-t border-sv-border pt-2"
-                              >
-                                Link Google to save work
-                              </button>
-                            )}
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setProfileOpen(false);
-                                void signOut().then(() => {
-                                  notify("Signed out");
-                                  router.replace("/login");
-                                });
-                              }}
-                              className={`w-full text-left px-2.5 py-1.5 rounded-lg text-[13px] text-sv-danger hover:bg-sv-danger-soft cursor-pointer ${
-                                isAnonymous ? "" : "mt-1 border-t border-sv-border pt-2"
-                              }`}
-                            >
-                              {isAnonymous ? "End guest session" : "Sign out"}
-                            </button>
-                          </>
+                        {!isAnonymous && user ? (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setProfileOpen(false);
+                              void signOut().then(() => {
+                                notify("Signed out — continuing as guest", "info");
+                              });
+                            }}
+                            className="w-full text-left px-2.5 py-1.5 rounded-lg text-[13px] text-sv-danger hover:bg-sv-danger-soft cursor-pointer mt-1 border-t border-sv-border pt-2"
+                          >
+                            Sign out
+                          </button>
                         ) : (
                           <button
                             type="button"
                             onClick={() => {
                               setProfileOpen(false);
-                              router.push("/login");
+                              void linkGoogleAccount("/profile").catch(
+                                (err: unknown) => {
+                                  notify(
+                                    err instanceof Error
+                                      ? err.message
+                                      : "Open Profile to sign in with Google",
+                                    "info",
+                                  );
+                                  router.push("/profile");
+                                },
+                              );
                             }}
-                            className="w-full text-left px-2.5 py-1.5 rounded-lg text-[13px] font-medium text-sv-text hover:bg-sv-surface-subtle cursor-pointer mt-1 border-t border-sv-border pt-2"
+                            className="w-full text-left px-2.5 py-1.5 rounded-lg text-[13px] font-medium text-sv-accent hover:bg-sv-accent-soft cursor-pointer mt-1 border-t border-sv-border pt-2"
                           >
                             Sign in with Google
                           </button>
@@ -607,10 +592,30 @@ export function AppShell({ children }: { children: ReactNode }) {
                       </Link>
                     );
                   })}
+                  <Link
+                    href="/profile"
+                    className={`block px-3 py-2.5 rounded-lg text-[14px] ${
+                      pathname.startsWith("/profile")
+                        ? "bg-sv-surface-subtle text-sv-text font-medium"
+                        : "text-sv-text-secondary"
+                    }`}
+                  >
+                    Profile &amp; account
+                  </Link>
                 </nav>
                 <div className="pt-4 border-t border-sv-border flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    <div className="size-8 rounded-full bg-sv-ink text-white text-[11px] font-semibold flex items-center justify-center shrink-0 overflow-hidden">
+                  <Link
+                    href="/profile"
+                    className="flex items-center gap-2.5 min-w-0 hover:opacity-80 transition-opacity"
+                  >
+                    <div
+                      className="size-8 rounded-full text-white text-[11px] font-semibold flex items-center justify-center shrink-0 overflow-hidden"
+                      style={{
+                        backgroundColor: avatarUrl
+                          ? undefined
+                          : profile.avatarColor,
+                      }}
+                    >
                       {avatarUrl ? (
                         <img
                           src={avatarUrl}
@@ -629,29 +634,27 @@ export function AppShell({ children }: { children: ReactNode }) {
                         {email ?? "Guest"}
                       </div>
                     </div>
-                  </div>
-                  {user ? (
+                  </Link>
+                  {!isAnonymous && user ? (
                     <button
                       type="button"
                       onClick={() => {
                         setMobileMenuOpen(false);
-                        void signOut().then(() => router.replace("/login"));
+                        void signOut().then(() => {
+                          notify("Signed out — continuing as guest", "info");
+                        });
                       }}
                       className="text-[12px] font-medium text-sv-danger cursor-pointer"
                     >
                       Sign out
                     </button>
                   ) : (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setMobileMenuOpen(false);
-                        setPlansOpen(true);
-                      }}
-                      className="text-[12px] font-medium text-sv-accent cursor-pointer"
+                    <Link
+                      href="/profile"
+                      className="text-[12px] font-medium text-sv-accent"
                     >
-                      Plans
-                    </button>
+                      Sign in
+                    </Link>
                   )}
                 </div>
               </motion.aside>

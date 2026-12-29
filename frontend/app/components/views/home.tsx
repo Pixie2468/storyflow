@@ -95,7 +95,7 @@ export default function Home() {
           <div className="space-y-6">
             <span className="inline-flex items-center gap-1.5 sv-mono-label text-sv-accent">
               <span className="size-1.5 rounded-full bg-sv-accent" />
-              Fresh workspace{email ? ` · ${email}` : ""}
+              {email ? `Workspace · ${email}` : "Guest workspace"}
             </span>
 
             <div>
@@ -103,8 +103,9 @@ export default function Home() {
                 Welcome, {displayName.split(" ")[0]}.
               </h1>
               <p className="mt-4 text-[16px] leading-[1.6] text-sv-text-secondary max-w-[46ch] text-pretty">
-                Your Supabase workspace starts completely clean. Write a single
-                premise below or load a blueprint to create your first story.
+                Start right away as a guest—write a premise below or load a
+                blueprint. You can edit your profile and sign in with Google
+                anytime.
               </p>
             </div>
 
@@ -144,6 +145,9 @@ export default function Home() {
               </Link>
               <Link href="/templates" className="sv-btn-secondary px-4.5 py-2.5">
                 Browse templates
+              </Link>
+              <Link href="/profile" className="sv-btn-ghost px-3 py-2.5">
+                Profile &amp; sign in
               </Link>
             </div>
           </div>

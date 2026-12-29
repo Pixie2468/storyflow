@@ -13,6 +13,7 @@ import {
   IconLayers,
   IconPlus,
   IconSearch,
+  IconUser,
   IconVoice,
 } from "~/components/icons";
 import { useStoryVerse } from "~/context/storyverse-context";
@@ -121,6 +122,14 @@ export function CommandPalette({
         hint: `${STORY_TEMPLATES.length} blueprints`,
         Icon: IconBookOpen,
         action: () => router.push("/templates"),
+      },
+      {
+        id: "nav-profile",
+        group: "Account",
+        label: "Profile & account",
+        hint: "Stories, drafts & Google",
+        Icon: IconUser,
+        action: () => router.push("/profile"),
       },
     ];
 
