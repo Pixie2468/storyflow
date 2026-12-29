@@ -1,0 +1,88 @@
+"""Unit tests for procedural SFX synthesis, cue planning, and ffmpeg mixing."""
+
+from __future__ import annotations
+
+import unittest
+
+from storyverse.integrations.sfx import (
+    SAMPLE_RATE,
+    AmbienceRequest,
+    MixTrackItem,
+    ProceduralSFXProvider,
+    SFXRequest,
+    decode_audio_bytes_to_pcm,
+    encode_pcm_to_mp3,
+    is_ffmpeg_available,
+    mix_scene_timeline,
+)
+from storyverse.modules.media.sound_design import plan_scene_sounds_heuristic
+
+
+class TestSoundDesign(unittest.IsolatedAsyncioTestCase):
+    def test_heuristic_detects_pillar_cut_and_hall_ambience(self) -> None:
+        scene = {
+            "scene_number": 1,
+            "slugline": "INT. GRAND PALACE HALL - NIGHT",
+            "action_opening": "Torchlight flickers across marble columns. Wind howls outside.",
+            "dialogue": [
+                {"speaker": "KAI", "line": "Stand back!"},
+            ],
+            "action_closing": "Kai swings his sword and cuts the pillar. The stone pillar collapses with a crash.",
+        }
+        plan = plan_scene_sounds_heuristic(scene, base_gain=0.65)
+        self.assertIn(plan.ambience, {"fire", "hall", "wind"})
+        types = {c.sfx_type for c in plan.cues}
+        self.assertIn("sword_slash", types)
+        self.assertIn("pillar_collapse", types)
+
+    async def test_procedural_sfx_and_ambience_produce_bounded_samples(self) -> None:
+        provider = ProceduralSFXProvider()
+        sfx = await provider.generate_sfx_pcm(
+            SFXRequest(
+                sfx_type="pillar_collapse",
+                prompt="stone pillar cracking and falling",
+                duration_seconds=2.5,
+            )
+        )
+        self.assertGreaterEqual(len(sfx), SAMPLE_RATE * 2)
+        self.assertTrue(all(-1.0 <= s <= 1.0 for s in sfx))
+
+        amb = await provider.generate_ambience_pcm(
+            AmbienceRequest(ambience_type="hall", duration_seconds=3.0)
+        )
+        self.assertEqual(len(amb), SAMPLE_RATE * 3)
+        self.assertTrue(all(-1.0 <= s <= 1.0 for s in amb))
+
+    async def test_mix_and_encode_mp3_with_ffmpeg(self) -> None:
+        if not is_ffmpeg_available():
+            self.skipTest("ffmpeg not installed in this environment")
+        provider = ProceduralSFXProvider()
+        voice = [0.05] * SAMPLE_RATE  # 1s quiet stand-in
+        slash = await provider.generate_sfx_pcm(
+            SFXRequest("sword_slash", "steel blade slash", 1.0)
+        )
+        collapse = await provider.generate_sfx_pcm(
+            SFXRequest("pillar_collapse", "stone pillar falls", 2.5)
+        )
+        amb = await provider.generate_ambience_pcm(
+            AmbienceRequest("hall", 4.0)
+        )
+        mixed = mix_scene_timeline(
+            [
+                MixTrackItem(
+                    pcm=voice,
+                    pause_after_seconds=0.6,
+                    overlap_sfx=[(slash, 0.7, 0.7), (collapse, 1.2, 0.75)],
+                )
+            ],
+            ambience_pcm=amb,
+            ambience_volume=0.14,
+        )
+        mp3 = await encode_pcm_to_mp3(mixed, bitrate="96k")
+        self.assertGreater(len(mp3), 5000)
+        decoded = await decode_audio_bytes_to_pcm(mp3)
+        self.assertGreater(len(decoded), SAMPLE_RATE * 3)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -20,6 +20,95 @@ export type Genre = (typeof ALL_GENRES)[number];
 
 export type StoryFormat = "single" | "episodic";
 
+export type StoryMediaMode = "voice" | "video";
+
+export type ComicReelVisualStyle =
+  | "comic_explainer"
+  | "2d_animation"
+  | "3d_animation"
+  | "real_person";
+
+export type ComicReelLayout = "split_2panel" | "single";
+
+export interface ComicReelPanel {
+  panel_number: number;
+  scene_number: number;
+  image_prompt: string;
+  image_url: string | null;
+  caption: string;
+  speaker: string;
+  stamp_text: string | null;
+  effect: "stamp_slam" | "dust_puff" | "sparkles" | "shake" | "dizzy" | "pan_zoom";
+  camera: "zoom_in" | "zoom_out" | "pan_left" | "pan_right";
+  weight: number;
+  duration_seconds: number;
+}
+
+export interface ComicReelPlan {
+  hook_banner: string;
+  punchline_banner: string;
+  visual_style: ComicReelVisualStyle;
+  layout: ComicReelLayout;
+  total_duration_seconds: number;
+  panels: ComicReelPanel[];
+  provider?: string;
+  model?: string;
+}
+
+export type VideoReelVisualStyle =
+  | "2d_anime"
+  | "2d_cartoon"
+  | "3d_animation"
+  | "real_person";
+
+export interface AudioTimelineBeat {
+  beat_index: number;
+  episode_number: number;
+  scene_number: number;
+  anchor: string;
+  speaker: string;
+  text: string;
+  start_sec: number;
+  end_sec: number;
+  duration_sec: number;
+}
+
+export interface VideoReelShot {
+  shot_number: number;
+  episode_number: number;
+  scene_number: number;
+  start_sec: number;
+  end_sec: number;
+  duration_sec: number;
+  speaker: string;
+  caption: string;
+  beat_indices: number[];
+  gif_url: string | null;
+  clip_url?: string | null;
+  keyframe_url?: string | null;
+  external_job_id?: string | null;
+  status?: "pending" | "queued" | "running" | "completed" | "failed";
+  error?: string | null;
+  base_prompt: string;
+  pose_edits: string[];
+}
+
+export interface VideoReelPlan {
+  aspect_ratio: AspectRatio;
+  visual_style: VideoReelVisualStyle;
+  poses_per_shot: number;
+  target_shot_seconds?: number;
+  episode_number?: number | null;
+  capped_to_free_limit?: boolean;
+  exact_sync: boolean;
+  total_duration_seconds: number;
+  shots: VideoReelShot[];
+  timeline: AudioTimelineBeat[];
+  video_url?: string | null;
+  provider?: string;
+  model?: string;
+}
+
 export type StoryLanguage = "English" | "Hindi" | "Gujarati";
 
 export type EpisodeDuration =
@@ -75,6 +164,8 @@ export interface EpisodeScript {
   estimatedDurationSeconds?: number;
   dialogueWords?: number;
   totalWords?: number;
+  audioUrl?: string;
+  audioDurationSeconds?: number;
   scenes: ScriptScene[];
   followCtaEnabled: boolean;
   followCtaText: string;
@@ -100,6 +191,7 @@ export interface StoryCharacter {
   source: CharacterSource;
   avatarColor: string;
   imageUrl?: string;
+  voiceId?: string;
 }
 
 export type FrameIconType =
@@ -145,6 +237,7 @@ export interface StoryProject {
   prompt: string;
   genre: Genre;
   format: StoryFormat;
+  mediaMode: StoryMediaMode;
   episodeCount: number;
   duration: EpisodeDuration;
   targetDurationSeconds?: number;
@@ -153,6 +246,14 @@ export interface StoryProject {
   stageLabel: string;
   progress: number;
   progressColor: "purple" | "blue" | "violet";
+  thumbnailUrl?: string;
+  audioUrl?: string;
+  audioDurationSeconds?: number;
+  audioVoice?: string;
+  audioTimeline?: AudioTimelineBeat[];
+  comicReelPlan?: ComicReelPlan;
+  videoReelPlan?: VideoReelPlan;
+  videoUrl?: string;
   createdAt: string;
   updatedAt: string;
   outline: StoryOutline;

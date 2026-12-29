@@ -1,11 +1,18 @@
 import type {
   AspectRatio,
+  AudioTimelineBeat,
+  ComicReelLayout,
+  ComicReelPlan,
+  ComicReelVisualStyle,
   EpisodeDuration,
+  VideoReelPlan,
+  VideoReelVisualStyle,
   EpisodeScript,
   Genre,
   ScriptScene,
   StoryFormat,
   StoryLanguage,
+  StoryMediaMode,
   StoryProject,
   StoryboardFrame,
   VisualStyle,
@@ -153,6 +160,8 @@ export interface BackendEpisode {
   estimated_duration_seconds?: number;
   dialogue_words?: number;
   total_words?: number;
+  audio_url?: string | null;
+  audio_duration_seconds?: number | null;
   status: string;
   script_approved_at: string | null;
   created_at: string;
@@ -175,11 +184,17 @@ export interface BackendStorySummary {
   seed_keyword: string | null;
   genre: string;
   format: StoryFormat;
+  media_mode?: StoryMediaMode;
   episode_count: number;
   duration_preset: string | null;
   target_duration_seconds: number;
   language: string;
   status: string;
+  thumbnail_url?: string | null;
+  audio_url?: string | null;
+  audio_duration_seconds?: number | null;
+  audio_voice?: string | null;
+  video_url?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -187,6 +202,10 @@ export interface BackendStorySummary {
 export interface BackendStory extends BackendStorySummary {
   user_prompt: string | null;
   enhanced_prompt: string | null;
+  thumbnail_prompt?: string | null;
+  audio_timeline?: AudioTimelineBeat[] | null;
+  comic_reel_plan?: ComicReelPlan | null;
+  video_reel_plan?: VideoReelPlan | null;
   synopsis: string | null;
   main_plots: string[] | null;
   sub_plots: string[] | null;
@@ -275,6 +294,7 @@ export function createStory(payload: {
   enhanced_prompt?: string;
   genre: Genre;
   format: StoryFormat;
+  media_mode?: StoryMediaMode;
   episode_count: number;
   duration_preset?: string;
   target_duration_seconds?: number;
@@ -282,6 +302,19 @@ export function createStory(payload: {
 }) {
   return apiFetch<BackendStory>("/stories", {
     method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function updateStoryApi(
+  storyId: string,
+  payload: {
+    title?: string;
+    media_mode?: StoryMediaMode;
+  },
+) {
+  return apiFetch<BackendStory>(`/stories/${encodeURIComponent(storyId)}`, {
+    method: "PATCH",
     body: JSON.stringify(payload),
   });
 }
@@ -737,6 +770,8 @@ export function mapBackendEpisodeToFrontend(ep: BackendEpisode): EpisodeScript {
     estimatedDurationSeconds: computedEst,
     dialogueWords: ep.dialogue_words ?? 0,
     totalWords: ep.total_words ?? 0,
+    audioUrl: ep.audio_url ?? undefined,
+    audioDurationSeconds: ep.audio_duration_seconds ?? undefined,
     scenes,
     followCtaEnabled: Boolean(ep.follow_cta && ep.follow_cta.trim()),
     followCtaText: ep.follow_cta ?? "",
@@ -878,6 +913,7 @@ export function mapBackendStoryToProject(
     prompt,
     genre,
     format: story.format,
+    mediaMode: story.media_mode === "video" ? "video" : "voice",
     episodeCount: story.episode_count,
     duration,
     customDuration:
@@ -886,6 +922,14 @@ export function mapBackendStoryToProject(
     stageLabel: stage.stageLabel,
     progress: stage.progress,
     progressColor: stage.progressColor,
+    thumbnailUrl: story.thumbnail_url ?? undefined,
+    audioUrl: story.audio_url ?? undefined,
+    audioDurationSeconds: story.audio_duration_seconds ?? undefined,
+    audioVoice: story.audio_voice ?? undefined,
+    audioTimeline: story.audio_timeline ?? undefined,
+    comicReelPlan: story.comic_reel_plan ?? undefined,
+    videoReelPlan: story.video_reel_plan ?? undefined,
+    videoUrl: story.video_url ?? undefined,
     createdAt: story.created_at.slice(0, 10),
     updatedAt: story.updated_at.slice(0, 10),
     outline: {
@@ -945,6 +989,7 @@ export async function createCharacterApi(payload: {
   source: "user_upload" | "ai_generated" | "ai_avatar";
   description?: string | null;
   image_url?: string | null;
+  voice_id?: string | null;
   attributes?: Record<string, unknown> | null;
 }): Promise<BackendCharacter> {
   return apiFetch<BackendCharacter>("/characters", {
@@ -961,6 +1006,7 @@ export async function updateCharacterApi(
     source?: "user_upload" | "ai_generated" | "ai_avatar";
     description?: string | null;
     image_url?: string | null;
+    voice_id?: string | null;
     attributes?: Record<string, unknown> | null;
   },
 ): Promise<BackendCharacter> {
@@ -974,4 +1020,383 @@ export async function deleteCharacterApi(id: string): Promise<void> {
   return apiFetch<void>(`/characters/${encodeURIComponent(id)}`, {
     method: "DELETE",
   });
+}
+
+// ---------------------------------------------------------------------------
+// Media generation API (Cloudflare Workers AI images + Deepgram Aura-2 audio)
+// ---------------------------------------------------------------------------
+
+export interface BackendVoiceOption {
+  id: string;
+  label: string;
+  gender: string;
+  style: string;
+  provider: string;
+  language: string;
+}
+
+export interface BackendMediaConfig {
+  image_provider: string;
+  image_model: string;
+  image_configured: boolean;
+  audio_provider: string;
+  audio_default_voice: string;
+  audio_configured: boolean;
+  storage_provider: string;
+  storage_configured: boolean;
+  video_provider: string | null;
+  video_enabled: boolean;
+}
+
+export interface BackendThumbnailGenerateResponse {
+  job_id: string;
+  story_id: string;
+  thumbnail_url: string;
+  prompt: string;
+  provider: string;
+  model: string;
+}
+
+export interface BackendCharacterImageGenerateResponse {
+  job_id: string;
+  character: BackendCharacter;
+  prompt: string;
+  provider: string;
+  model: string;
+}
+
+export interface BackendStoryCharactersImagesGenerateResponse {
+  story_id: string;
+  generated_count: number;
+  skipped_count: number;
+  characters: BackendCharacter[];
+  failures: { character_id: string; name: string; error: string }[];
+  provider: string;
+  model: string;
+}
+
+export interface BackendStoryAudioGenerateResponse {
+  job_id: string;
+  story_id: string;
+  audio_url: string;
+  duration_seconds: number;
+  voice: string;
+  mode: "multi_voice" | "narrator";
+  character_count: number;
+  chunk_count: number;
+  provider: string;
+  model: string;
+  sfx_provider?: string | null;
+  sfx_count?: number;
+  ambience_beds?: string[];
+}
+
+export interface BackendEpisodeAudioGenerateResponse {
+  job_id: string;
+  story_id: string;
+  episode_id: string;
+  episode_number: number;
+  audio_url: string;
+  duration_seconds: number;
+  voice: string;
+  mode: "multi_voice" | "narrator";
+  character_count: number;
+  chunk_count: number;
+  provider: string;
+  model: string;
+  sfx_provider?: string | null;
+  sfx_count?: number;
+  ambience_beds?: string[];
+}
+
+export interface BackendSFXCueItem {
+  sfx_type: string;
+  prompt: string;
+  anchor: string;
+  duration_seconds: number;
+}
+
+export interface BackendSceneSoundCue {
+  scene_number: number;
+  ambience: string;
+  cues: BackendSFXCueItem[];
+}
+
+export interface BackendEpisodeSoundCue {
+  episode_number: number;
+  scenes: BackendSceneSoundCue[];
+}
+
+export function getMediaConfigApi() {
+  return apiFetch<BackendMediaConfig>("/media/config");
+}
+
+export function listVoicesApi() {
+  return apiFetch<BackendVoiceOption[]>("/media/voices");
+}
+
+export function generateStoryThumbnailApi(
+  storyId: string,
+  payload?: { prompt?: string; style?: string; steps?: number },
+) {
+  return apiFetch<BackendThumbnailGenerateResponse>(
+    `/stories/${encodeURIComponent(storyId)}/thumbnail/generate`,
+    {
+      method: "POST",
+      body: JSON.stringify(payload ?? {}),
+    },
+  );
+}
+
+export function generateCharacterImageApi(
+  characterId: string,
+  payload?: { prompt?: string; style?: string; steps?: number },
+) {
+  return apiFetch<BackendCharacterImageGenerateResponse>(
+    `/characters/${encodeURIComponent(characterId)}/image/generate`,
+    {
+      method: "POST",
+      body: JSON.stringify(payload ?? {}),
+    },
+  );
+}
+
+export function generateAllStoryCharacterImagesApi(
+  storyId: string,
+  payload?: {
+    style?: string;
+    sync_from_outline?: boolean;
+    overwrite?: boolean;
+    steps?: number;
+  },
+) {
+  return apiFetch<BackendStoryCharactersImagesGenerateResponse>(
+    `/stories/${encodeURIComponent(storyId)}/characters/images/generate`,
+    {
+      method: "POST",
+      body: JSON.stringify(payload ?? {}),
+    },
+  );
+}
+
+export function previewStorySoundCuesApi(storyId: string) {
+  return apiFetch<BackendEpisodeSoundCue[]>(
+    `/stories/${encodeURIComponent(storyId)}/sound-cues`,
+  );
+}
+
+export function generateStoryAudioApi(
+  storyId: string,
+  payload?: {
+    voice?: string;
+    mode?: "multi_voice" | "narrator";
+    include_sfx?: boolean;
+  },
+) {
+  return apiFetch<BackendStoryAudioGenerateResponse>(
+    `/stories/${encodeURIComponent(storyId)}/audio/generate`,
+    {
+      method: "POST",
+      body: JSON.stringify(payload ?? {}),
+    },
+  );
+}
+
+export function generateEpisodeAudioApi(
+  storyId: string,
+  episodeNumber: number,
+  payload?: {
+    voice?: string;
+    mode?: "multi_voice" | "narrator";
+    include_sfx?: boolean;
+  },
+) {
+  return apiFetch<BackendEpisodeAudioGenerateResponse>(
+    `/stories/${encodeURIComponent(storyId)}/episodes/${episodeNumber}/audio/generate`,
+    {
+      method: "POST",
+      body: JSON.stringify(payload ?? {}),
+    },
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Free Plan ($0) Comic Reel API + optional ffmpeg WebM -> MP4 converter
+// ---------------------------------------------------------------------------
+
+export interface BackendComicReelPlanResponse extends ComicReelPlan {
+  story_id: string;
+  failures: string[];
+}
+
+export function generateComicReelApi(
+  storyId: string,
+  payload?: {
+    panel_count?: number;
+    visual_style?: ComicReelVisualStyle;
+    layout?: ComicReelLayout;
+    hook_banner?: string;
+    steps?: number;
+  },
+) {
+  return apiFetch<BackendComicReelPlanResponse>(
+    `/stories/${encodeURIComponent(storyId)}/comic-reel/generate`,
+    {
+      method: "POST",
+      body: JSON.stringify(payload ?? {}),
+    },
+  );
+}
+
+export function regenerateComicReelPanelApi(
+  storyId: string,
+  panelNumber: number,
+  payload?: { prompt?: string; steps?: number },
+) {
+  return apiFetch<BackendComicReelPlanResponse>(
+    `/stories/${encodeURIComponent(storyId)}/comic-reel/panels/${panelNumber}/regenerate`,
+    {
+      method: "POST",
+      body: JSON.stringify(payload ?? {}),
+    },
+  );
+}
+
+export async function convertWebmToMp4Api(webmBlob: Blob): Promise<Blob> {
+  const response = await fetch(`${API_V1}/media/convert-mp4`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "video/webm",
+      ...getAuthHeaders(),
+    },
+    body: webmBlob,
+  });
+  if (!response.ok) {
+    let msg = `MP4 conversion failed (${response.status}).`;
+    try {
+      const body = await response.json();
+      msg = body?.error?.message || msg;
+    } catch {
+      // ignore non-json error body
+    }
+    throw new ApiError(msg, response.status, "mp4_convert_failed");
+  }
+  return await response.blob();
+}
+
+// ---------------------------------------------------------------------------
+// Synced Animated GIF Video Reel + Server ffmpeg MP4 Render API
+// ---------------------------------------------------------------------------
+
+export interface BackendVideoReelPlanResponse extends VideoReelPlan {
+  story_id: string;
+  failures: string[];
+}
+
+export interface BackendVideoRenderResponse {
+  job_id: string;
+  story_id: string;
+  video_url: string;
+  duration_seconds: number;
+  aspect_ratio: AspectRatio;
+  shot_count: number;
+}
+
+export function generateVideoReelApi(
+  storyId: string,
+  payload?: {
+    aspect_ratio?: AspectRatio;
+    visual_style?: VideoReelVisualStyle;
+    target_shot_seconds?: number;
+    max_shots?: number;
+    poses_per_shot?: number;
+    episode_number?: number | null;
+  },
+) {
+  return apiFetch<BackendVideoReelPlanResponse>(
+    `/stories/${encodeURIComponent(storyId)}/video-reel/generate`,
+    {
+      method: "POST",
+      body: JSON.stringify(payload ?? {}),
+    },
+  );
+}
+
+export function regenerateVideoReelShotApi(
+  storyId: string,
+  shotNumber: number,
+  payload?: { base_prompt?: string; poses_per_shot?: number },
+) {
+  return apiFetch<BackendVideoReelPlanResponse>(
+    `/stories/${encodeURIComponent(storyId)}/video-reel/shots/${shotNumber}/regenerate`,
+    {
+      method: "POST",
+      body: JSON.stringify(payload ?? {}),
+    },
+  );
+}
+
+export function renderStoryVideoMp4Api(
+  storyId: string,
+  payload?: { aspect_ratio?: AspectRatio; include_subtitles?: boolean },
+) {
+  return apiFetch<BackendVideoRenderResponse>(
+    `/stories/${encodeURIComponent(storyId)}/video/render`,
+    {
+      method: "POST",
+      body: JSON.stringify(payload ?? {}),
+    },
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Free Plan Kaggle / Google Colab GPU Video Worker API (LTX-Video / Wan2.1)
+// ---------------------------------------------------------------------------
+
+export interface BackendGPUWorkerStatus {
+  configured: boolean;
+  online: boolean;
+  provider: string;
+  model: string;
+  gpu_name: string | null;
+  queue_size: number;
+  error: string | null;
+}
+
+export function getGpuWorkerStatusApi() {
+  return apiFetch<BackendGPUWorkerStatus>("/media/gpu-worker/status");
+}
+
+export function submitAiVideoShotsApi(
+  storyId: string,
+  payload?: {
+    aspect_ratio?: AspectRatio;
+    visual_style?: VideoReelVisualStyle;
+    target_shot_seconds?: number;
+    max_shots?: number;
+    episode_number?: number | null;
+    use_keyframe_i2v?: boolean;
+  },
+) {
+  return apiFetch<BackendVideoReelPlanResponse>(
+    `/stories/${encodeURIComponent(storyId)}/ai-video/submit`,
+    {
+      method: "POST",
+      body: JSON.stringify(payload ?? {}),
+    },
+  );
+}
+
+export function pollAiVideoShotsApi(storyId: string) {
+  return apiFetch<BackendVideoReelPlanResponse>(
+    `/stories/${encodeURIComponent(storyId)}/ai-video/poll`,
+    { method: "POST" },
+  );
+}
+
+export function regenerateAiVideoShotApi(storyId: string, shotNumber: number) {
+  return apiFetch<BackendVideoReelPlanResponse>(
+    `/stories/${encodeURIComponent(storyId)}/ai-video/shots/${shotNumber}/regenerate`,
+    { method: "POST" },
+  );
 }

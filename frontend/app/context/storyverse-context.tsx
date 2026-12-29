@@ -29,6 +29,7 @@ import {
   type StoryCharacter,
   type StoryFormat,
   type StoryLanguage,
+  type StoryMediaMode,
   type StoryProject,
   type StoryboardFrame,
   type VisualStyle,
@@ -44,6 +45,7 @@ import {
   listStories,
   mapBackendStoryToProject,
   updateCharacterApi,
+  updateStoryApi,
   type BackendCharacter,
 } from "~/utils/api";
 
@@ -52,6 +54,7 @@ export interface CreateStoryInput {
   prompt: string;
   genre: Genre;
   format: StoryFormat;
+  mediaMode?: StoryMediaMode;
   episodeCount: number;
   duration: EpisodeDuration;
   customDuration?: string;
@@ -92,7 +95,12 @@ interface StoryVerseContextValue {
   ) => void;
   addSceneToEpisode: (projectId: string, episodeId: string) => ScriptScene;
   upsertCharacter: (character: StoryCharacter) => Promise<void>;
+  upsertCharacters: (rows: BackendCharacter[]) => void;
   deleteCharacter: (id: string) => Promise<void>;
+  updateStoryMediaMode: (
+    projectId: string,
+    mode: StoryMediaMode,
+  ) => Promise<void>;
   updateProduction: (
     projectId: string,
     patch: Partial<StoryProject["production"]>,
@@ -178,6 +186,7 @@ function mapBackendCharacter(row: BackendCharacter): StoryCharacter {
     source: mapSourceFromBackend(row.source),
     avatarColor,
     imageUrl: row.image_url ?? undefined,
+    voiceId: row.voice_id ?? undefined,
   };
 }
 
@@ -203,6 +212,7 @@ function buildScaffoldProject(input: CreateStoryInput): StoryProject {
     prompt: input.prompt.trim(),
     genre: input.genre,
     format: input.format,
+    mediaMode: input.mediaMode ?? "voice",
     episodeCount: count,
     duration: input.duration,
     customDuration: input.customDuration,
@@ -248,8 +258,10 @@ function buildScaffoldProject(input: CreateStoryInput): StoryProject {
 }
 
 export function StoryVerseProvider({ children }: { children: ReactNode }) {
-  const { user, loading: authLoading } = useAuth();
-  const userId = user?.id ?? null;
+  const { user, loading: authLoading, configured: authConfigured } = useAuth();
+  // When Supabase Auth is disabled (local dev with AUTH_REQUIRED=false), keep a stable
+  // local sync key so `syncFromBackend()` loads/refreshes from Postgres instead of wiping state.
+  const effectiveUserKey = authConfigured ? (user?.id ?? null) : "__local_dev__";
   const lastSyncedUserIdRef = useRef<string | null>(null);
 
   const [projects, setProjects] = useState<StoryProject[]>(INITIAL_PROJECTS);
@@ -289,7 +301,7 @@ export function StoryVerseProvider({ children }: { children: ReactNode }) {
   const dismissToast = useCallback(() => setToast(null), []);
 
   const syncFromBackend = useCallback(async () => {
-    if (!userId) {
+    if (!effectiveUserKey) {
       lastSyncedUserIdRef.current = null;
       setProjects([]);
       setCharacters([]);
@@ -298,7 +310,7 @@ export function StoryVerseProvider({ children }: { children: ReactNode }) {
       return;
     }
 
-    const isInitialForUser = lastSyncedUserIdRef.current !== userId;
+    const isInitialForUser = lastSyncedUserIdRef.current !== effectiveUserKey;
     if (isInitialForUser) {
       setLoadingWorkspace(true);
     }
@@ -317,7 +329,7 @@ export function StoryVerseProvider({ children }: { children: ReactNode }) {
           return mapBackendStoryToProject(story, episodes);
         }),
       );
-      lastSyncedUserIdRef.current = userId;
+      lastSyncedUserIdRef.current = effectiveUserKey;
       setProjects(hydratedStories);
       setActiveProjectIdState((prev) =>
         hydratedStories.some((p) => p.id === prev)
@@ -330,13 +342,13 @@ export function StoryVerseProvider({ children }: { children: ReactNode }) {
     } finally {
       setLoadingWorkspace(false);
     }
-  }, [userId]);
+  }, [effectiveUserKey]);
 
-  // Clear state when signed out; fetch per-user data only once per user ID change
-  // (never re-fetch or blank the screen on tab focus / token refresh).
+  // Clear state when signed out (only when Supabase Auth is enabled);
+  // fetch workspace data once per user key change.
   useEffect(() => {
     if (authLoading) return;
-    if (!userId) {
+    if (!effectiveUserKey) {
       lastSyncedUserIdRef.current = null;
       setProjects([]);
       setCharacters([]);
@@ -346,9 +358,9 @@ export function StoryVerseProvider({ children }: { children: ReactNode }) {
       setLoadingWorkspace(false);
       return;
     }
-    if (lastSyncedUserIdRef.current === userId) return;
+    if (lastSyncedUserIdRef.current === effectiveUserKey) return;
     void syncFromBackend();
-  }, [authLoading, userId, syncFromBackend]);
+  }, [authLoading, effectiveUserKey, syncFromBackend]);
 
   const upsertProject = useCallback(
     (project: StoryProject, makeActive = false) => {
@@ -556,6 +568,7 @@ export function StoryVerseProvider({ children }: { children: ReactNode }) {
         source: mapSourceToBackend(character.source),
         description: character.description,
         image_url: character.imageUrl ?? null,
+        voice_id: character.voiceId ?? null,
         attributes: {
           role: character.role,
           avatarColor: character.avatarColor,
@@ -582,6 +595,59 @@ export function StoryVerseProvider({ children }: { children: ReactNode }) {
       }
     },
     [characters, notify, projects],
+  );
+
+  const upsertCharacters = useCallback((rows: BackendCharacter[]) => {
+    const mappedRows = rows.map(mapBackendCharacter);
+    if (mappedRows.length === 0) return;
+    setCharacters((prev) => {
+      const next = [...prev];
+      for (const item of mappedRows) {
+        const idx = next.findIndex((c) => c.id === item.id);
+        if (idx === -1) {
+          next.unshift(item);
+        } else {
+          next[idx] = item;
+        }
+      }
+      return next;
+    });
+  }, []);
+
+  const updateStoryMediaMode = useCallback(
+    async (projectId: string, mode: StoryMediaMode) => {
+      const target = projects.find((p) => p.id === projectId);
+      setProjects((prev) =>
+        prev.map((p) =>
+          p.id === projectId
+            ? {
+                ...p,
+                mediaMode: mode,
+                updatedAt: new Date().toISOString().slice(0, 10),
+              }
+            : p,
+        ),
+      );
+      if (target?.backendId) {
+        try {
+          await updateStoryApi(target.backendId, { media_mode: mode });
+        } catch (err) {
+          const msg =
+            err instanceof Error
+              ? err.message
+              : "Could not save story mode preference.";
+          notify(msg, "info");
+          return;
+        }
+      }
+      notify(
+        mode === "voice"
+          ? "Switched to Voice Story mode (audio + thumbnail + cast)."
+          : "Switched to Video Story mode (voice track + storyboard + video).",
+        "success",
+      );
+    },
+    [notify, projects],
   );
 
   const deleteCharacter = useCallback(
@@ -752,7 +818,9 @@ export function StoryVerseProvider({ children }: { children: ReactNode }) {
     updateEpisode,
     addSceneToEpisode,
     upsertCharacter,
+    upsertCharacters,
     deleteCharacter,
+    updateStoryMediaMode,
     updateProduction,
     updateStoryboardFrame,
     generateAllStoryboardFrames,

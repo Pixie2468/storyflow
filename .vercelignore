@@ -1,0 +1,7 @@
+# Root Vercel ignore — keep local dev notebooks and media out of deployments
+notebooks/
+backend/media/
+backend/.env
+backend/.env.*
+frontend/.env
+frontend/.env.*

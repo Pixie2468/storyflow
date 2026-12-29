@@ -146,7 +146,15 @@ export default function ProjectsPage() {
                     {String(idx + 1).padStart(2, "0")}
                   </span>
                   <div className="w-24 aspect-[16/10] rounded-xs overflow-hidden border border-sv-border shrink-0 hidden sm:block">
-                    <FrameArtwork seed={project.id} genre={project.genre} />
+                    {project.thumbnailUrl ? (
+                      <img
+                        src={project.thumbnailUrl}
+                        alt={project.title}
+                        className="w-full h-full object-cover"
+                      />
+                    ) : (
+                      <FrameArtwork seed={project.id} genre={project.genre} />
+                    )}
                   </div>
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-baseline gap-2.5">
@@ -168,6 +176,10 @@ export default function ProjectsPage() {
                     </p>
                     <div className="mt-1.5 flex flex-wrap items-center gap-2 font-mono text-[11px] text-sv-text-muted tabular-nums">
                       <span>{project.genre}</span>
+                      <span>·</span>
+                      <span className="uppercase text-sv-accent">
+                        {project.mediaMode === "video" ? "Video" : "Voice"}
+                      </span>
                       <span>·</span>
                       <span>
                         {project.format === "single"

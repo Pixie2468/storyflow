@@ -8,6 +8,7 @@ requires-python = ">=3.14"
 dependencies = [
     "asyncpg>=0.32.0",
     "fastapi[standard]>=0.168.4",
+    "httpx>=0.28.0",
     "litellm>=1.115.0",
     "pydantic-settings>=2.0",
     "pyjwt[crypto]>=2.9.0",

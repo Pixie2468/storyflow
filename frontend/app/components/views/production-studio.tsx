@@ -4,6 +4,8 @@ import { AnimatePresence, motion } from "motion/react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
+import { ComicReelPlayer } from "~/components/comic-reel-player";
+import { VideoReelPlayer } from "~/components/video-reel-player";
 import { EmptyProjectState } from "~/components/empty-project-state";
 import { FrameArtwork } from "~/components/frame-artwork";
 import {
@@ -25,10 +27,36 @@ import { Modal } from "~/components/modal";
 import { useStoryVerse } from "~/context/storyverse-context";
 import type {
   AspectRatio,
+  ComicReelLayout,
+  ComicReelPlan,
+  ComicReelVisualStyle,
   FrameIconType,
   StoryProject,
+  VideoReelPlan,
+  VideoReelVisualStyle,
   VisualStyle,
 } from "~/data/seed";
+import {
+  formatMmSs,
+  generateAllStoryCharacterImagesApi,
+  generateComicReelApi,
+  generateEpisodeAudioApi,
+  generateStoryAudioApi,
+  generateStoryThumbnailApi,
+  generateVideoReelApi,
+  getGpuWorkerStatusApi,
+  listVoicesApi,
+  pollAiVideoShotsApi,
+  previewStorySoundCuesApi,
+  regenerateAiVideoShotApi,
+  regenerateComicReelPanelApi,
+  regenerateVideoReelShotApi,
+  renderStoryVideoMp4Api,
+  submitAiVideoShotsApi,
+  type BackendEpisodeSoundCue,
+  type BackendGPUWorkerStatus,
+  type BackendVoiceOption,
+} from "~/utils/api";
 import { exportStoryboardSheet } from "~/utils/export";
 
 const ASPECT_RATIOS: {
@@ -125,12 +153,17 @@ function ProductionStudioInner({
     projects,
     characters,
     setActiveProjectId,
+    refreshBackendProject,
+    upsertCharacters,
+    updateStoryMediaMode,
     updateProduction,
     updateStoryboardFrame,
     generateAllStoryboardFrames,
     notify,
   } = useStoryVerse();
   const router = useRouter();
+  const isVoiceMode = activeProject.mediaMode === "voice";
+  const [genEpAudioNumber, setGenEpAudioNumber] = useState<number | null>(null);
 
   const prod = activeProject.production;
   const [selectedFrameId, setSelectedFrameId] = useState<string>(
@@ -139,6 +172,537 @@ function ProductionStudioInner({
   const [downloadOpen, setDownloadOpen] = useState(false);
   const [generating, setGenerating] = useState(false);
   const [rendering, setRendering] = useState(false);
+  const [voices, setVoices] = useState<BackendVoiceOption[]>([]);
+  const [selectedVoice, setSelectedVoice] = useState<string>(
+    activeProject.audioVoice ?? "",
+  );
+  const [audioMode, setAudioMode] = useState<"multi_voice" | "narrator">(
+    "multi_voice",
+  );
+  const [includeSfx, setIncludeSfx] = useState<boolean>(true);
+  const [soundCues, setSoundCues] = useState<BackendEpisodeSoundCue[]>([]);
+  const [genThumbBusy, setGenThumbBusy] = useState(false);
+  const [genCastBusy, setGenCastBusy] = useState(false);
+  const [genAudioBusy, setGenAudioBusy] = useState(false);
+  const [scriptScope, setScriptScope] = useState<"all" | number>("all");
+  const [showScriptInVideo, setShowScriptInVideo] = useState(false);
+  const [brokenImgIds, setBrokenImgIds] = useState<Record<string, boolean>>({});
+  // Free Plan ($0) — Synced Animated GIF Video (default) vs Comic Strip (optional)
+  const [freeFormat, setFreeFormat] = useState<"gif_video" | "comic_strip">("gif_video");
+  const [videoReelPlan, setVideoReelPlan] = useState<VideoReelPlan | null>(
+    activeProject.videoReelPlan ?? null,
+  );
+  const [renderedVideoUrl, setRenderedVideoUrl] = useState<string | undefined>(
+    activeProject.videoUrl,
+  );
+  const [vidAspect, setVidAspect] = useState<AspectRatio>(
+    activeProject.videoReelPlan?.aspect_ratio ?? "9:16",
+  );
+  const [vidStyle, setVidStyle] = useState<VideoReelVisualStyle>(
+    activeProject.videoReelPlan?.visual_style ?? "2d_anime",
+  );
+  const [vidShotSeconds, setVidShotSeconds] = useState<number>(
+    activeProject.videoReelPlan?.target_shot_seconds ?? 4.5,
+  );
+  const [vidEpisodeNum, setVidEpisodeNum] = useState<number | null>(
+    activeProject.videoReelPlan?.episode_number ??
+      (activeProject.episodes.length > 0 ? activeProject.episodes[0].number : null),
+  );
+  const [vidPosesPerShot, setVidPosesPerShot] = useState<number>(2);
+  const [vidSubtitles, setVidSubtitles] = useState<boolean>(true);
+  const [generatingGifReel, setGeneratingGifReel] = useState(false);
+  const [regeneratingShot, setRegeneratingShot] = useState<number | null>(null);
+  const [renderingFinalMp4, setRenderingFinalMp4] = useState(false);
+  // Free Plan Open-Source GPU Worker (Kaggle / Google Colab + ngrok -> LTX-Video / Wan2.1)
+  const [gpuStatus, setGpuStatus] = useState<BackendGPUWorkerStatus | null>(null);
+  const [checkingGpu, setCheckingGpu] = useState(false);
+  const [useKeyframeI2V, setUseKeyframeI2V] = useState(true);
+  const [submittingGpu, setSubmittingGpu] = useState(false);
+  const isLocalDevEnv =
+    process.env.NEXT_PUBLIC_APP_ENV !== "production" &&
+    gpuStatus?.provider !== "gemini";
+
+  const checkGpuWorker = async () => {
+    if (process.env.NEXT_PUBLIC_APP_ENV === "production") return;
+    setCheckingGpu(true);
+    try {
+      setGpuStatus(await getGpuWorkerStatusApi());
+    } catch {
+      setGpuStatus(null);
+    } finally {
+      setCheckingGpu(false);
+    }
+  };
+
+  useEffect(() => {
+    if (process.env.NEXT_PUBLIC_APP_ENV === "production") return;
+    void checkGpuWorker();
+  }, []);
+
+  // Auto-poll any queued/running GPU video jobs every 6s until finished.
+  useEffect(() => {
+    if (!activeProject.backendId || !videoReelPlan) return;
+    const hasPending = videoReelPlan.shots.some(
+      (s) => s.status === "queued" || s.status === "running",
+    );
+    if (!hasPending) return;
+    const id = window.setInterval(async () => {
+      try {
+        const updated = await pollAiVideoShotsApi(activeProject.backendId!);
+        setVideoReelPlan(updated);
+        const stillPending = updated.shots.some(
+          (s) => s.status === "queued" || s.status === "running",
+        );
+        if (!stillPending) {
+          await refreshBackendProject(activeProject.backendId!);
+          notify("All GPU AI video clips finished!", "success");
+        }
+      } catch {
+        // Keep polling softly if tunnel blips.
+      }
+    }, 6000);
+    return () => window.clearInterval(id);
+  }, [activeProject.backendId, videoReelPlan, refreshBackendProject, notify]);
+
+  const handleSubmitGpuAiVideo = async () => {
+    if (!activeProject.backendId) return;
+    setSubmittingGpu(true);
+    try {
+      const res = await submitAiVideoShotsApi(activeProject.backendId, {
+        aspect_ratio: vidAspect,
+        visual_style: vidStyle,
+        target_shot_seconds: vidShotSeconds,
+        max_shots: 36,
+        episode_number: vidEpisodeNum,
+        use_keyframe_i2v: useKeyframeI2V,
+      });
+      setVideoReelPlan(res);
+      await refreshBackendProject(activeProject.backendId);
+      const queued = res.shots.filter((s) => s.external_job_id).length;
+      notify(
+        `Submitted ${queued} AI video clip(s) to GPU worker — auto-fetching as each finishes!`,
+        res.failures.length > 0 ? "info" : "success",
+      );
+    } catch (err) {
+      notify(
+        err instanceof Error ? err.message : "Failed to submit GPU video jobs.",
+        "info",
+      );
+    } finally {
+      setSubmittingGpu(false);
+    }
+  };
+
+  useEffect(() => {
+    setVideoReelPlan(activeProject.videoReelPlan ?? null);
+    setRenderedVideoUrl(activeProject.videoUrl);
+    if (activeProject.videoReelPlan) {
+      setVidAspect(activeProject.videoReelPlan.aspect_ratio);
+      setVidStyle(activeProject.videoReelPlan.visual_style);
+      setVidShotSeconds(activeProject.videoReelPlan.target_shot_seconds ?? 4.5);
+      setVidEpisodeNum(activeProject.videoReelPlan.episode_number ?? null);
+    }
+  }, [activeProject.id, activeProject.videoReelPlan, activeProject.videoUrl]);
+
+  const handleGenerateVideoReel = async () => {
+    if (!activeProject.backendId) return;
+    setGeneratingGifReel(true);
+    try {
+      const res = await generateVideoReelApi(activeProject.backendId, {
+        aspect_ratio: vidAspect,
+        visual_style: vidStyle,
+        target_shot_seconds: vidShotSeconds,
+        max_shots: 45,
+        poses_per_shot: vidPosesPerShot,
+        episode_number: vidEpisodeNum,
+      });
+      setVideoReelPlan(res);
+      if (res.video_url) setRenderedVideoUrl(res.video_url);
+      await refreshBackendProject(activeProject.backendId);
+      notify(
+        `Generated ${res.shots.length} continuous GIF shots (${formatMmSs(res.total_duration_seconds)})${
+          res.capped_to_free_limit ? " · capped at 3:00 Free Plan limit" : ""
+        }${res.failures.length > 0 ? ` · ${res.failures.length} failed` : ""}`,
+        res.failures.length > 0 ? "info" : "success",
+      );
+    } catch (err) {
+      notify(
+        err instanceof Error ? err.message : "Animated GIF generation failed.",
+        "info",
+      );
+    } finally {
+      setGeneratingGifReel(false);
+    }
+  };
+
+  const handleRegenerateVideoShot = async (shotNumber: number) => {
+    if (!activeProject.backendId) return;
+    setRegeneratingShot(shotNumber);
+    try {
+      const isGpuShot = Boolean(
+        videoReelPlan?.provider === "selfhost_gpu" ||
+          videoReelPlan?.shots.find((s) => s.shot_number === shotNumber)
+            ?.external_job_id,
+      );
+      const res = isGpuShot
+        ? await regenerateAiVideoShotApi(activeProject.backendId, shotNumber)
+        : await regenerateVideoReelShotApi(activeProject.backendId, shotNumber, {
+            poses_per_shot: vidPosesPerShot,
+          });
+      setVideoReelPlan(res);
+      await refreshBackendProject(activeProject.backendId);
+      notify(
+        isGpuShot
+          ? `Re-queued AI clip #${String(shotNumber).padStart(2, "0")} on GPU worker`
+          : `Re-animated GIF #${String(shotNumber).padStart(2, "0")}`,
+        "success",
+      );
+    } catch (err) {
+      notify(
+        err instanceof Error ? err.message : `Shot ${shotNumber} failed.`,
+        "info",
+      );
+    } finally {
+      setRegeneratingShot(null);
+    }
+  };
+
+  const handleRenderFinalMp4 = async () => {
+    if (!activeProject.backendId) return;
+    setRenderingFinalMp4(true);
+    try {
+      const res = await renderStoryVideoMp4Api(activeProject.backendId, {
+        aspect_ratio: vidAspect,
+        include_subtitles: vidSubtitles,
+      });
+      setRenderedVideoUrl(res.video_url);
+      await refreshBackendProject(activeProject.backendId);
+      notify(
+        `Rendered final synced MP4 (${formatMmSs(res.duration_seconds)})!`,
+        "success",
+      );
+    } catch (err) {
+      notify(
+        err instanceof Error ? err.message : "Final MP4 render failed.",
+        "info",
+      );
+    } finally {
+      setRenderingFinalMp4(false);
+    }
+  };
+
+  // Free Plan ($0 Comic Reel) vs Creator Studio (Paid API keys, coming later)
+  const [videoPlanTier, setVideoPlanTier] = useState<"free" | "creator_studio">("free");
+  const [reelPlan, setReelPlan] = useState<ComicReelPlan | null>(
+    activeProject.comicReelPlan ?? null,
+  );
+  const [reelAspect, setReelAspect] = useState<AspectRatio>("9:16");
+  const [reelLayout, setReelLayout] = useState<ComicReelLayout>(
+    activeProject.comicReelPlan?.layout ?? "split_2panel",
+  );
+  const [reelStyle, setReelStyle] = useState<ComicReelVisualStyle>(
+    activeProject.comicReelPlan?.visual_style ?? "comic_explainer",
+  );
+  const [reelPanelCount, setReelPanelCount] = useState<number>(4);
+  const [reelHook, setReelHook] = useState<string>(
+    activeProject.comicReelPlan?.hook_banner ?? activeProject.title.toUpperCase(),
+  );
+  const [reelPunchline, setReelPunchline] = useState<string>(
+    activeProject.comicReelPlan?.punchline_banner ?? "",
+  );
+  const [generatingReel, setGeneratingReel] = useState(false);
+  const [regeneratingPanel, setRegeneratingPanel] = useState<number | null>(null);
+
+  useEffect(() => {
+    setReelPlan(activeProject.comicReelPlan ?? null);
+    if (activeProject.comicReelPlan) {
+      setReelLayout(activeProject.comicReelPlan.layout);
+      setReelStyle(activeProject.comicReelPlan.visual_style);
+      setReelHook(activeProject.comicReelPlan.hook_banner);
+      setReelPunchline(activeProject.comicReelPlan.punchline_banner);
+    } else {
+      setReelHook(activeProject.title.toUpperCase());
+      setReelPunchline("");
+    }
+  }, [activeProject.id, activeProject.comicReelPlan, activeProject.title]);
+
+  const handleGenerateComicReel = async () => {
+    if (!activeProject.backendId) return;
+    setGeneratingReel(true);
+    try {
+      const res = await generateComicReelApi(activeProject.backendId, {
+        panel_count: reelPanelCount,
+        visual_style: reelStyle,
+        layout: reelLayout,
+        hook_banner: reelHook.trim() || undefined,
+      });
+      setReelPlan(res);
+      setReelHook(res.hook_banner);
+      setReelPunchline(res.punchline_banner);
+      await refreshBackendProject(activeProject.backendId);
+      notify(
+        `Free Comic Reel ready (${res.panels.length} panels)${
+          res.failures.length > 0 ? ` · ${res.failures.length} panel failed` : ""
+        }`,
+        res.failures.length > 0 ? "info" : "success",
+      );
+    } catch (err) {
+      notify(
+        err instanceof Error ? err.message : "Failed to generate comic reel.",
+        "info",
+      );
+    } finally {
+      setGeneratingReel(false);
+    }
+  };
+
+  const handleRegenerateReelPanel = async (panelNumber: number) => {
+    if (!activeProject.backendId) return;
+    setRegeneratingPanel(panelNumber);
+    try {
+      const res = await regenerateComicReelPanelApi(
+        activeProject.backendId,
+        panelNumber,
+      );
+      setReelPlan(res);
+      await refreshBackendProject(activeProject.backendId);
+      notify(`Redrew panel #${String(panelNumber).padStart(2, "0")}`, "success");
+    } catch (err) {
+      notify(
+        err instanceof Error ? err.message : `Panel ${panelNumber} redraw failed.`,
+        "info",
+      );
+    } finally {
+      setRegeneratingPanel(null);
+    }
+  };
+
+  useEffect(() => {
+    let active = true;
+    listVoicesApi()
+      .then((list) => {
+        if (!active) return;
+        setVoices(list);
+        setSelectedVoice((prev) => prev || activeProject.audioVoice || list[0]?.id || "");
+      })
+      .catch(() => {
+        // Backend offline; keep UI usable.
+      });
+    return () => {
+      active = false;
+    };
+    // Only fetch voice catalog once per mount.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    if (!activeProject.backendId) return;
+    let active = true;
+    previewStorySoundCuesApi(activeProject.backendId)
+      .then((res) => {
+        if (active) setSoundCues(res);
+      })
+      .catch(() => {
+        // Optional preview; ignore when offline.
+      });
+    return () => {
+      active = false;
+    };
+  }, [activeProject.backendId, activeProject.episodes.length]);
+
+  const getSceneSoundPlan = (epNum: number, sceneNum: number) =>
+    soundCues
+      .find((e) => e.episode_number === epNum)
+      ?.scenes.find((s) => s.scene_number === sceneNum);
+
+  const storyCharacters = useMemo(
+    () => characters.filter((c) => c.projectId === activeProject.id),
+    [characters, activeProject.id],
+  );
+  const charactersWithImages = useMemo(
+    () => storyCharacters.filter((c) => Boolean(c.imageUrl)).length,
+    [storyCharacters],
+  );
+
+  const handleGenerateThumbnail = async () => {
+    if (!activeProject.backendId) return;
+    setGenThumbBusy(true);
+    try {
+      await generateStoryThumbnailApi(activeProject.backendId, {
+        style:
+          prod.visualStyle === "2D animation"
+            ? "2d_animation"
+            : prod.visualStyle === "Real person"
+              ? "real_person"
+              : "3d_animation",
+      });
+      await refreshBackendProject(activeProject.backendId);
+      notify("Story thumbnail generated!", "success");
+    } catch (err) {
+      notify(
+        err instanceof Error ? err.message : "Thumbnail generation failed.",
+        "info",
+      );
+    } finally {
+      setGenThumbBusy(false);
+    }
+  };
+
+  const handleGenerateAllCastImages = async (overwrite = false) => {
+    if (!activeProject.backendId) return;
+    setGenCastBusy(true);
+    try {
+      const res = await generateAllStoryCharacterImagesApi(
+        activeProject.backendId,
+        {
+          sync_from_outline: true,
+          overwrite,
+          style:
+            prod.visualStyle === "2D animation"
+              ? "2d_animation"
+              : prod.visualStyle === "Real person"
+                ? "real_person"
+                : "3d_animation",
+        },
+      );
+      if (res.generated_count > 0) {
+        setBrokenImgIds({});
+      }
+      upsertCharacters(res.characters);
+      notify(
+        `Generated ${res.generated_count} character portrait(s)${
+          res.skipped_count > 0 ? ` (${res.skipped_count} kept)` : ""
+        }${res.failures.length > 0 ? ` (${res.failures.length} failed)` : ""}`,
+        res.failures.length > 0 ? "info" : "success",
+      );
+    } catch (err) {
+      notify(
+        err instanceof Error ? err.message : "Character image generation failed.",
+        "info",
+      );
+    } finally {
+      setGenCastBusy(false);
+    }
+  };
+
+  // Mirror backend CHARACTER_VOICE_POOL assignment so the read-along script shows
+  // the exact voice that Deepgram uses for each speaker line.
+  const voicePool = [
+    "aura-2-apollo-en",
+    "aura-2-asteria-en",
+    "aura-2-orpheus-en",
+    "aura-2-hera-en",
+    "aura-2-arcas-en",
+    "aura-2-luna-en",
+    "aura-2-zeus-en",
+    "aura-2-athena-en",
+    "aura-2-hermes-en",
+    "aura-2-orion-en",
+  ];
+  const narratorVoiceId = selectedVoice || activeProject.audioVoice || "aura-2-thalia-en";
+  const formatVoiceLabel = (voiceId: string) => {
+    const match = voices.find((v) => v.id === voiceId);
+    if (match) return match.label;
+    const parts = voiceId.replace(/^aura-2-/, "").replace(/-en$/, "");
+    return parts.charAt(0).toUpperCase() + parts.slice(1);
+  };
+  const speakerVoiceMap = useMemo(() => {
+    const map: Record<string, string> = { NARRATOR: narratorVoiceId };
+    const filteredPool = voicePool.filter((v) => v !== narratorVoiceId);
+    let idx = 0;
+    for (const c of storyCharacters) {
+      const key = c.name.trim().toUpperCase();
+      if (!key) continue;
+      if (c.voiceId && c.voiceId.trim()) {
+        map[key] = c.voiceId.trim();
+      } else {
+        map[key] = filteredPool[idx % filteredPool.length] ?? narratorVoiceId;
+        idx += 1;
+      }
+    }
+    return map;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [storyCharacters, narratorVoiceId]);
+  const getVoiceForSpeaker = (speaker: string) => {
+    if (audioMode === "narrator") return narratorVoiceId;
+    const key = speaker.trim().toUpperCase();
+    if (!key || key === "NARRATOR" || key === "VOICEOVER" || key === "VO" || key === "V.O.") {
+      return narratorVoiceId;
+    }
+    if (speakerVoiceMap[key]) return speakerVoiceMap[key];
+    const filteredPool = voicePool.filter((v) => v !== narratorVoiceId);
+    const hash = Array.from(key).reduce((acc, ch) => acc + ch.charCodeAt(0), 0);
+    return filteredPool[hash % filteredPool.length] ?? narratorVoiceId;
+  };
+  const visibleScriptEpisodes = useMemo(() => {
+    const scripted = activeProject.episodes.filter((ep) => ep.scenes.length > 0);
+    if (scriptScope === "all") return scripted;
+    return scripted.filter((ep) => ep.number === scriptScope);
+  }, [activeProject.episodes, scriptScope]);
+
+  const handleGenerateFullAudio = async () => {
+    if (!activeProject.backendId) return;
+    setGenAudioBusy(true);
+    try {
+      const res = await generateStoryAudioApi(activeProject.backendId, {
+        voice: selectedVoice || undefined,
+        mode: audioMode,
+        include_sfx: includeSfx,
+      });
+      await refreshBackendProject(activeProject.backendId);
+      const sfxSummary =
+        includeSfx && (res.sfx_count ?? 0) > 0
+          ? ` · ${res.sfx_count} SFX + ambience`
+          : includeSfx && (res.ambience_beds?.length ?? 0) > 0
+            ? ` · ${res.ambience_beds?.join(", ")} ambience`
+            : "";
+      notify(
+        `Full-story audio ready (${formatMmSs(res.duration_seconds)}${sfxSummary})`,
+        "success",
+      );
+    } catch (err) {
+      notify(
+        err instanceof Error ? err.message : "Audio generation failed.",
+        "info",
+      );
+    } finally {
+      setGenAudioBusy(false);
+    }
+  };
+
+  const handleGenerateEpisodeAudio = async (episodeNumber: number) => {
+    if (!activeProject.backendId) return;
+    setGenEpAudioNumber(episodeNumber);
+    try {
+      const res = await generateEpisodeAudioApi(
+        activeProject.backendId,
+        episodeNumber,
+        {
+          voice: selectedVoice || undefined,
+          mode: audioMode,
+          include_sfx: includeSfx,
+        },
+      );
+      await refreshBackendProject(activeProject.backendId);
+      const sfxSummary =
+        includeSfx && (res.sfx_count ?? 0) > 0
+          ? ` · ${res.sfx_count} SFX + ambience`
+          : "";
+      notify(
+        `Episode ${String(episodeNumber).padStart(2, "0")} audio ready (${formatMmSs(res.duration_seconds)}${sfxSummary})`,
+        "success",
+      );
+    } catch (err) {
+      notify(
+        err instanceof Error
+          ? err.message
+          : `Episode ${episodeNumber} audio failed.`,
+        "info",
+      );
+    } finally {
+      setGenEpAudioNumber(null);
+    }
+  };
 
   useEffect(() => {
     if (!prod.frames.some((f) => f.id === selectedFrameId)) {
@@ -248,47 +812,1076 @@ function ProductionStudioInner({
             </span>
           </div>
           <h1 className="font-editorial text-[2.6rem] sm:text-[3.2rem] leading-[1] font-normal tracking-[-0.03em] text-sv-text">
-            Storyboard &amp; render
+            {isVoiceMode ? "Voice story studio" : "Video & voice studio"}
           </h1>
+          <p className="text-[13px] text-sv-text-secondary mt-1.5">
+            {isVoiceMode
+              ? "Thumbnail, cast portraits, and full-story MP3 narration. Switch to Video Story anytime."
+              : "Uses the same voice track & cast portraits, plus storyboard frames and video render settings."}
+          </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2 shrink-0">
-          {prod.storyboardStatus === "ready" && (
+          {/* Voice Story / Video Story Switcher */}
+          <div className="inline-flex items-center p-1 rounded-full bg-sv-surface-subtle border border-sv-border">
+            <button
+              type="button"
+              onClick={() => void updateStoryMediaMode(activeProject.id, "voice")}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[12px] font-medium transition-colors cursor-pointer ${
+                isVoiceMode
+                  ? "bg-sv-ink text-white shadow-xs"
+                  : "text-sv-text-secondary hover:text-sv-text"
+              }`}
+            >
+              <IconVoice className="size-3.5" />
+              <span>Voice Story</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => void updateStoryMediaMode(activeProject.id, "video")}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[12px] font-medium transition-colors cursor-pointer ${
+                !isVoiceMode
+                  ? "bg-sv-ink text-white shadow-xs"
+                  : "text-sv-text-secondary hover:text-sv-text"
+              }`}
+            >
+              <IconFilm className="size-3.5" />
+              <span>Video Story</span>
+            </button>
+          </div>
+
+          {!isVoiceMode && (
             <>
+              {prod.storyboardStatus === "ready" && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => setDownloadOpen(true)}
+                    className="sv-btn-secondary"
+                  >
+                    <IconDownload className="size-3.5" />
+                    <span>Contact sheet</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleRenderVideo}
+                    disabled={rendering}
+                    className="sv-btn-accent"
+                  >
+                    <IconFilm className="size-3.5" />
+                    <span>{rendering ? "Rendering..." : "Render AI video"}</span>
+                  </button>
+                </>
+              )}
               <button
                 type="button"
-                onClick={() => setDownloadOpen(true)}
-                className="sv-btn-secondary"
+                onClick={handleGenerateStoryboard}
+                disabled={generating}
+                className="sv-btn-primary"
               >
-                <IconDownload className="size-3.5" />
-                <span>Contact sheet</span>
-              </button>
-              <button
-                type="button"
-                onClick={handleRenderVideo}
-                disabled={rendering}
-                className="sv-btn-accent"
-              >
-                <IconFilm className="size-3.5" />
-                <span>{rendering ? "Rendering..." : "Render AI video"}</span>
+                <IconSparkles className="size-3.5" />
+                <span>
+                  {generating ? "Generating..." : "Generate all frames"}
+                </span>
               </button>
             </>
           )}
-          <button
-            type="button"
-            onClick={handleGenerateStoryboard}
-            disabled={generating}
-            className="sv-btn-primary"
-          >
-            <IconSparkles className="size-3.5" />
-            <span>
-              {generating ? "Generating..." : "Generate all frames"}
-            </span>
-          </button>
         </div>
       </header>
 
-      {/* High-Contrast Obsidian Screening Room Monitor */}
+      {/* Story Media Kit: Thumbnail, All Character Portraits, Full-Story Audio */}
+      {activeProject.backendId && (
+        <section className="grid lg:grid-cols-3 gap-5">
+          {/* 1. Story Thumbnail */}
+          <div className="rounded-xl border border-sv-border bg-sv-surface overflow-hidden flex flex-col">
+            <div className="aspect-[16/9] bg-sv-surface-subtle border-b border-sv-border relative overflow-hidden">
+              {activeProject.thumbnailUrl ? (
+                <img
+                  src={activeProject.thumbnailUrl}
+                  alt={`${activeProject.title} thumbnail`}
+                  className="w-full h-full object-cover"
+                />
+              ) : (
+                <div className="w-full h-full flex flex-col items-center justify-center gap-2 text-sv-text-muted p-4 text-center">
+                  <IconClapperboard className="size-6 opacity-60" />
+                  <span className="font-mono text-[10.5px] uppercase tracking-[0.06em]">
+                    No thumbnail yet
+                  </span>
+                </div>
+              )}
+            </div>
+            <div className="p-4 flex-1 flex flex-col justify-between gap-3">
+              <div>
+                <p className="sv-mono-label text-[10px] text-sv-accent">
+                  Story Thumbnail
+                </p>
+                <p className="text-[12.5px] text-sv-text-secondary mt-1">
+                  16:9 cover image generated via Cloudflare Workers AI (Gemini-ready).
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleGenerateThumbnail}
+                  disabled={genThumbBusy}
+                  className="sv-btn-primary py-2 px-3.5 text-xs flex-1 justify-center"
+                >
+                  <IconSparkles className="size-3.5" />
+                  <span>
+                    {genThumbBusy
+                      ? "Generating..."
+                      : activeProject.thumbnailUrl
+                        ? "Regenerate"
+                        : "Generate thumbnail"}
+                  </span>
+                </button>
+                {activeProject.thumbnailUrl && (
+                  <a
+                    href={activeProject.thumbnailUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="sv-btn-secondary py-2 px-3 text-xs"
+                  >
+                    <IconDownload className="size-3.5" />
+                  </a>
+                )}
+              </div>
+            </div>
+          </div>
+
+          {/* 2. All Character Portraits */}
+          <div className="rounded-xl border border-sv-border bg-sv-surface p-4 flex flex-col justify-between gap-4">
+            <div className="space-y-3">
+              <div className="flex items-center justify-between">
+                <p className="sv-mono-label text-[10px] text-sv-accent">
+                  Character Portraits
+                </p>
+                <span className="font-mono text-[11px] text-sv-text-muted tabular-nums">
+                  {charactersWithImages}/{Math.max(storyCharacters.length, activeProject.outline.characterArcs.length)} ready
+                </span>
+              </div>
+              <p className="text-[12.5px] text-sv-text-secondary">
+                Syncs characters from your outline and generates portraits for every cast member.
+              </p>
+              {storyCharacters.length > 0 && (
+                <div className="flex -space-x-2 overflow-hidden pt-1">
+                  {storyCharacters.slice(0, 6).map((c) =>
+                    c.imageUrl && !brokenImgIds[c.id] ? (
+                      <img
+                        key={c.id}
+                        src={c.imageUrl}
+                        alt={c.name}
+                        title={c.name}
+                        onError={() =>
+                          setBrokenImgIds((prev) => ({ ...prev, [c.id]: true }))
+                        }
+                        className="size-10 rounded-full object-cover ring-2 ring-sv-surface"
+                      />
+                    ) : (
+                      <span
+                        key={c.id}
+                        title={c.name}
+                        className="size-10 rounded-full flex items-center justify-center text-[11px] font-mono text-white ring-2 ring-sv-surface"
+                        style={{ backgroundColor: c.avatarColor }}
+                      >
+                        {c.initials}
+                      </span>
+                    ),
+                  )}
+                </div>
+              )}
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => void handleGenerateAllCastImages(false)}
+                disabled={genCastBusy}
+                className="sv-btn-primary py-2 px-3 text-xs flex-1 justify-center"
+              >
+                <IconSparkles className="size-3.5" />
+                <span>
+                  {genCastBusy
+                    ? "Generating..."
+                    : charactersWithImages > 0
+                      ? "Generate missing"
+                      : "Generate all"}
+                </span>
+              </button>
+              {charactersWithImages > 0 && (
+                <button
+                  type="button"
+                  onClick={() => void handleGenerateAllCastImages(true)}
+                  disabled={genCastBusy}
+                  className="sv-btn-secondary py-2 px-3 text-xs"
+                  title="Regenerate portraits for every character"
+                >
+                  Regenerate all
+                </button>
+              )}
+              <Link
+                href="/character-vault"
+                className="sv-btn-secondary py-2 px-3 text-xs"
+              >
+                Vault
+              </Link>
+            </div>
+          </div>
+
+          {/* 3. Entire Story Audio */}
+          <div className="rounded-xl border border-sv-border bg-sv-surface p-4 flex flex-col justify-between gap-3">
+            <div className="space-y-2.5">
+              <div className="flex items-center justify-between">
+                <p className="sv-mono-label text-[10px] text-sv-accent">
+                  Full-Story Audio
+                </p>
+                {activeProject.audioDurationSeconds ? (
+                  <span className="font-mono text-[11px] text-sv-text-muted tabular-nums">
+                    {formatMmSs(activeProject.audioDurationSeconds)}
+                  </span>
+                ) : null}
+              </div>
+
+              <div className="grid grid-cols-2 gap-2">
+                <select
+                  aria-label="Narrator voice"
+                  value={selectedVoice}
+                  onChange={(e) => setSelectedVoice(e.target.value)}
+                  className="sv-input px-2.5 py-1.5 text-xs"
+                >
+                  {voices.length === 0 ? (
+                    <option value="">Default voice</option>
+                  ) : (
+                    voices.map((v) => (
+                      <option key={v.id} value={v.id}>
+                        {v.label} ({v.gender})
+                      </option>
+                    ))
+                  )}
+                </select>
+                <select
+                  aria-label="Narration mode"
+                  value={audioMode}
+                  onChange={(e) =>
+                    setAudioMode(e.target.value as "multi_voice" | "narrator")
+                  }
+                  className="sv-input px-2.5 py-1.5 text-xs"
+                >
+                  <option value="multi_voice">Multi-voice cast</option>
+                  <option value="narrator">Single narrator</option>
+                </select>
+              </div>
+
+              <label className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg border border-sv-border bg-sv-surface-subtle cursor-pointer text-[11.5px] text-sv-text-secondary">
+                <span>Action sound effects</span>
+                <input
+                  type="checkbox"
+                  checked={includeSfx}
+                  onChange={(e) => setIncludeSfx(e.target.checked)}
+                  className="accent-sv-accent size-3.5 cursor-pointer"
+                />
+              </label>
+
+              {activeProject.audioUrl ? (
+                <audio
+                  controls
+                  src={activeProject.audioUrl}
+                  className="w-full h-9"
+                />
+              ) : (
+                <p className="text-[12px] text-sv-text-secondary">
+                  Synthesizes all episodes (or outline fallback) into one MP3 via Deepgram Aura-2.
+                </p>
+              )}
+            </div>
+
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={handleGenerateFullAudio}
+                disabled={genAudioBusy}
+                className="sv-btn-accent py-2 px-3.5 text-xs flex-1 justify-center"
+              >
+                <IconVoice className="size-3.5" />
+                <span>
+                  {genAudioBusy
+                    ? "Synthesizing..."
+                    : activeProject.audioUrl
+                      ? "Regenerate audio"
+                      : "Generate story audio"}
+                </span>
+              </button>
+              {activeProject.audioUrl && (
+                <a
+                  href={activeProject.audioUrl}
+                  download={`${activeProject.title}.mp3`}
+                  className="sv-btn-secondary py-2 px-3 text-xs"
+                >
+                  <IconDownload className="size-3.5" />
+                </a>
+              )}
+            </div>
+          </div>
+        </section>
+      )}
+
+      {/* Read-Along Script Panel: shows exactly what the voice is reading + speaker voice badges */}
+      {activeProject.backendId && (
+        <section className="rounded-xl border border-sv-border bg-sv-surface overflow-hidden">
+          <div className="px-5 py-4 border-b border-sv-border flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <p className="sv-mono-label text-[10px] text-sv-accent">
+                Read-Along Script · {audioMode === "multi_voice" ? "Multi-voice cast" : "Single narrator"}
+              </p>
+              <h2 className="font-editorial text-[1.5rem] leading-tight text-sv-text mt-0.5">
+                What the voice is reading
+              </h2>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="inline-flex items-center p-1 rounded-full bg-sv-surface-subtle border border-sv-border">
+                <button
+                  type="button"
+                  onClick={() => setScriptScope("all")}
+                  className={`px-3 py-1 rounded-full text-[11.5px] font-medium transition-colors cursor-pointer ${
+                    scriptScope === "all"
+                      ? "bg-sv-surface text-sv-text shadow-xs"
+                      : "text-sv-text-secondary hover:text-sv-text"
+                  }`}
+                >
+                  Full story
+                </button>
+                {activeProject.episodes.map((ep) => (
+                  <button
+                    key={ep.id}
+                    type="button"
+                    onClick={() => setScriptScope(ep.number)}
+                    className={`px-3 py-1 rounded-full text-[11.5px] font-mono transition-colors cursor-pointer tabular-nums ${
+                      scriptScope === ep.number
+                        ? "bg-sv-surface text-sv-text shadow-xs"
+                        : "text-sv-text-secondary hover:text-sv-text"
+                    }`}
+                  >
+                    EP {String(ep.number).padStart(2, "0")}
+                  </button>
+                ))}
+              </div>
+
+              {!isVoiceMode && (
+                <button
+                  type="button"
+                  onClick={() => setShowScriptInVideo((v) => !v)}
+                  className="sv-btn-secondary py-1.5 px-3 text-xs"
+                >
+                  {showScriptInVideo ? "Hide script" : "Show script"}
+                </button>
+              )}
+            </div>
+          </div>
+
+          {(isVoiceMode || showScriptInVideo) && (
+            <div className="p-5 space-y-5 max-h-[480px] overflow-y-auto">
+              {/* Inline audio player synced to the selected scope */}
+              {(() => {
+                const activeEp =
+                  scriptScope === "all"
+                    ? null
+                    : activeProject.episodes.find((e) => e.number === scriptScope);
+                const audioSrc =
+                  scriptScope === "all" ? activeProject.audioUrl : activeEp?.audioUrl;
+                if (!audioSrc) return null;
+                return (
+                  <div className="flex flex-wrap items-center gap-3 p-3 rounded-lg bg-sv-surface-subtle border border-sv-border">
+                    <span className="font-mono text-[10.5px] uppercase tracking-[0.06em] text-sv-text-muted shrink-0">
+                      {scriptScope === "all"
+                        ? "Now reading · Full story"
+                        : `Now reading · EP ${String(scriptScope).padStart(2, "0")}`}
+                    </span>
+                    <audio controls src={audioSrc} className="h-8 flex-1 min-w-[220px]" />
+                  </div>
+                );
+              })()}
+
+              {visibleScriptEpisodes.length > 0 ? (
+                visibleScriptEpisodes.map((ep) => (
+                  <div key={ep.id} className="space-y-4">
+                    <div className="flex items-baseline justify-between gap-2 pb-2 border-b border-sv-border">
+                      <h3 className="font-editorial text-[1.3rem] text-sv-text">
+                        Episode {String(ep.number).padStart(2, "0")}: {ep.title}
+                      </h3>
+                      <span className="font-mono text-[10.5px] text-sv-text-muted tabular-nums">
+                        {ep.scenes.length} scene{ep.scenes.length === 1 ? "" : "s"}
+                      </span>
+                    </div>
+
+                    {ep.scenes.map((scene) => {
+                      const scenePlan = includeSfx
+                        ? getSceneSoundPlan(ep.number, scene.number)
+                        : undefined;
+                      const cuesFor = (anchor: string) =>
+                        (scenePlan?.cues ?? []).filter((c) => c.anchor === anchor);
+                      const renderSfxBadges = (anchor: string) => {
+                        const list = cuesFor(anchor);
+                        if (list.length === 0) return null;
+                        return (
+                          <div className="flex flex-wrap gap-1.5 mt-1">
+                            {list.map((cue, cIdx) => (
+                              <span
+                                key={`${cue.sfx_type}-${cIdx}`}
+                                title={cue.prompt}
+                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-50 border border-amber-200 text-amber-800 font-mono text-[9.5px] uppercase tracking-[0.04em]"
+                              >
+                                SFX · {cue.sfx_type.replaceAll("_", " ")}
+                              </span>
+                            ))}
+                          </div>
+                        );
+                      };
+                      return (
+                      <div key={scene.id} className="space-y-2.5 pl-3 border-l-2 border-sv-border">
+                        <div className="flex flex-wrap items-center gap-2 font-mono text-[10.5px] uppercase tracking-[0.06em] text-sv-text-muted">
+                          <span>
+                            Scene {String(scene.number).padStart(2, "0")} · {scene.title} · {scene.slugline}
+                          </span>
+                          {scenePlan && scenePlan.ambience !== "quiet" && (
+                            <span className="px-2 py-0.5 rounded-full bg-sv-surface-subtle border border-sv-border text-sv-text text-[9.5px]">
+                              Ambience · {scenePlan.ambience}
+                            </span>
+                          )}
+                        </div>
+
+                        {scene.actionOpening && (
+                          <div className="text-[13px] leading-relaxed text-sv-text-secondary">
+                            <span className="inline-flex items-center gap-1 mr-2 px-1.5 py-0.5 rounded bg-sv-surface-subtle font-mono text-[10px] uppercase text-sv-text-muted">
+                              Narrator · {formatVoiceLabel(narratorVoiceId)}
+                            </span>
+                            <span className="italic">{scene.actionOpening}</span>
+                            {renderSfxBadges("opening")}
+                          </div>
+                        )}
+
+                        {scene.dialogue.map((dl, dIdx) => {
+                          const vId = getVoiceForSpeaker(dl.speaker);
+                          return (
+                            <div
+                              key={dl.id}
+                              className="text-[13.5px] leading-relaxed text-sv-text bg-sv-surface-subtle/60 rounded-lg px-3 py-2"
+                            >
+                              <div className="flex items-center gap-2 mb-0.5">
+                                <span className="font-mono text-[10.5px] font-semibold uppercase tracking-[0.05em] text-sv-text">
+                                  {dl.speaker}
+                                </span>
+                                <span className="font-mono text-[10px] px-1.5 py-0.5 rounded-full bg-sv-surface border border-sv-border text-sv-accent">
+                                  {formatVoiceLabel(vId)}
+                                </span>
+                              </div>
+                              <p>{dl.line}</p>
+                              {renderSfxBadges(`dialogue:${dIdx}`)}
+                            </div>
+                          );
+                        })}
+
+                        {scene.actionClosing && (
+                          <div className="text-[13px] leading-relaxed text-sv-text-secondary">
+                            <span className="inline-flex items-center gap-1 mr-2 px-1.5 py-0.5 rounded bg-sv-surface-subtle font-mono text-[10px] uppercase text-sv-text-muted">
+                              Narrator · {formatVoiceLabel(narratorVoiceId)}
+                            </span>
+                            <span className="italic">{scene.actionClosing}</span>
+                            {renderSfxBadges("closing")}
+                          </div>
+                        )}
+                      </div>
+                      );
+                    })}
+                  </div>
+                ))
+              ) : (
+                <div className="space-y-2 text-[13.5px] leading-relaxed text-sv-text-secondary">
+                  <p className="font-mono text-[10.5px] uppercase tracking-[0.06em] text-sv-text-muted">
+                    No episode script drafted yet — voice reads this outline fallback
+                  </p>
+                  <p className="text-sv-text">
+                    {activeProject.outline.synopsis || activeProject.prompt}
+                  </p>
+                  <Link
+                    href="/script-studio"
+                    className="inline-flex items-center gap-1 text-xs font-medium text-sv-accent hover:underline pt-1"
+                  >
+                    Draft full episode scripts in Script Studio <IconArrowUpRight className="size-3" />
+                  </Link>
+                </div>
+              )}
+            </div>
+          )}
+        </section>
+      )}
+
+      {/* Voice Story Episode Audio Tracks */}
+      {isVoiceMode && (
+        <section className="rounded-xl border border-sv-border bg-sv-surface p-5 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-sv-border">
+            <div>
+              <p className="sv-mono-label text-[10px] text-sv-accent">
+                Voice Story · Episode Tracks
+              </p>
+              <h2 className="font-editorial text-[1.6rem] leading-tight text-sv-text mt-1">
+                Per-episode audio narration
+              </h2>
+            </div>
+            <button
+              type="button"
+              onClick={() => void updateStoryMediaMode(activeProject.id, "video")}
+              className="sv-btn-secondary py-2 px-3.5 text-xs"
+            >
+              <IconFilm className="size-3.5" />
+              <span>Need visuals too? Switch to Video Story</span>
+            </button>
+          </div>
+
+          <div className="divide-y divide-sv-border">
+            {activeProject.episodes.map((ep) => (
+              <div
+                key={ep.id}
+                className="py-3.5 flex flex-col md:flex-row md:items-center justify-between gap-3"
+              >
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2">
+                    <span className="font-mono text-[11px] text-sv-text-muted tabular-nums">
+                      EP {String(ep.number).padStart(2, "0")}
+                    </span>
+                    <span className="font-medium text-[14px] text-sv-text truncate">
+                      {ep.title}
+                    </span>
+                    {ep.audioDurationSeconds ? (
+                      <span className="font-mono text-[11px] text-sv-text-muted tabular-nums">
+                        {formatMmSs(ep.audioDurationSeconds)}
+                      </span>
+                    ) : null}
+                  </div>
+                  {!ep.generated && (
+                    <p className="text-[12px] text-sv-text-muted mt-0.5">
+                      Draft this episode in Script Studio before generating episode audio.
+                    </p>
+                  )}
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  {ep.audioUrl && (
+                    <audio
+                      controls
+                      src={ep.audioUrl}
+                      className="h-8 w-56 max-w-full"
+                    />
+                  )}
+                  <button
+                    type="button"
+                    disabled={!ep.generated || genEpAudioNumber === ep.number}
+                    onClick={() => void handleGenerateEpisodeAudio(ep.number)}
+                    className="sv-btn-secondary py-1.5 px-3 text-xs disabled:opacity-45"
+                  >
+                    <IconVoice className="size-3.5" />
+                    <span>
+                      {genEpAudioNumber === ep.number
+                        ? "Synthesizing..."
+                        : ep.audioUrl
+                          ? "Regenerate"
+                          : "Generate audio"}
+                    </span>
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {/* Video Story Mode: Free Plan ($0 Comic Reel) vs Creator Studio (API Keys — Later) */}
+      {!isVoiceMode && (
+      <>
+      <section className="rounded-xl border border-sv-border bg-sv-surface p-5 space-y-5">
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-4 border-b border-sv-border">
+          <div>
+            <p className="sv-mono-label text-[10px] text-sv-accent">
+              Video Plan Engine
+            </p>
+            <h2 className="font-editorial text-[1.6rem] leading-tight text-sv-text mt-0.5">
+              {videoPlanTier === "free"
+                ? "Free Comic Reel Studio ($0 / video)"
+                : "Creator Studio (Paid API Keys · Coming Soon)"}
+            </h2>
+          </div>
+
+          <div className="inline-flex items-center p-1 rounded-full bg-sv-surface-subtle border border-sv-border self-start md:self-auto">
+            <button
+              type="button"
+              onClick={() => setVideoPlanTier("free")}
+              className={`px-3.5 py-1.5 rounded-full text-xs font-medium transition-colors cursor-pointer ${
+                videoPlanTier === "free"
+                  ? "bg-sv-ink text-white shadow-xs"
+                  : "text-sv-text-secondary hover:text-sv-text"
+              }`}
+            >
+              Free Plan · $0
+            </button>
+            <button
+              type="button"
+              onClick={() => setVideoPlanTier("creator_studio")}
+              className={`px-3.5 py-1.5 rounded-full text-xs font-medium transition-colors cursor-pointer ${
+                videoPlanTier === "creator_studio"
+                  ? "bg-sv-ink text-white shadow-xs"
+                  : "text-sv-text-secondary hover:text-sv-text"
+              }`}
+            >
+              Creator Studio · Pro
+            </button>
+          </div>
+        </div>
+
+        {videoPlanTier === "free" ? (
+          <div className="space-y-5">
+            {/* Format Switch: Synced Animated GIF Video (default) vs Comic Split-Panel */}
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="inline-flex items-center p-1 rounded-full bg-sv-surface-subtle border border-sv-border">
+                <button
+                  type="button"
+                  onClick={() => setFreeFormat("gif_video")}
+                  className={`px-3.5 py-1.5 rounded-full text-xs font-medium transition-colors cursor-pointer ${
+                    freeFormat === "gif_video"
+                      ? "bg-sv-surface text-sv-text shadow-xs"
+                      : "text-sv-text-secondary hover:text-sv-text"
+                  }`}
+                >
+                  Full Video (Animated GIFs)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setFreeFormat("comic_strip")}
+                  className={`px-3.5 py-1.5 rounded-full text-xs font-medium transition-colors cursor-pointer ${
+                    freeFormat === "comic_strip"
+                      ? "bg-sv-surface text-sv-text shadow-xs"
+                      : "text-sv-text-secondary hover:text-sv-text"
+                  }`}
+                >
+                  Comic Strip Layout
+                </button>
+              </div>
+              {freeFormat === "gif_video" && (
+                <span className="font-mono text-[10.5px] text-sv-text-muted">
+                  {activeProject.audioTimeline?.length
+                    ? `Exact audio cues ready (${activeProject.audioTimeline.length} beats)`
+                    : "Tip: Regenerate story audio first for millisecond-exact sync"}
+                </span>
+              )}
+            </div>
+
+            {freeFormat === "gif_video" ? (
+              <div className="space-y-5">
+                <div className="grid sm:grid-cols-2 lg:grid-cols-5 gap-3">
+                  <div>
+                    <label className="sv-mono-label text-[10px] block mb-1.5">
+                      Episode Scope (max 3:00)
+                    </label>
+                    <select
+                      value={vidEpisodeNum === null ? "all" : String(vidEpisodeNum)}
+                      onChange={(e) =>
+                        setVidEpisodeNum(
+                          e.target.value === "all" ? null : Number(e.target.value),
+                        )
+                      }
+                      className="sv-input px-3 py-2 text-xs"
+                    >
+                      {activeProject.episodes.map((ep) => (
+                        <option key={ep.id} value={String(ep.number)}>
+                          EP {String(ep.number).padStart(2, "0")} · {ep.title.slice(0, 18)}
+                        </option>
+                      ))}
+                      <option value="all">Full story (first 3:00)</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="sv-mono-label text-[10px] block mb-1.5">
+                      Video Ratio
+                    </label>
+                    <select
+                      value={vidAspect}
+                      onChange={(e) => setVidAspect(e.target.value as AspectRatio)}
+                      className="sv-input px-3 py-2 text-xs"
+                    >
+                      <option value="9:16">9:16 · Reels / Shorts</option>
+                      <option value="16:9">16:9 · YouTube</option>
+                      <option value="1:1">1:1 · Square</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="sv-mono-label text-[10px] block mb-1.5">
+                      Animation Style
+                    </label>
+                    <select
+                      value={vidStyle}
+                      onChange={(e) =>
+                        setVidStyle(e.target.value as VideoReelVisualStyle)
+                      }
+                      className="sv-input px-3 py-2 text-xs"
+                    >
+                      <option value="2d_anime">2D Anime Film</option>
+                      <option value="2d_cartoon">2D Cartoon Series</option>
+                      <option value="3d_animation">3D Animated Film</option>
+                      <option value="real_person">Live-Action Movie</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="sv-mono-label text-[10px] block mb-1.5">
+                      Continuous Shot Pacing
+                    </label>
+                    <select
+                      value={String(vidShotSeconds)}
+                      onChange={(e) => setVidShotSeconds(Number(e.target.value))}
+                      className="sv-input px-3 py-2 text-xs"
+                    >
+                      <option value="3.5">Fast (~3.5s / GIF)</option>
+                      <option value="4.5">Balanced (~4.5s / GIF)</option>
+                      <option value="6">Relaxed (~6.0s / GIF)</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="sv-mono-label text-[10px] block mb-1.5">
+                      Motion Poses / GIF
+                    </label>
+                    <select
+                      value={vidPosesPerShot}
+                      onChange={(e) => setVidPosesPerShot(Number(e.target.value))}
+                      className="sv-input px-3 py-2 text-xs"
+                    >
+                      <option value={2}>2 poses (fast)</option>
+                      <option value={3}>3 poses (smoother)</option>
+                    </select>
+                  </div>
+                </div>
+
+                {(() => {
+                  const estDur = Math.min(
+                    180,
+                    activeProject.audioDurationSeconds ||
+                      activeProject.targetDurationSeconds ||
+                      120,
+                  );
+                  const estShots = Math.min(
+                    45,
+                    Math.max(2, Math.round(estDur / vidShotSeconds)),
+                  );
+                  return (
+                    <div className="space-y-3">
+                      {/* Kaggle / Colab GPU Worker bar is strictly LOCAL DEV ONLY */}
+                      {isLocalDevEnv && (
+                        <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-sv-border bg-sv-surface-subtle px-3.5 py-2.5 text-xs">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span
+                              className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full font-mono text-[10px] uppercase tracking-[0.05em] ${
+                                gpuStatus?.online
+                                  ? "bg-emerald-100 text-emerald-800 border border-emerald-200"
+                                  : "bg-amber-100 text-amber-800 border border-amber-200"
+                              }`}
+                            >
+                              <span
+                                className={`size-1.5 rounded-full ${
+                                  gpuStatus?.online ? "bg-emerald-600" : "bg-amber-500"
+                                }`}
+                              />
+                              {gpuStatus?.online
+                                ? `Local Dev GPU · ${gpuStatus.model}${gpuStatus.gpu_name ? ` (${gpuStatus.gpu_name})` : ""}`
+                                : "Local Dev GPU Offline"}
+                            </span>
+                            <span className="text-sv-text-secondary">
+                              {gpuStatus?.online
+                                ? `Queue: ${gpuStatus.queue_size}`
+                                : gpuStatus?.error ||
+                                  "Run notebooks/storyverse_gpu_worker.ipynb on Kaggle or Colab and paste GPU_WORKER_URL in backend/.env."}
+                            </span>
+                          </div>
+                          <div className="flex items-center gap-3">
+                            <label className="inline-flex items-center gap-1.5 text-[11.5px] text-sv-text-secondary cursor-pointer">
+                              <input
+                                type="checkbox"
+                                checked={useKeyframeI2V}
+                                onChange={(e) => setUseKeyframeI2V(e.target.checked)}
+                                className="accent-sv-accent size-3.5 cursor-pointer"
+                              />
+                              <span>Cloudflare keyframe (I2V)</span>
+                            </label>
+                            <button
+                              type="button"
+                              onClick={() => void checkGpuWorker()}
+                              disabled={checkingGpu}
+                              className="sv-btn-secondary py-1 px-2.5 text-[11px]"
+                            >
+                              {checkingGpu ? "Checking…" : "Refresh GPU"}
+                            </button>
+                          </div>
+                        </div>
+                      )}
+
+                      <div className="flex flex-wrap items-center justify-between gap-3">
+                        <p className="text-[12.5px] text-sv-text-secondary">
+                          {isLocalDevEnv ? (
+                            <>
+                              <strong>Local Dev Free Plan (1–3 min max):</strong> Generates{" "}
+                              <strong>~{estShots} real AI video clips</strong> via your Kaggle/Colab T4 worker, synced to your Deepgram voice timeline &amp; rendered to <strong>.MP4</strong>.
+                            </>
+                          ) : (
+                            <>
+                              <strong>Production Video (1–3 min max):</strong> Uses the shared{" "}
+                              <strong>Google AI Studio Gemini API</strong> key (Veo enabled once billing is turned on). Local Colab/Kaggle worker is disabled in production.
+                            </>
+                          )}
+                        </p>
+                        <div className="flex flex-wrap items-center gap-2 shrink-0">
+                          {isLocalDevEnv && (
+                            <button
+                              type="button"
+                              onClick={() => void handleSubmitGpuAiVideo()}
+                              disabled={submittingGpu || !activeProject.backendId || !gpuStatus?.online}
+                              title={
+                                gpuStatus?.online
+                                  ? "Submit real AI video clip jobs to your Kaggle/Colab GPU worker"
+                                  : "Start notebooks/storyverse_gpu_worker.ipynb first"
+                              }
+                              className="sv-btn-primary py-2.5 px-5 text-xs disabled:opacity-45"
+                            >
+                              <IconFilm className="size-3.5" />
+                              <span>
+                                {submittingGpu
+                                  ? `Submitting ~${estShots} clips…`
+                                  : "Generate AI video (Colab/Kaggle)"}
+                              </span>
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => void handleGenerateVideoReel()}
+                            disabled={generatingGifReel || !activeProject.backendId}
+                            className="sv-btn-secondary py-2.5 px-3.5 text-xs"
+                            title="Generate animated multi-pose clips using Cloudflare FLUX.2 klein"
+                          >
+                            <IconSparkles className="size-3.5" />
+                            <span>
+                              {generatingGifReel ? "Generating…" : "Generate FLUX clips"}
+                            </span>
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })()}
+
+                {videoReelPlan ? (
+                  <VideoReelPlayer
+                    plan={videoReelPlan}
+                    audioUrl={
+                      (videoReelPlan.episode_number
+                        ? activeProject.episodes.find(
+                            (e) => e.number === videoReelPlan.episode_number,
+                          )?.audioUrl
+                        : undefined) || activeProject.audioUrl
+                    }
+                    renderedVideoUrl={renderedVideoUrl}
+                    title={activeProject.title}
+                    includeSubtitles={vidSubtitles}
+                    onToggleSubtitles={setVidSubtitles}
+                    onRenderMp4={() => void handleRenderFinalMp4()}
+                    renderingMp4={renderingFinalMp4}
+                    onRegenerateShot={(n) => void handleRegenerateVideoShot(n)}
+                    regeneratingShot={regeneratingShot}
+                  />
+                ) : (
+                  <div className="rounded-xl border border-dashed border-sv-border-strong bg-sv-surface-subtle/50 p-10 text-center space-y-2">
+                    <p className="font-editorial text-2xl text-sv-text">
+                      Ready to generate your synced GIF video
+                    </p>
+                    <p className="text-[13px] text-sv-text-secondary max-w-md mx-auto">
+                      Click <strong>Generate animated GIF video</strong> to create consistent multi-pose animated GIF shots locked to your story audio, then render a downloadable <strong>.MP4</strong>.
+                    </p>
+                  </div>
+                )}
+              </div>
+            ) : (
+              <div className="space-y-5">
+            <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-3">
+              <div>
+                <label className="sv-mono-label text-[10px] block mb-1.5">
+                  Canvas Ratio
+                </label>
+                <select
+                  value={reelAspect}
+                  onChange={(e) => setReelAspect(e.target.value as AspectRatio)}
+                  className="sv-input px-3 py-2 text-xs"
+                >
+                  <option value="9:16">9:16 · Shorts / Reels</option>
+                  <option value="16:9">16:9 · YouTube</option>
+                  <option value="1:1">1:1 · Square Feed</option>
+                </select>
+              </div>
+              <div>
+                <label className="sv-mono-label text-[10px] block mb-1.5">
+                  Comic Layout
+                </label>
+                <select
+                  value={reelLayout}
+                  onChange={(e) => setReelLayout(e.target.value as ComicReelLayout)}
+                  className="sv-input px-3 py-2 text-xs"
+                >
+                  <option value="split_2panel">Split 2-panel comic</option>
+                  <option value="single">Single full panel</option>
+                </select>
+              </div>
+              <div>
+                <label className="sv-mono-label text-[10px] block mb-1.5">
+                  Art Style
+                </label>
+                <select
+                  value={reelStyle}
+                  onChange={(e) => setReelStyle(e.target.value as ComicReelVisualStyle)}
+                  className="sv-input px-3 py-2 text-xs"
+                >
+                  <option value="comic_explainer">2D Comic Stick-Figure</option>
+                  <option value="2d_animation">2D Anime Illustration</option>
+                  <option value="3d_animation">3D Animated Still</option>
+                  <option value="real_person">Live-Action Film Still</option>
+                </select>
+              </div>
+              <div>
+                <label className="sv-mono-label text-[10px] block mb-1.5">
+                  Panels ({reelPanelCount})
+                </label>
+                <select
+                  value={reelPanelCount}
+                  onChange={(e) => setReelPanelCount(Number(e.target.value))}
+                  className="sv-input px-3 py-2 text-xs"
+                >
+                  <option value={2}>2 panels (quick teaser)</option>
+                  <option value={4}>4 panels (recommended)</option>
+                  <option value={6}>6 panels (full short)</option>
+                  <option value={8}>8 panels (extended)</option>
+                </select>
+              </div>
+            </div>
+
+            <div className="grid md:grid-cols-2 gap-3">
+              <div>
+                <label className="sv-mono-label text-[10px] block mb-1.5">
+                  Top Scroll Banner (English / Hindi / Hinglish / Gujarati)
+                </label>
+                <input
+                  value={reelHook}
+                  onChange={(e) => setReelHook(e.target.value)}
+                  placeholder="e.g. BAGAL WALI DUKAAN JAANE WAALE KO MAT ROKNA!"
+                  className="sv-input px-3 py-2 text-xs"
+                />
+              </div>
+              <div>
+                <label className="sv-mono-label text-[10px] block mb-1.5">
+                  Ending Punchline Banner
+                </label>
+                <input
+                  value={reelPunchline}
+                  onChange={(e) => setReelPunchline(e.target.value)}
+                  placeholder="Auto-filled on generation — edit anytime!"
+                  className="sv-input px-3 py-2 text-xs"
+                />
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <p className="text-[12.5px] text-sv-text-secondary">
+                Generates no-text comic panels via Cloudflare FLUX, animates scroll banners, rubber stamps, dust puffs, sparkles &amp; captions on HTML Canvas, and syncs with your Deepgram voice + SFX MP3 — <strong>$0 extra API cost</strong>.
+              </p>
+              <button
+                type="button"
+                onClick={() => void handleGenerateComicReel()}
+                disabled={generatingReel || !activeProject.backendId}
+                className="sv-btn-primary py-2.5 px-5 text-xs shrink-0"
+              >
+                <IconSparkles className="size-3.5" />
+                <span>
+                  {generatingReel
+                    ? "Drawing comic panels…"
+                    : reelPlan
+                      ? "Regenerate comic reel"
+                      : "Generate free comic reel"}
+                </span>
+              </button>
+            </div>
+
+            {reelPlan ? (
+              <ComicReelPlayer
+                plan={reelPlan}
+                aspectRatio={reelAspect}
+                layoutOverride={reelLayout}
+                hookBannerOverride={reelHook}
+                punchlineOverride={reelPunchline}
+                audioUrl={activeProject.audioUrl}
+                title={activeProject.title}
+                onRegeneratePanel={(num) => void handleRegenerateReelPanel(num)}
+                regeneratingPanel={regeneratingPanel}
+                onNotify={notify}
+              />
+            ) : (
+              <div className="rounded-xl border border-dashed border-sv-border-strong bg-sv-surface-subtle/50 p-10 text-center space-y-2">
+                <p className="font-editorial text-2xl text-sv-text">
+                  Ready to build your $0 Comic Reel
+                </p>
+                <p className="text-[13px] text-sv-text-secondary max-w-md mx-auto">
+                  Generate your full-story voice + SFX above first (optional), then click{" "}
+                  <strong>Generate free comic reel</strong> to create panels and export a playable .MP4 / .WebM video.
+                </p>
+              </div>
+            )}
+              </div>
+            )}
+          </div>
+        ) : (
+          <div className="rounded-xl border border-sv-border bg-sv-surface-subtle p-6 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <p className="sv-mono-label text-[10px] text-sv-accent">
+                  Creator Studio Plan · API Keys &amp; Billing (Later)
+                </p>
+                <h3 className="font-editorial text-[1.45rem] text-sv-text mt-0.5">
+                  Plug in paid AI video &amp; Foley APIs
+                </h3>
+              </div>
+              <span className="px-2.5 py-1 rounded-full bg-sv-surface border border-sv-border font-mono text-[10px] uppercase tracking-[0.06em] text-sv-text-muted">
+                Coming Soon
+              </span>
+            </div>
+            <p className="text-[13px] text-sv-text-secondary max-w-2xl">
+              Your paid API keys and billing configuration will live here in the Creator Studio plan, using the exact same story script, characters, banners, captions, and audio timeline.
+            </p>
+            <div className="grid sm:grid-cols-3 gap-3 text-[12.5px]">
+              <div className="rounded-lg border border-sv-border bg-sv-surface p-3.5">
+                <p className="font-medium text-sv-text">AI Image-to-Video</p>
+                <p className="text-sv-text-secondary mt-1">
+                  Google Veo / Kling / Runway for fluid organic character motion.
+                </p>
+              </div>
+              <div className="rounded-lg border border-sv-border bg-sv-surface p-3.5">
+                <p className="font-medium text-sv-text">Studio AI Foley &amp; Music</p>
+                <p className="text-sv-text-secondary mt-1">
+                  ElevenLabs Sound Effects / Lyria for realistic scene SFX and scores.
+                </p>
+              </div>
+              <div className="rounded-lg border border-sv-border bg-sv-surface p-3.5">
+                <p className="font-medium text-sv-text">Unified Google AI Studio</p>
+                <p className="text-sv-text-secondary mt-1">
+                  Switch Imagen, Gemini TTS, and Veo under one billed API key.
+                </p>
+              </div>
+            </div>
+          </div>
+        )}
+      </section>
+
+      {/* High-Contrast Obsidian Screening Room Monitor (Creator Studio Storyboard) */}
+      {videoPlanTier === "creator_studio" && (
+      <>
       <section className="rounded-xl bg-[#111110] text-white overflow-hidden">
         {/* Monitor top readout */}
         <div className="px-5 py-3 border-b border-white/10 flex flex-wrap items-center justify-between gap-3 font-mono text-[11px] text-white/70 tabular-nums">
@@ -624,6 +2217,10 @@ function ProductionStudioInner({
             <IconArrowRight className="size-3.5" />
           </button>
         </div>
+      )}
+      </>
+      )}
+      </>
       )}
 
       {/* Download Format Modal */}

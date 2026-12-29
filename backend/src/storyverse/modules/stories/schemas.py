@@ -9,7 +9,7 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from storyverse.modules.stories.models import Genre, StoryFormat, StoryStatus
+from storyverse.modules.stories.models import Genre, MediaMode, StoryFormat, StoryStatus
 
 
 class DurationPreset(StrEnum):
@@ -152,6 +152,7 @@ class StoryCreate(BaseModel):
     enhanced_prompt: str | None = Field(default=None, max_length=4000)
     genre: Genre
     format: StoryFormat = StoryFormat.SINGLE
+    media_mode: MediaMode = MediaMode.VOICE
     episode_count: int = Field(default=1, ge=1, le=50)
     duration_preset: DurationPreset | None = None
     target_duration_seconds: int | None = Field(default=None, gt=0, le=3600)
@@ -161,6 +162,13 @@ class StoryCreate(BaseModel):
     @classmethod
     def _clean_genre(cls, value: Any) -> Any:
         return normalize_genre(value)
+
+    @field_validator("media_mode", mode="before")
+    @classmethod
+    def _clean_media_mode(cls, value: Any) -> Any:
+        if isinstance(value, str):
+            return value.strip().lower()
+        return value
 
     @field_validator("duration_preset", mode="before")
     @classmethod
@@ -204,6 +212,7 @@ class StoryUpdate(BaseModel):
     enhanced_prompt: str | None = Field(default=None, max_length=4000)
     genre: Genre | None = None
     format: StoryFormat | None = None
+    media_mode: MediaMode | None = None
     episode_count: int | None = Field(default=None, ge=1, le=50)
     duration_preset: DurationPreset | None = None
     target_duration_seconds: int | None = Field(default=None, gt=0, le=3600)
@@ -213,6 +222,13 @@ class StoryUpdate(BaseModel):
     @classmethod
     def _clean_genre(cls, value: Any) -> Any:
         return normalize_genre(value)
+
+    @field_validator("media_mode", mode="before")
+    @classmethod
+    def _clean_media_mode(cls, value: Any) -> Any:
+        if isinstance(value, str):
+            return value.strip().lower()
+        return value
 
     @field_validator("duration_preset", mode="before")
     @classmethod
@@ -245,11 +261,17 @@ class StorySummaryResponse(BaseModel):
     seed_keyword: str | None
     genre: Genre
     format: StoryFormat
+    media_mode: MediaMode = MediaMode.VOICE
     episode_count: int
     duration_preset: str | None
     target_duration_seconds: int
     language: str
     status: StoryStatus
+    thumbnail_url: str | None = None
+    audio_url: str | None = None
+    audio_duration_seconds: float | None = None
+    audio_voice: str | None = None
+    video_url: str | None = None
     created_at: datetime
     updated_at: datetime
 
@@ -257,6 +279,10 @@ class StorySummaryResponse(BaseModel):
 class StoryResponse(StorySummaryResponse):
     user_prompt: str | None
     enhanced_prompt: str | None
+    thumbnail_prompt: str | None = None
+    audio_timeline: list[dict[str, Any]] | None = None
+    comic_reel_plan: dict[str, Any] | None = None
+    video_reel_plan: dict[str, Any] | None = None
     synopsis: str | None
     main_plots: list[str] | None
     sub_plots: list[str] | None

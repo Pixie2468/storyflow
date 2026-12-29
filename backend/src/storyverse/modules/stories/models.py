@@ -6,7 +6,7 @@ from datetime import datetime
 from enum import StrEnum
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import CheckConstraint, DateTime, Integer, String, Text
+from sqlalchemy import CheckConstraint, DateTime, Float, Integer, String, Text
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -42,6 +42,11 @@ class StoryFormat(StrEnum):
     EPISODIC = "episodic"
 
 
+class MediaMode(StrEnum):
+    VOICE = "voice"
+    VIDEO = "video"
+
+
 class StoryStatus(StrEnum):
     DRAFT = "draft"
     OUTLINE_PENDING_APPROVAL = "outline_pending_approval"
@@ -72,6 +77,12 @@ class Story(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     format: Mapped[StoryFormat] = mapped_column(
         str_enum(StoryFormat), default=StoryFormat.SINGLE, nullable=False
     )
+    media_mode: Mapped[MediaMode] = mapped_column(
+        str_enum(MediaMode, length=16),
+        default=MediaMode.VOICE,
+        server_default="voice",
+        nullable=False,
+    )
     episode_count: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
     # Optional UI preset label (e.g. "1-3 mins", "3-5 mins", "custom").
     duration_preset: Mapped[str | None] = mapped_column(String(32))
@@ -91,6 +102,17 @@ class Story(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     outline_approved_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True)
     )
+
+    # Generated media assets (Cloudflare / Gemini images + Deepgram / Gemini audio)
+    thumbnail_url: Mapped[str | None] = mapped_column(String(1024))
+    thumbnail_prompt: Mapped[str | None] = mapped_column(Text)
+    audio_url: Mapped[str | None] = mapped_column(String(1024))
+    audio_duration_seconds: Mapped[float | None] = mapped_column(Float)
+    audio_voice: Mapped[str | None] = mapped_column(String(128))
+    audio_timeline: Mapped[list[dict[str, Any]] | None] = mapped_column(JSONB)
+    comic_reel_plan: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    video_reel_plan: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    video_url: Mapped[str | None] = mapped_column(String(1024))
 
     status: Mapped[StoryStatus] = mapped_column(
         str_enum(StoryStatus), default=StoryStatus.DRAFT, nullable=False, index=True

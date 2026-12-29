@@ -201,6 +201,9 @@ class EpisodeResponse(BaseModel):
     continuity_valid: bool | None
     continuity_notes: str | None
     target_duration_seconds: int
+    audio_url: str | None = None
+    audio_duration_seconds: float | None = None
+    audio_timeline: list[dict[str, Any]] | None = None
     status: EpisodeStatus
     script_approved_at: datetime | None
     created_at: datetime

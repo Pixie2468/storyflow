@@ -16,6 +16,7 @@ import {
   type Genre,
   type StoryFormat,
   type StoryLanguage,
+  type StoryMediaMode,
 } from "~/data/seed";
 import {
   createStory,
@@ -65,6 +66,7 @@ export default function StoryCreation() {
   const [showKeywordBar, setShowKeywordBar] = useState(false);
   const [genre, setGenre] = useState<Genre>("Fantasy");
   const [format, setFormat] = useState<StoryFormat>("episodic");
+  const [mediaMode, setMediaMode] = useState<StoryMediaMode>("voice");
   const [episodeCount, setEpisodeCount] = useState<number>(2);
   const [duration, setDuration] = useState<EpisodeDuration>("1-3 min");
   const [customDuration, setCustomDuration] = useState("15 min");
@@ -193,6 +195,7 @@ export default function StoryCreation() {
         enhanced_prompt: enhancedPromptText || undefined,
         genre,
         format,
+        media_mode: mediaMode,
         episode_count: format === "single" ? 1 : episodeCount,
         duration_preset: duration === "Custom" ? "custom" : duration,
         target_duration_seconds: targetSeconds,
@@ -387,6 +390,70 @@ export default function StoryCreation() {
 
         {/* Format, Pacing & Language Matrix */}
         <section className="pt-7 border-t border-sv-border space-y-6">
+          {/* Output Type: Voice Story vs Video Story (both share voice pipeline) */}
+          <div>
+            <div className="flex items-baseline justify-between mb-3">
+              <h2 className="sv-mono-label">Output type</h2>
+              <span className="text-[11.5px] text-sv-text-muted">
+                Both use the same voice &amp; character pipeline
+              </span>
+            </div>
+            <div className="grid sm:grid-cols-2 gap-3">
+              {(
+                [
+                  {
+                    id: "voice" as StoryMediaMode,
+                    title: "Voice Story",
+                    badge: "Ready now",
+                    desc: "Thumbnail + cast portraits + full-story MP3 narration (multi-voice or single narrator).",
+                  },
+                  {
+                    id: "video" as StoryMediaMode,
+                    title: "Video Story",
+                    badge: "Voice + Board",
+                    desc: "Uses the same voice track & cast portraits, plus storyboard frames & video render studio.",
+                  },
+                ]
+              ).map((opt) => {
+                const active = mediaMode === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => setMediaMode(opt.id)}
+                    className={`p-4 rounded-xl border text-left transition-colors cursor-pointer ${
+                      active
+                        ? "bg-sv-ink border-sv-ink text-white"
+                        : "bg-sv-surface border-sv-border text-sv-text hover:border-sv-border-strong"
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-medium text-[14px]">
+                        {opt.title}
+                      </span>
+                      <span
+                        className={`font-mono text-[10px] uppercase tracking-[0.06em] px-2 py-0.5 rounded-full ${
+                          active
+                            ? "bg-white/15 text-white"
+                            : "bg-sv-surface-subtle text-sv-text-muted"
+                        }`}
+                      >
+                        {opt.badge}
+                      </span>
+                    </div>
+                    <p
+                      className={`text-[12.5px] leading-relaxed mt-1.5 ${
+                        active ? "text-white/75" : "text-sv-text-secondary"
+                      }`}
+                    >
+                      {opt.desc}
+                    </p>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
           <div className="grid sm:grid-cols-2 gap-6">
             <div>
               <h2 className="sv-mono-label mb-3">Structure</h2>
@@ -467,41 +534,45 @@ export default function StoryCreation() {
             )}
 
             <div className={format === "single" ? "sm:col-span-2" : ""}>
-              <h2 className="sv-mono-label mb-3">Target duration</h2>
+              <div className="flex flex-wrap items-baseline justify-between gap-2 mb-3">
+                <h2 className="sv-mono-label">Target duration</h2>
+                <span className="font-mono text-[10.5px] text-sv-accent">
+                  Free Plan: 1–3 min continuous GIF video · longer requires Creator Studio
+                </span>
+              </div>
               <div className="flex flex-wrap gap-1.5">
                 {DURATIONS.map((item) => {
                   const active = duration === item;
+                  const isFreeAllowed = item === "1-3 min";
                   return (
                     <button
                       key={item}
                       type="button"
+                      disabled={!isFreeAllowed}
+                      title={
+                        isFreeAllowed
+                          ? "Included in Free Plan ($0) with continuous non-repeating GIF flow"
+                          : "Available in Creator Studio (paid API keys)"
+                      }
                       onClick={() => setDuration(item)}
-                      className={`px-3.5 h-10 rounded-full text-[12.5px] font-medium border transition-colors cursor-pointer tabular-nums ${
+                      className={`px-3.5 h-10 rounded-full text-[12.5px] font-medium border transition-colors tabular-nums inline-flex items-center gap-1.5 ${
                         active
-                          ? "bg-sv-ink border-sv-ink text-white"
-                          : "bg-sv-surface border-sv-border text-sv-text-secondary hover:border-sv-border-strong hover:text-sv-text"
+                          ? "bg-sv-ink border-sv-ink text-white cursor-pointer"
+                          : isFreeAllowed
+                            ? "bg-sv-surface border-sv-border text-sv-text-secondary hover:border-sv-border-strong hover:text-sv-text cursor-pointer"
+                            : "bg-sv-surface-subtle border-sv-border text-sv-text-muted/60 cursor-not-allowed"
                       }`}
                     >
-                      {item}
+                      <span>{item}</span>
+                      {!isFreeAllowed && (
+                        <span className="font-mono text-[9px] uppercase tracking-[0.04em] px-1.5 py-0.5 rounded bg-sv-surface border border-sv-border">
+                          Pro
+                        </span>
+                      )}
                     </button>
                   );
                 })}
               </div>
-              {duration === "Custom" && (
-                <div className="mt-3">
-                  <label htmlFor="custom-duration" className="sr-only">
-                    Custom duration
-                  </label>
-                  <input
-                    id="custom-duration"
-                    type="text"
-                    value={customDuration}
-                    onChange={(e) => setCustomDuration(e.target.value)}
-                    placeholder="e.g. 15 min or 90 sec"
-                    className="sv-input w-48 px-3 py-1.5 text-xs font-mono"
-                  />
-                </div>
-              )}
             </div>
           </div>
         </section>
@@ -520,7 +591,8 @@ export default function StoryCreation() {
           <div>
             <p className="sv-mono-label text-[10px] text-sv-accent">
               {genre} ·{" "}
-              {format === "single" ? "Single Film" : `${episodeCount}-Part Series`}
+              {mediaMode === "voice" ? "Voice Story" : "Video Story"} ·{" "}
+              {format === "single" ? "Single" : `${episodeCount}-Part Series`}
             </p>
             <h3 className="font-editorial text-[2rem] leading-[1.08] font-normal text-sv-text mt-1.5 text-balance">
               {previewTitle}

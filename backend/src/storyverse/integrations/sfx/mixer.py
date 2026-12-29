@@ -1,0 +1,153 @@
+"""ffmpeg-backed PCM audio mixer for layering voice, ducked ambience, and timed SFX."""
+
+from __future__ import annotations
+
+import array
+import asyncio
+import logging
+import math
+import shutil
+import struct
+import subprocess
+from dataclasses import dataclass
+
+from storyverse.integrations.sfx.base import SAMPLE_RATE
+
+logger = logging.getLogger(__name__)
+
+
+def is_ffmpeg_available() -> bool:
+    """Return True when the `ffmpeg` binary is reachable on PATH."""
+    return shutil.which("ffmpeg") is not None
+
+
+def _decode_sync(audio_bytes: bytes) -> list[float]:
+    cmd = [
+        "ffmpeg",
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-i",
+        "pipe:0",
+        "-f",
+        "s16le",
+        "-acodec",
+        "pcm_s16le",
+        "-ac",
+        "1",
+        "-ar",
+        str(SAMPLE_RATE),
+        "pipe:1",
+    ]
+    proc = subprocess.run(cmd, input=audio_bytes, capture_output=True, check=True)
+    samples = array.array("h")
+    samples.frombytes(proc.stdout)
+    return [s / 32768.0 for s in samples]
+
+
+async def decode_audio_bytes_to_pcm(audio_bytes: bytes) -> list[float]:
+    """Decode any audio bytes (e.g. Deepgram MP3) to 24 kHz mono float samples."""
+    return await asyncio.to_thread(_decode_sync, audio_bytes)
+
+
+def _encode_mp3_sync(samples: list[float], bitrate: str = "96k") -> bytes:
+    int_samples = array.array("h")
+    # Soft tanh limiter prevents harsh digital clipping when loud SFX overlap voice.
+    int_samples.extend(int(max(-1.0, min(1.0, math.tanh(s * 1.1))) * 32767.0) for s in samples)
+    pcm_bytes = int_samples.tobytes()
+
+    cmd = [
+        "ffmpeg",
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-f",
+        "s16le",
+        "-ar",
+        str(SAMPLE_RATE),
+        "-ac",
+        "1",
+        "-i",
+        "pipe:0",
+        "-codec:a",
+        "libmp3lame",
+        "-b:a",
+        bitrate,
+        "-f",
+        "mp3",
+        "pipe:1",
+    ]
+    proc = subprocess.run(cmd, input=pcm_bytes, capture_output=True, check=True)
+    return proc.stdout
+
+
+async def encode_pcm_to_mp3(samples: list[float], bitrate: str = "96k") -> bytes:
+    """Encode 24 kHz mono float samples to a clean MP3 stream."""
+    return await asyncio.to_thread(_encode_mp3_sync, samples, bitrate)
+
+
+@dataclass(slots=True)
+class MixTrackItem:
+    """Single element placed sequentially onto the voice timeline."""
+
+    pcm: list[float]
+    pause_after_seconds: float = 0.28
+    overlap_sfx: list[tuple[list[float], float, float]] | None = None
+    # Each tuple: (sfx_pcm, offset_from_start_sec, gain)
+
+
+def mix_scene_timeline(
+    items: list[MixTrackItem],
+    *,
+    ambience_pcm: list[float] | None = None,
+    ambience_volume: float = 0.14,
+) -> list[float]:
+    """Assemble voice segments + SFX cues + ducked background ambience into one PCM buffer."""
+    cursor = int(SAMPLE_RATE * 0.25)  # brief lead-in for atmosphere
+    total_len = cursor
+    placements: list[tuple[int, MixTrackItem]] = []
+
+    for item in items:
+        placements.append((cursor, item))
+        seg_end = cursor + len(item.pcm)
+        if item.overlap_sfx:
+            for sfx_pcm, offset_sec, _gain in item.overlap_sfx:
+                sfx_start = max(0, cursor + int(offset_sec * SAMPLE_RATE))
+                seg_end = max(seg_end, sfx_start + len(sfx_pcm))
+        cursor = cursor + len(item.pcm) + int(max(0.0, item.pause_after_seconds) * SAMPLE_RATE)
+        total_len = max(total_len, seg_end, cursor)
+
+    total_len += int(SAMPLE_RATE * 0.35)  # clean tail fade
+    mixed = [0.0] * total_len
+
+    # 1. Lay down quiet background ambience bed with smooth fade-in / fade-out.
+    if ambience_pcm and ambience_volume > 0.0:
+        amb_len = len(ambience_pcm)
+        fade_samples = min(total_len // 4, int(SAMPLE_RATE * 0.8))
+        if amb_len > 0:
+            for i in range(total_len):
+                val = ambience_pcm[i % amb_len] * ambience_volume
+                if i < fade_samples:
+                    val *= i / max(1, fade_samples)
+                elif i > total_len - fade_samples:
+                    val *= (total_len - i) / max(1, fade_samples)
+                mixed[i] += val
+
+    # 2. Layer voice + positioned SFX cues.
+    for start, item in placements:
+        for i, sample in enumerate(item.pcm):
+            mixed[start + i] += sample
+        if item.overlap_sfx:
+            for sfx_pcm, offset_sec, gain in item.overlap_sfx:
+                sfx_start = max(0, start + int(offset_sec * SAMPLE_RATE))
+                limit = min(total_len, sfx_start + len(sfx_pcm))
+                for i in range(sfx_start, limit):
+                    mixed[i] += sfx_pcm[i - sfx_start] * gain
+
+    return mixed
+
+
+def write_wav_bytes(samples: list[float]) -> bytes:
+    """Helper for tests or WAV inspection."""
+    pcm = b"".join(struct.pack("<h", int(max(-1.0, min(1.0, s)) * 32767.0)) for s in samples)
+    return pcm

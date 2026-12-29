@@ -11,6 +11,7 @@ from sqlalchemy import (
     Boolean,
     CheckConstraint,
     DateTime,
+    Float,
     ForeignKey,
     Integer,
     String,
@@ -65,6 +66,9 @@ class Episode(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     continuity_notes: Mapped[str | None] = mapped_column(Text)
 
     target_duration_seconds: Mapped[int] = mapped_column(Integer, nullable=False)
+    audio_url: Mapped[str | None] = mapped_column(String(1024))
+    audio_duration_seconds: Mapped[float | None] = mapped_column(Float)
+    audio_timeline: Mapped[list[dict[str, Any]] | None] = mapped_column(JSONB)
     status: Mapped[EpisodeStatus] = mapped_column(
         str_enum(EpisodeStatus),
         default=EpisodeStatus.DRAFT,

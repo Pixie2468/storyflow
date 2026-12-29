@@ -66,6 +66,16 @@ class LLMGenerationError(AppError):
     error_code = "llm_generation_failed"
 
 
+class MediaConfigurationError(AppError):
+    status_code = status.HTTP_503_SERVICE_UNAVAILABLE
+    error_code = "media_not_configured"
+
+
+class MediaGenerationError(AppError):
+    status_code = status.HTTP_502_BAD_GATEWAY
+    error_code = "media_generation_failed"
+
+
 def _error_response(
     *,
     status_code: int,

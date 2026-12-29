@@ -1,0 +1,431 @@
+"use client";
+
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  IconCheckCircle,
+  IconDownload,
+  IconFilm,
+  IconPlay,
+  IconSparkles,
+} from "~/components/icons";
+import type {
+  AudioTimelineBeat,
+  VideoReelPlan,
+} from "~/data/seed";
+
+interface VideoReelPlayerProps {
+  plan: VideoReelPlan;
+  audioUrl?: string;
+  renderedVideoUrl?: string;
+  title: string;
+  includeSubtitles: boolean;
+  onToggleSubtitles: (value: boolean) => void;
+  onRenderMp4: () => void;
+  renderingMp4: boolean;
+  onRegenerateShot: (shotNumber: number) => void;
+  regeneratingShot: number | null;
+}
+
+function fmtSec(sec: number): string {
+  const safe = Math.max(0, sec);
+  const m = Math.floor(safe / 60);
+  const s = safe % 60;
+  return `${String(m).padStart(2, "0")}:${s.toFixed(1).padStart(4, "0")}`;
+}
+
+export function VideoReelPlayer({
+  plan,
+  audioUrl,
+  renderedVideoUrl,
+  title,
+  includeSubtitles,
+  onToggleSubtitles,
+  onRenderMp4,
+  renderingMp4,
+  onRegenerateShot,
+  regeneratingShot,
+}: VideoReelPlayerProps) {
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const rafRef = useRef<number | null>(null);
+  const fallbackStartRef = useRef<number>(0);
+
+  const [isPlaying, setIsPlaying] = useState(false);
+  const [currentTime, setCurrentTime] = useState(0);
+
+  const shots = useMemo(() => plan.shots ?? [], [plan.shots]);
+  const timeline: AudioTimelineBeat[] = useMemo(
+    () => plan.timeline ?? [],
+    [plan.timeline],
+  );
+  const totalDuration = useMemo(() => {
+    if (plan.total_duration_seconds > 0) return plan.total_duration_seconds;
+    if (shots.length > 0) return shots[shots.length - 1].end_sec;
+    return 10;
+  }, [plan.total_duration_seconds, shots]);
+
+  const activeShot = useMemo(() => {
+    if (shots.length === 0) return null;
+    return (
+      shots.find((s) => currentTime >= s.start_sec && currentTime < s.end_sec) ??
+      shots[shots.length - 1]
+    );
+  }, [shots, currentTime]);
+
+  const activeBeat = useMemo(() => {
+    if (timeline.length === 0) return null;
+    return (
+      timeline.find((b) => currentTime >= b.start_sec && currentTime <= b.end_sec + 0.15) ??
+      null
+    );
+  }, [timeline, currentTime]);
+
+  const stop = useCallback(() => {
+    setIsPlaying(false);
+    if (rafRef.current !== null) {
+      cancelAnimationFrame(rafRef.current);
+      rafRef.current = null;
+    }
+    audioRef.current?.pause();
+  }, []);
+
+  useEffect(() => () => stop(), [stop]);
+
+  const togglePlay = () => {
+    if (isPlaying) {
+      stop();
+      return;
+    }
+    const startAt = currentTime >= totalDuration - 0.1 ? 0 : currentTime;
+    const audioEl = audioRef.current;
+    setIsPlaying(true);
+
+    if (audioEl && audioUrl) {
+      audioEl.currentTime = startAt;
+      void audioEl.play().catch(() => {});
+      const tick = () => {
+        const t = audioEl.currentTime;
+        setCurrentTime(t);
+        if (audioEl.ended || t >= totalDuration) {
+          stop();
+          return;
+        }
+        rafRef.current = requestAnimationFrame(tick);
+      };
+      rafRef.current = requestAnimationFrame(tick);
+    } else {
+      fallbackStartRef.current = performance.now() - startAt * 1000;
+      const tick = () => {
+        const elapsed = (performance.now() - fallbackStartRef.current) / 1000;
+        if (elapsed >= totalDuration) {
+          setCurrentTime(totalDuration);
+          stop();
+          return;
+        }
+        setCurrentTime(elapsed);
+        rafRef.current = requestAnimationFrame(tick);
+      };
+      rafRef.current = requestAnimationFrame(tick);
+    }
+  };
+
+  const aspectClass =
+    plan.aspect_ratio === "9:16"
+      ? "aspect-[9/16] max-w-[340px]"
+      : plan.aspect_ratio === "1:1"
+        ? "aspect-square max-w-[440px]"
+        : "aspect-[16/9] max-w-[760px]";
+
+  const readyCount = shots.filter((s) => Boolean(s.clip_url || s.gif_url)).length;
+  const pendingCount = shots.filter(
+    (s) => s.status === "queued" || s.status === "running",
+  ).length;
+  const activeVideoRef = useRef<HTMLVideoElement | null>(null);
+
+  useEffect(() => {
+    const vid = activeVideoRef.current;
+    if (!vid || !activeShot?.clip_url) return;
+    if (isPlaying) {
+      void vid.play().catch(() => {});
+    } else {
+      vid.pause();
+    }
+  }, [isPlaying, activeShot?.clip_url]);
+
+  return (
+    <div className="space-y-5">
+      {audioUrl && (
+        <audio
+          ref={audioRef}
+          src={audioUrl}
+          preload="auto"
+          onEnded={() => stop()}
+          className="hidden"
+        />
+      )}
+
+      {/* Clean Full-Bleed Cinematic Preview Stage (Synced directly to audio.currentTime!) */}
+      <div className="rounded-xl bg-[#0e0e0d] text-white p-5 flex flex-col items-center gap-4">
+        <div className="w-full flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono text-white/65">
+          <div className="flex items-center gap-2">
+            <span
+              className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full ${
+                plan.exact_sync
+                  ? "bg-emerald-500/15 text-emerald-300 border border-emerald-400/30"
+                  : "bg-amber-500/15 text-amber-200 border border-amber-400/30"
+              }`}
+            >
+              <span
+                className={`size-1.5 rounded-full ${
+                  plan.exact_sync ? "bg-emerald-400" : "bg-amber-300"
+                }`}
+              />
+              {plan.exact_sync ? "EXACT AUDIO SYNC" : "ESTIMATED SYNC — regenerate audio for exact"}
+            </span>
+            <span>
+              {plan.aspect_ratio} · {readyCount}/{shots.length} clips ready
+              {pendingCount > 0 ? ` · ${pendingCount} rendering on GPU…` : ""}
+              {plan.capped_to_free_limit ? " · capped 3:00 Free" : ""}
+            </span>
+          </div>
+          {activeShot && (
+            <span className="tabular-nums text-white/80">
+              Shot {String(activeShot.shot_number).padStart(2, "0")} ·{" "}
+              {fmtSec(activeShot.start_sec)}–{fmtSec(activeShot.end_sec)}
+            </span>
+          )}
+        </div>
+
+        {/* Full-bleed AI Video clip (MP4) or animated GIF stage */}
+        <div
+          className={`relative w-full ${aspectClass} rounded-xl overflow-hidden bg-black shadow-2xl border border-white/10`}
+        >
+          {activeShot?.clip_url ? (
+            <video
+              ref={activeVideoRef}
+              key={activeShot.clip_url}
+              src={activeShot.clip_url}
+              loop
+              muted
+              playsInline
+              autoPlay={isPlaying}
+              className="w-full h-full object-cover"
+            />
+          ) : activeShot?.gif_url ? (
+            <img
+              key={activeShot.gif_url}
+              src={activeShot.gif_url}
+              alt={`Shot ${activeShot.shot_number}`}
+              className="w-full h-full object-cover"
+            />
+          ) : activeShot?.keyframe_url ? (
+            <div className="relative w-full h-full">
+              <img
+                src={activeShot.keyframe_url}
+                alt={`Keyframe ${activeShot.shot_number}`}
+                className="w-full h-full object-cover opacity-65"
+              />
+              <span className="absolute top-3 left-3 px-2.5 py-1 rounded-full bg-black/75 font-mono text-[10px] text-amber-300">
+                {activeShot.status === "running"
+                  ? "Animating on GPU…"
+                  : activeShot.status === "queued"
+                    ? "Queued on GPU…"
+                    : activeShot.status === "failed"
+                      ? "Failed"
+                      : "Waiting for GPU"}
+              </span>
+            </div>
+          ) : (
+            <div className="w-full h-full flex items-center justify-center font-mono text-xs text-white/50">
+              Shot {activeShot?.shot_number ?? 1}
+            </div>
+          )}
+
+          {/* Clean bottom movie subtitles synced to the exact millisecond */}
+          {includeSubtitles && (activeBeat || activeShot?.caption) && (
+            <div className="absolute inset-x-0 bottom-0 p-4 bg-gradient-to-t from-black/85 via-black/45 to-transparent">
+              <div className="max-w-[92%] mx-auto text-center space-y-0.5">
+                {((activeBeat?.speaker ?? activeShot?.speaker ?? "").toUpperCase() !==
+                  "NARRATOR") && (
+                  <p className="font-mono text-[10px] font-semibold uppercase tracking-[0.08em] text-[#f5c85b]">
+                    {activeBeat?.speaker ?? activeShot?.speaker}
+                  </p>
+                )}
+                <p className="text-[13.5px] sm:text-[14.5px] leading-snug font-semibold text-white drop-shadow-[0_1px_4px_rgba(0,0,0,0.9)] line-clamp-3">
+                  {activeBeat?.text ?? activeShot?.caption}
+                </p>
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* Synced Playback Scrubber & MP4 Render Bar */}
+        <div className="w-full max-w-[760px] space-y-3">
+          <div className="flex items-center gap-3">
+            <button
+              type="button"
+              onClick={togglePlay}
+              className="px-4 py-1.5 rounded-full bg-white text-sv-ink text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer hover:bg-white/90"
+            >
+              <IconPlay className="size-3.5" />
+              <span>{isPlaying ? "Pause" : "Play synced preview"}</span>
+            </button>
+            <input
+              type="range"
+              min={0}
+              max={totalDuration}
+              step={0.05}
+              value={Math.min(currentTime, totalDuration)}
+              onChange={(e) => {
+                const nextT = Number(e.target.value);
+                setCurrentTime(nextT);
+                if (audioRef.current) {
+                  audioRef.current.currentTime = nextT;
+                }
+              }}
+              aria-label="Video timeline scrubber"
+              className="flex-1 accent-sv-accent cursor-pointer"
+            />
+            <span className="font-mono text-[11px] text-white/70 tabular-nums shrink-0">
+              {fmtSec(currentTime)} / {fmtSec(totalDuration)}
+            </span>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-white/10">
+            <label className="inline-flex items-center gap-2 text-xs text-white/75 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={includeSubtitles}
+                onChange={(e) => onToggleSubtitles(e.target.checked)}
+                className="accent-sv-accent size-3.5 cursor-pointer"
+              />
+              <span>Burn movie subtitles into .MP4</span>
+            </label>
+
+            <button
+              type="button"
+              disabled={renderingMp4 || readyCount === 0}
+              onClick={onRenderMp4}
+              className="px-4 py-2 rounded-full bg-sv-accent text-white text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer hover:opacity-95 disabled:opacity-50"
+            >
+              <IconFilm className="size-3.5" />
+              <span>
+                {renderingMp4 ? "Rendering H.264 .MP4…" : "Render final .MP4 video"}
+              </span>
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {/* Rendered Final H.264 / AAC MP4 Player */}
+      {renderedVideoUrl && (
+        <div className="rounded-xl border border-sv-success-border bg-sv-surface p-5 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2 text-[13.5px] font-medium text-sv-success">
+              <IconCheckCircle className="size-4 shrink-0" />
+              <span>Final synced .MP4 video ready!</span>
+            </div>
+            <a
+              href={renderedVideoUrl}
+              download={`${title.toLowerCase().replace(/[^a-z0-9]+/g, "-") || "storyflow"}.mp4`}
+              className="sv-btn-primary py-2 px-4 text-xs"
+            >
+              <IconDownload className="size-3.5" />
+              <span>Download .MP4</span>
+            </a>
+          </div>
+          <div className="flex justify-center bg-black rounded-lg overflow-hidden">
+            <video
+              controls
+              src={renderedVideoUrl}
+              className={`w-full ${
+                plan.aspect_ratio === "9:16" ? "max-h-[520px] max-w-[300px]" : "max-h-[420px]"
+              }`}
+            />
+          </div>
+        </div>
+      )}
+
+      {/* Animated GIF Shot Strip (live looping GIFs synced to exact timestamps) */}
+      <div className="grid grid-cols-2 md:grid-cols-3 gap-3">
+        {shots.map((shot) => {
+          const isCurrent = activeShot?.shot_number === shot.shot_number;
+          return (
+            <div
+              key={shot.shot_number}
+              className={`rounded-lg border overflow-hidden flex flex-col bg-sv-surface transition-colors ${
+                isCurrent ? "border-sv-accent ring-1 ring-sv-accent" : "border-sv-border"
+              }`}
+            >
+              <button
+                type="button"
+                onClick={() => {
+                  setCurrentTime(shot.start_sec);
+                  if (audioRef.current) audioRef.current.currentTime = shot.start_sec;
+                }}
+                className="relative aspect-video bg-black overflow-hidden cursor-pointer text-left"
+              >
+                {shot.clip_url ? (
+                  <video
+                    src={shot.clip_url}
+                    muted
+                    loop
+                    autoPlay
+                    playsInline
+                    className="w-full h-full object-cover"
+                  />
+                ) : shot.gif_url ? (
+                  <img
+                    src={shot.gif_url}
+                    alt={`Animated shot ${shot.shot_number}`}
+                    className="w-full h-full object-cover"
+                  />
+                ) : shot.keyframe_url ? (
+                  <img
+                    src={shot.keyframe_url}
+                    alt={`Keyframe ${shot.shot_number}`}
+                    className="w-full h-full object-cover opacity-55"
+                  />
+                ) : (
+                  <div className="w-full h-full flex items-center justify-center font-mono text-[11px] text-white/50">
+                    {shot.status || "Pending"}
+                  </div>
+                )}
+                <span className="absolute top-1.5 left-1.5 px-1.5 py-0.5 rounded bg-black/75 font-mono text-[9.5px] text-white tabular-nums">
+                  {shot.clip_url ? "MP4" : shot.gif_url ? "GIF" : (shot.status ?? "WAIT").toUpperCase()} #{String(shot.shot_number).padStart(2, "0")}
+                </span>
+                <span className="absolute bottom-1.5 right-1.5 px-1.5 py-0.5 rounded bg-black/75 font-mono text-[9px] text-white/90 tabular-nums">
+                  {fmtSec(shot.start_sec)}–{fmtSec(shot.end_sec)}
+                </span>
+              </button>
+              <div className="p-2.5 flex-1 flex flex-col justify-between gap-2">
+                <div>
+                  <p className="font-mono text-[9.5px] uppercase tracking-[0.06em] text-sv-accent">
+                    {shot.speaker}
+                  </p>
+                  <p className="text-[11.5px] text-sv-text-secondary line-clamp-2 mt-0.5">
+                    {shot.caption}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  disabled={regeneratingShot === shot.shot_number}
+                  onClick={() => onRegenerateShot(shot.shot_number)}
+                  className="sv-btn-secondary py-1 px-2.5 text-[11px] w-full justify-center"
+                >
+                  <IconSparkles className="size-3" />
+                  <span>
+                    {regeneratingShot === shot.shot_number
+                      ? "Submitting…"
+                      : shot.clip_url
+                        ? "Regenerate clip"
+                        : "Regenerate shot"}
+                  </span>
+                </button>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}

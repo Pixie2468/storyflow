@@ -223,6 +223,7 @@ async def create_story(
         enhanced_prompt=payload.enhanced_prompt.strip() if payload.enhanced_prompt else None,
         genre=payload.genre,
         format=payload.format,
+        media_mode=payload.media_mode,
         episode_count=payload.episode_count,
         duration_preset=payload.duration_preset.value if payload.duration_preset else None,
         target_duration_seconds=payload.target_duration_seconds,
@@ -307,14 +308,16 @@ async def update_story(
 ) -> Story:
     """Patch story brief fields while preserving format/episode invariants."""
     story = await get_story(db, story_id, owner_id=owner_id)
-    if story.status not in _BRIEF_EDITABLE_STATUSES:
-        raise InvalidStateTransitionError(
-            f"Cannot edit story brief while status is '{story.status.value}'."
-        )
-
     updates = payload.model_dump(exclude_unset=True)
     if not updates:
         return story
+
+    # Users may switch between Voice Story and Video Story at any stage.
+    only_media_mode = set(updates.keys()).issubset({"media_mode"})
+    if not only_media_mode and story.status not in _BRIEF_EDITABLE_STATUSES:
+        raise InvalidStateTransitionError(
+            f"Cannot edit story brief while status is '{story.status.value}'."
+        )
 
     next_format = updates.get("format", story.format)
     next_count = updates.get("episode_count", story.episode_count)

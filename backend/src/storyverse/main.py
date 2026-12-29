@@ -3,19 +3,23 @@
 from __future__ import annotations
 
 import logging
+import os
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
 
 import storyverse.db.models  # noqa: F401
 from storyverse.config import settings
 from storyverse.core.exceptions import register_exception_handlers
 from storyverse.core.logging import configure_logging
 from storyverse.db.session import create_tables, engine
+from storyverse.integrations.storage import resolve_local_media_dir
 from storyverse.modules.characters.router import router as characters_router
 from storyverse.modules.jobs.router import router as jobs_router
+from storyverse.modules.media.router import router as media_router
 from storyverse.modules.scripts.router import router as scripts_router
 from storyverse.modules.stories.router import router as stories_router
 
@@ -74,7 +78,26 @@ def create_app() -> FastAPI:
     app.include_router(stories_router, prefix=api_prefix)
     app.include_router(scripts_router, prefix=api_prefix)
     app.include_router(characters_router, prefix=api_prefix)
+    app.include_router(media_router, prefix=api_prefix)
     app.include_router(jobs_router, prefix=api_prefix)
+
+    # Serve locally generated media files during development (Vercel uses Supabase Storage).
+    # Wrap with explicit permissive CORS headers so HTML Canvas `crossOrigin="anonymous"`
+    # can draw local images & decode local audio without tainting the export stream.
+    if os.getenv("VERCEL") != "1":
+        media_dir = resolve_local_media_dir(settings)
+        media_dir.mkdir(parents=True, exist_ok=True)
+
+        class _CORSMediaStaticFiles(StaticFiles):
+            async def get_response(self, path: str, scope):  # type: ignore[override]
+                response = await super().get_response(path, scope)
+                response.headers["Access-Control-Allow-Origin"] = "*"
+                response.headers["Access-Control-Allow-Methods"] = "GET, HEAD, OPTIONS"
+                response.headers["Access-Control-Allow-Headers"] = "*"
+                response.headers["Cross-Origin-Resource-Policy"] = "cross-origin"
+                return response
+
+        app.mount("/media", _CORSMediaStaticFiles(directory=str(media_dir)), name="media")
 
     return app
 

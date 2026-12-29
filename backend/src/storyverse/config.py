@@ -25,6 +25,9 @@ class Settings(BaseSettings):
     # Application
     app_name: str = "StoryFlow API"
     app_version: str = "0.1.0"
+    app_env: str = Field(
+        default_factory=lambda: "production" if os.getenv("VERCEL") == "1" else "development"
+    )
     debug: bool = False
     api_v1_prefix: str = "/api/v1"
     log_level: str = "INFO"
@@ -49,6 +52,8 @@ class Settings(BaseSettings):
     # Supabase Auth (Google OAuth + Anonymous Guest JWT verification)
     supabase_url: str = ""
     supabase_jwt_secret: str = ""
+    supabase_service_role_key: str = ""
+    supabase_storage_bucket: str = "storyverse-media"
     auth_required: bool = True
     guest_max_stories: int = Field(default=2, ge=1)
     guest_max_jobs: int = Field(default=12, ge=1)
@@ -61,6 +66,47 @@ class Settings(BaseSettings):
     ai_temperature: float = Field(default=0.7, ge=0.0, le=2.0)
     ai_timeout_seconds: float = Field(default=90.0, gt=0.0)
     ai_max_retries: int = Field(default=2, ge=0, le=5)
+
+    # Image generation provider ("cloudflare" now, "gemini" later)
+    image_provider: str = "cloudflare"
+    cloudflare_account_id: str = ""
+    cloudflare_api_token: str = ""
+    cloudflare_image_model: str = "@cf/black-forest-labs/flux-1-schnell"
+    cloudflare_edit_model: str = "@cf/black-forest-labs/flux-2-klein-4b"
+    cloudflare_image_steps: int = Field(default=4, ge=1, le=8)
+    gemini_image_model: str = "imagen-3.0-generate-002"
+    image_timeout_seconds: float = Field(default=60.0, gt=0.0)
+
+    # Audio / TTS provider ("deepgram" now, "gemini" later)
+    audio_provider: str = "deepgram"
+    deepgram_api_key: str = ""
+    deepgram_tts_model: str = "aura-2-thalia-en"
+    gemini_audio_model: str = "gemini-2.5-flash-preview-tts"
+    audio_timeout_seconds: float = Field(default=60.0, gt=0.0)
+    audio_max_chars_per_chunk: int = Field(default=1800, ge=200, le=2000)
+
+    # Ambience & Sound Effects ("procedural" built-in now, "elevenlabs" or "gemini" later)
+    sfx_provider: str = "procedural"
+    sfx_enabled_default: bool = True
+    elevenlabs_api_key: str = ""
+    # Default ambience bed volume to 0.0 so filtered-noise "radio static" stays off
+    # until real recorded ambience (e.g. Freesound / ElevenLabs) is wired.
+    sfx_ambience_volume: float = Field(default=0.0, ge=0.0, le=0.6)
+    sfx_effect_volume: float = Field(default=0.65, ge=0.0, le=1.0)
+
+    # Video generation ("selfhost_gpu" local dev only; "gemini" Veo in production / Vercel)
+    video_provider: str = Field(
+        default_factory=lambda: "gemini" if os.getenv("VERCEL") == "1" else "selfhost_gpu"
+    )
+    gpu_worker_url: str = ""
+    gpu_worker_secret: str = ""
+    gpu_worker_model: str = "ltx-video"
+    gpu_worker_timeout_seconds: float = Field(default=30.0, gt=0.0)
+    gemini_video_model: str = "veo-2.0-generate-001"
+
+    # Media storage ("auto" -> Supabase when configured, else local disk in dev)
+    media_storage_provider: str = "auto"
+    media_public_base_url: str = ""
 
     # Local static directory
     static_dir: str = ""
@@ -154,6 +200,14 @@ class Settings(BaseSettings):
         if url.startswith("postgres://"):
             return url.replace("postgres://", "postgresql://", 1)
         return url
+
+    @property
+    def is_production(self) -> bool:
+        """Return True on Vercel or when APP_ENV is set to production/prod."""
+        return (
+            os.getenv("VERCEL") == "1"
+            or self.app_env.strip().lower() in {"prod", "production"}
+        )
 
     @property
     def resolved_llm_model(self) -> str:

@@ -19,6 +19,69 @@ ALTER TABLE IF EXISTS public.generation_jobs ADD COLUMN IF NOT EXISTS owner_emai
 CREATE INDEX IF NOT EXISTS ix_generation_jobs_owner_id ON public.generation_jobs (owner_id);
 CREATE INDEX IF NOT EXISTS ix_generation_jobs_owner_email ON public.generation_jobs (owner_email);
 
+-- Media generation columns (story thumbnail, full-story audio, per-episode audio)
+ALTER TABLE IF EXISTS public.stories ADD COLUMN IF NOT EXISTS thumbnail_url VARCHAR(1024);
+ALTER TABLE IF EXISTS public.stories ADD COLUMN IF NOT EXISTS thumbnail_prompt TEXT;
+ALTER TABLE IF EXISTS public.stories ADD COLUMN IF NOT EXISTS audio_url VARCHAR(1024);
+ALTER TABLE IF EXISTS public.stories ADD COLUMN IF NOT EXISTS audio_duration_seconds DOUBLE PRECISION;
+ALTER TABLE IF EXISTS public.stories ADD COLUMN IF NOT EXISTS audio_voice VARCHAR(128);
+ALTER TABLE IF EXISTS public.stories ADD COLUMN IF NOT EXISTS audio_timeline JSONB;
+ALTER TABLE IF EXISTS public.stories ADD COLUMN IF NOT EXISTS media_mode VARCHAR(16) NOT NULL DEFAULT 'voice';
+ALTER TABLE IF EXISTS public.stories ADD COLUMN IF NOT EXISTS comic_reel_plan JSONB;
+ALTER TABLE IF EXISTS public.stories ADD COLUMN IF NOT EXISTS video_reel_plan JSONB;
+ALTER TABLE IF EXISTS public.stories ADD COLUMN IF NOT EXISTS video_url VARCHAR(1024);
+
+ALTER TABLE IF EXISTS public.episodes ADD COLUMN IF NOT EXISTS audio_url VARCHAR(1024);
+ALTER TABLE IF EXISTS public.episodes ADD COLUMN IF NOT EXISTS audio_duration_seconds DOUBLE PRECISION;
+ALTER TABLE IF EXISTS public.episodes ADD COLUMN IF NOT EXISTS audio_timeline JSONB;
+
+-- Allow new media job types on existing generation_jobs tables created with a CHECK constraint.
+ALTER TABLE IF EXISTS public.generation_jobs DROP CONSTRAINT IF EXISTS jobtype;
+DO $$
+DECLARE
+  r RECORD;
+BEGIN
+  FOR r IN
+    SELECT conname
+    FROM pg_constraint c
+    JOIN pg_class t ON c.conrelid = t.oid
+    JOIN pg_namespace n ON n.oid = t.relnamespace
+    WHERE n.nspname = 'public'
+      AND t.relname = 'generation_jobs'
+      AND c.contype = 'c'
+      AND pg_get_constraintdef(c.oid) ILIKE '%job_type%'
+  LOOP
+    EXECUTE format('ALTER TABLE public.generation_jobs DROP CONSTRAINT %I', r.conname);
+  END LOOP;
+END $$;
+ALTER TABLE IF EXISTS public.generation_jobs
+  ADD CONSTRAINT ck_generation_jobs_job_type CHECK (
+    job_type IN (
+      'idea_generation',
+      'prompt_enhancement',
+      'outline_generation',
+      'script_generation',
+      'continuity_check',
+      'character_generation',
+      'thumbnail_generation',
+      'audio_generation',
+      'storyboard_generation',
+      'video_generation',
+      'script_export',
+      'social_upload'
+    )
+  );
+
+-- Supabase Storage bucket for generated images & audio (public read, backend service_role write)
+INSERT INTO storage.buckets (id, name, public)
+VALUES ('storyverse-media', 'storyverse-media', true)
+ON CONFLICT (id) DO NOTHING;
+
+DROP POLICY IF EXISTS "storyverse_media_public_read" ON storage.objects;
+CREATE POLICY "storyverse_media_public_read" ON storage.objects
+  FOR SELECT TO public
+  USING (bucket_id = 'storyverse-media');
+
 -- Enable Row Level Security on all 8 public tables.
 -- Data access in Story Flow goes through FastAPI (which verifies Supabase JWTs
 -- and connects via DATABASE_URL as the database owner role). These RLS policies

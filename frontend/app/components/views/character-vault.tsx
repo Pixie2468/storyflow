@@ -1,10 +1,11 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   IconArrowUpRight,
   IconPlus,
   IconShieldCheck,
+  IconSparkles,
   IconTrash,
   IconUpload,
 } from "~/components/icons";
@@ -15,6 +16,12 @@ import type {
   CharacterSource,
   StoryCharacter,
 } from "~/data/seed";
+import {
+  generateAllStoryCharacterImagesApi,
+  generateCharacterImageApi,
+  listVoicesApi,
+  type BackendVoiceOption,
+} from "~/utils/api";
 
 type FilterMode = "all" | "ai-generated" | "uploaded";
 
@@ -117,8 +124,10 @@ export default function CharacterVault() {
     activeProject,
     characters,
     upsertCharacter,
+    upsertCharacters,
     deleteCharacter,
     setActiveProjectId,
+    notify,
   } = useStoryVerse();
 
   const [filter, setFilter] = useState<FilterMode>("all");
@@ -127,6 +136,86 @@ export default function CharacterVault() {
   const [isNew, setIsNew] = useState(false);
   const [confirmDeleteChar, setConfirmDeleteChar] =
     useState<StoryCharacter | null>(null);
+  const [voices, setVoices] = useState<BackendVoiceOption[]>([]);
+  const [generatingPortrait, setGeneratingPortrait] = useState(false);
+  const [generatingAllPortraits, setGeneratingAllPortraits] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    listVoicesApi()
+      .then((list) => {
+        if (active) setVoices(list);
+      })
+      .catch(() => {
+        // Optional helper; silently ignore when backend is offline.
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const isSavedUuid = (id: string) =>
+    /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id);
+
+  const handleGenerateAllPortraits = async (overwrite = false) => {
+    if (!activeProject?.backendId) {
+      notify("Save a story first to generate portraits for its cast.", "info");
+      return;
+    }
+    setGeneratingAllPortraits(true);
+    try {
+      const result = await generateAllStoryCharacterImagesApi(
+        activeProject.backendId,
+        { sync_from_outline: true, overwrite },
+      );
+      upsertCharacters(result.characters);
+      if (result.failures.length > 0) {
+        notify(
+          `Generated ${result.generated_count} portrait(s); ${result.failures.length} failed.`,
+          "info",
+        );
+      } else {
+        notify(
+          `Generated ${result.generated_count} character portrait(s)${
+            result.skipped_count > 0 ? ` (${result.skipped_count} already ready)` : ""
+          }`,
+          "success",
+        );
+      }
+    } catch (err) {
+      notify(
+        err instanceof Error ? err.message : "Failed to generate portraits.",
+        "info",
+      );
+    } finally {
+      setGeneratingAllPortraits(false);
+    }
+  };
+
+  const handleGenerateSinglePortrait = async () => {
+    if (!editing || !isSavedUuid(editing.id)) {
+      notify("Save this character first, then generate its AI portrait.", "info");
+      return;
+    }
+    setGeneratingPortrait(true);
+    try {
+      const result = await generateCharacterImageApi(editing.id);
+      setEditing({
+        ...editing,
+        imageUrl: result.character.image_url ?? editing.imageUrl,
+        source: "ai-generated",
+      });
+      upsertCharacters([result.character]);
+      notify(`Generated AI portrait for ${editing.name}`, "success");
+    } catch (err) {
+      notify(
+        err instanceof Error ? err.message : "Failed to generate portrait.",
+        "info",
+      );
+    } finally {
+      setGeneratingPortrait(false);
+    }
+  };
 
   const scopedCharacters = useMemo(() => {
     return scopeProjectOnly && activeProject
@@ -243,6 +332,33 @@ export default function CharacterVault() {
               <dt className="sv-mono-label text-[10px] mt-1.5">Uploaded</dt>
             </div>
           </dl>
+
+          {activeProject?.backendId && (
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => void handleGenerateAllPortraits(false)}
+                disabled={generatingAllPortraits}
+                className="sv-btn-secondary px-4 py-2.5"
+              >
+                <IconSparkles className="size-4 text-sv-accent" />
+                <span>
+                  {generatingAllPortraits
+                    ? "Generating..."
+                    : "Generate missing"}
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleGenerateAllPortraits(true)}
+                disabled={generatingAllPortraits}
+                className="sv-btn-secondary px-4 py-2.5"
+                title="Regenerate every portrait for this story from scratch"
+              >
+                <span>Regenerate all</span>
+              </button>
+            </div>
+          )}
 
           <button
             type="button"
@@ -483,6 +599,35 @@ export default function CharacterVault() {
               />
             </div>
 
+            {voices.length > 0 && (
+              <div>
+                <label
+                  htmlFor="char-voice"
+                  className="sv-mono-label text-[10px] block mb-1.5"
+                >
+                  Character voice (Deepgram / TTS)
+                </label>
+                <select
+                  id="char-voice"
+                  value={editing.voiceId ?? ""}
+                  onChange={(e) =>
+                    setEditing({
+                      ...editing,
+                      voiceId: e.target.value || undefined,
+                    })
+                  }
+                  className="sv-input px-3 py-2 text-sm"
+                >
+                  <option value="">Auto-assign from cast pool</option>
+                  {voices.map((v) => (
+                    <option key={v.id} value={v.id}>
+                      {v.label} ({v.gender}) — {v.style}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+
             <div className="flex flex-wrap items-center justify-between gap-4 pt-1">
               <div>
                 <span className="sv-mono-label text-[10px] block mb-2">
@@ -508,16 +653,34 @@ export default function CharacterVault() {
                 </div>
               </div>
 
-              <label className="sv-btn-secondary py-2 px-3.5 text-xs">
-                <IconUpload className="size-3.5" />
-                <span>Upload PNG / JPG</span>
-                <input
-                  type="file"
-                  accept="image/png,image/jpeg,image/jpg"
-                  onChange={handleFileUpload}
-                  className="hidden"
-                />
-              </label>
+              <div className="flex flex-wrap items-center gap-2">
+                {!isNew && isSavedUuid(editing.id) && (
+                  <button
+                    type="button"
+                    onClick={handleGenerateSinglePortrait}
+                    disabled={generatingPortrait}
+                    className="sv-btn-accent py-2 px-3.5 text-xs"
+                  >
+                    <IconSparkles className="size-3.5" />
+                    <span>
+                      {generatingPortrait
+                        ? "Generating..."
+                        : "Generate AI portrait"}
+                    </span>
+                  </button>
+                )}
+
+                <label className="sv-btn-secondary py-2 px-3.5 text-xs">
+                  <IconUpload className="size-3.5" />
+                  <span>Upload PNG / JPG</span>
+                  <input
+                    type="file"
+                    accept="image/png,image/jpeg,image/jpg"
+                    onChange={handleFileUpload}
+                    className="hidden"
+                  />
+                </label>
+              </div>
             </div>
 
             {editing.imageUrl && (

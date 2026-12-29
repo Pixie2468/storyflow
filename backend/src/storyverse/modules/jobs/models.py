@@ -25,6 +25,8 @@ class JobType(StrEnum):
     SCRIPT_GENERATION = "script_generation"
     CONTINUITY_CHECK = "continuity_check"
     CHARACTER_GENERATION = "character_generation"
+    THUMBNAIL_GENERATION = "thumbnail_generation"
+    AUDIO_GENERATION = "audio_generation"
     STORYBOARD_GENERATION = "storyboard_generation"
     VIDEO_GENERATION = "video_generation"
     SCRIPT_EXPORT = "script_export"

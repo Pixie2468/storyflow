@@ -1,0 +1,10 @@
+# Prevent Vercel from uploading/bundling local dev assets, notebooks, and env files
+.env
+.env.*
+!.env.prod.example
+media/
+tests/
+../notebooks/
+__pycache__/
+*.pyc
+.venv/

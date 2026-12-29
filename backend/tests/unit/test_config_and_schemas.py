@@ -12,10 +12,11 @@ from sqlalchemy.orm import configure_mappers
 import storyverse.db.models  # noqa: F401
 from storyverse.config import Settings
 from storyverse.db.base import Base
-from storyverse.modules.stories.models import Genre, StoryFormat
+from storyverse.modules.stories.models import Genre, MediaMode, StoryFormat
 from storyverse.modules.stories.schemas import (
     DurationPreset,
     StoryCreate,
+    StoryUpdate,
     derive_story_title,
 )
 
@@ -108,8 +109,18 @@ class TestStorySchemas(unittest.TestCase):
             duration_preset="3-5 min",  # type: ignore[arg-type]
         )
         self.assertEqual(dto.genre, Genre.SCIFI)
+        self.assertEqual(dto.media_mode, MediaMode.VOICE)
         self.assertEqual(dto.duration_preset, DurationPreset.THREE_TO_FIVE)
         self.assertEqual(dto.target_duration_seconds, 240)
+
+        video_dto = StoryCreate(
+            user_prompt="A short video adventure.",
+            genre=Genre.FANTASY,
+            format=StoryFormat.SINGLE,
+            media_mode="VIDEO",  # type: ignore[arg-type]
+        )
+        self.assertEqual(video_dto.media_mode, MediaMode.VIDEO)
+        self.assertEqual(StoryUpdate(media_mode="voice").media_mode, MediaMode.VOICE)  # type: ignore[arg-type]
 
     def test_single_story_rejects_multiple_episodes(self) -> None:
         with self.assertRaises(ValidationError):

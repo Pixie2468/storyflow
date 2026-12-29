@@ -1,0 +1,285 @@
+"""Pydantic request/response schemas for media generation endpoints."""
+
+from __future__ import annotations
+
+import uuid
+from typing import Literal
+
+from pydantic import BaseModel, Field
+
+from storyverse.modules.characters.schemas import CharacterResponse
+
+
+class VoiceOptionResponse(BaseModel):
+    id: str
+    label: str
+    gender: str
+    style: str
+    provider: str
+    language: str = "en"
+
+
+class MediaConfigResponse(BaseModel):
+    image_provider: str
+    image_model: str
+    image_configured: bool
+    audio_provider: str
+    audio_default_voice: str
+    audio_configured: bool
+    storage_provider: str
+    storage_configured: bool
+    video_provider: str | None = None
+    video_enabled: bool = False
+
+
+class ThumbnailGenerateRequest(BaseModel):
+    prompt: str | None = Field(default=None, max_length=2000)
+    style: str = Field(default="3d_animation", max_length=64)
+    steps: int | None = Field(default=None, ge=1, le=8)
+
+
+class ThumbnailGenerateResponse(BaseModel):
+    job_id: uuid.UUID
+    story_id: uuid.UUID
+    thumbnail_url: str
+    prompt: str
+    provider: str
+    model: str
+
+
+class CharacterImageGenerateRequest(BaseModel):
+    prompt: str | None = Field(default=None, max_length=2000)
+    style: str = Field(default="3d_animation", max_length=64)
+    steps: int | None = Field(default=None, ge=1, le=8)
+
+
+class CharacterImageGenerateResponse(BaseModel):
+    job_id: uuid.UUID
+    character: CharacterResponse
+    prompt: str
+    provider: str
+    model: str
+
+
+class StoryCharactersImagesGenerateRequest(BaseModel):
+    style: str = Field(default="3d_animation", max_length=64)
+    sync_from_outline: bool = True
+    overwrite: bool = False
+    steps: int | None = Field(default=None, ge=1, le=8)
+
+
+class CharacterImageFailure(BaseModel):
+    character_id: uuid.UUID
+    name: str
+    error: str
+
+
+class StoryCharactersImagesGenerateResponse(BaseModel):
+    story_id: uuid.UUID
+    generated_count: int
+    skipped_count: int
+    characters: list[CharacterResponse]
+    failures: list[CharacterImageFailure] = Field(default_factory=list)
+    provider: str
+    model: str
+
+
+class StoryAudioGenerateRequest(BaseModel):
+    voice: str | None = Field(default=None, max_length=128)
+    mode: Literal["multi_voice", "narrator"] = "multi_voice"
+    include_sfx: bool = True
+
+
+class StoryAudioGenerateResponse(BaseModel):
+    job_id: uuid.UUID
+    story_id: uuid.UUID
+    audio_url: str
+    duration_seconds: float
+    voice: str
+    mode: Literal["multi_voice", "narrator"]
+    character_count: int
+    chunk_count: int
+    provider: str
+    model: str
+    sfx_provider: str | None = None
+    sfx_count: int = 0
+    ambience_beds: list[str] = Field(default_factory=list)
+
+
+class EpisodeAudioGenerateRequest(BaseModel):
+    voice: str | None = Field(default=None, max_length=128)
+    mode: Literal["multi_voice", "narrator"] = "multi_voice"
+    include_sfx: bool = True
+
+
+class EpisodeAudioGenerateResponse(BaseModel):
+    job_id: uuid.UUID
+    story_id: uuid.UUID
+    episode_id: uuid.UUID
+    episode_number: int
+    audio_url: str
+    duration_seconds: float
+    voice: str
+    mode: Literal["multi_voice", "narrator"]
+    character_count: int
+    chunk_count: int
+    provider: str
+    model: str
+    sfx_provider: str | None = None
+    sfx_count: int = 0
+    ambience_beds: list[str] = Field(default_factory=list)
+
+
+class SFXCueItemResponse(BaseModel):
+    sfx_type: str
+    prompt: str
+    anchor: str
+    duration_seconds: float
+
+
+class SceneSoundCueResponse(BaseModel):
+    scene_number: int
+    ambience: str
+    cues: list[SFXCueItemResponse] = Field(default_factory=list)
+
+
+class EpisodeSoundCueResponse(BaseModel):
+    episode_number: int
+    scenes: list[SceneSoundCueResponse] = Field(default_factory=list)
+
+
+class ComicReelPanelResponse(BaseModel):
+    panel_number: int
+    scene_number: int = 1
+    image_prompt: str
+    image_url: str | None = None
+    caption: str
+    speaker: str = "NARRATOR"
+    stamp_text: str | None = None
+    effect: Literal["stamp_slam", "dust_puff", "sparkles", "shake", "dizzy", "pan_zoom"] = "pan_zoom"
+    camera: Literal["zoom_in", "zoom_out", "pan_left", "pan_right"] = "zoom_in"
+    weight: float = 1.0
+    duration_seconds: float = 4.0
+
+
+class ComicReelPlanResponse(BaseModel):
+    story_id: uuid.UUID
+    hook_banner: str
+    punchline_banner: str
+    visual_style: Literal["comic_explainer", "2d_animation", "3d_animation", "real_person"] = "comic_explainer"
+    layout: Literal["split_2panel", "single"] = "split_2panel"
+    total_duration_seconds: float = 16.0
+    panels: list[ComicReelPanelResponse] = Field(default_factory=list)
+    provider: str = "cloudflare"
+    model: str = ""
+    failures: list[str] = Field(default_factory=list)
+
+
+class ComicReelGenerateRequest(BaseModel):
+    panel_count: int = Field(default=4, ge=2, le=8)
+    visual_style: Literal["comic_explainer", "2d_animation", "3d_animation", "real_person"] = "comic_explainer"
+    layout: Literal["split_2panel", "single"] = "split_2panel"
+    hook_banner: str | None = Field(default=None, max_length=90)
+    steps: int | None = Field(default=None, ge=1, le=8)
+
+
+class ComicReelPanelRegenerateRequest(BaseModel):
+    prompt: str | None = Field(default=None, max_length=1200)
+    steps: int | None = Field(default=None, ge=1, le=8)
+
+
+class AudioTimelineBeatResponse(BaseModel):
+    beat_index: int
+    episode_number: int = 1
+    scene_number: int = 1
+    anchor: str = "opening"
+    speaker: str = "NARRATOR"
+    text: str
+    start_sec: float
+    end_sec: float
+    duration_sec: float
+
+
+class VideoReelShotResponse(BaseModel):
+    shot_number: int
+    episode_number: int = 1
+    scene_number: int = 1
+    start_sec: float
+    end_sec: float
+    duration_sec: float
+    speaker: str = "NARRATOR"
+    caption: str
+    beat_indices: list[int] = Field(default_factory=list)
+    gif_url: str | None = None
+    clip_url: str | None = None
+    keyframe_url: str | None = None
+    external_job_id: str | None = None
+    status: Literal["pending", "queued", "running", "completed", "failed"] = "pending"
+    error: str | None = None
+    base_prompt: str = ""
+    pose_edits: list[str] = Field(default_factory=list)
+
+
+class VideoReelPlanResponse(BaseModel):
+    story_id: uuid.UUID
+    aspect_ratio: Literal["9:16", "16:9", "1:1"] = "9:16"
+    visual_style: Literal["2d_anime", "2d_cartoon", "3d_animation", "real_person"] = "2d_anime"
+    poses_per_shot: int = 2
+    target_shot_seconds: float = 4.5
+    episode_number: int | None = None
+    capped_to_free_limit: bool = False
+    exact_sync: bool = True
+    total_duration_seconds: float = 0.0
+    shots: list[VideoReelShotResponse] = Field(default_factory=list)
+    timeline: list[AudioTimelineBeatResponse] = Field(default_factory=list)
+    video_url: str | None = None
+    provider: str = "cloudflare"
+    model: str = ""
+    failures: list[str] = Field(default_factory=list)
+
+
+class VideoReelGenerateRequest(BaseModel):
+    aspect_ratio: Literal["9:16", "16:9", "1:1"] = "9:16"
+    visual_style: Literal["2d_anime", "2d_cartoon", "3d_animation", "real_person"] = "2d_anime"
+    target_shot_seconds: float = Field(default=4.5, ge=2.5, le=8.0)
+    max_shots: int = Field(default=45, ge=2, le=45)
+    poses_per_shot: int = Field(default=2, ge=2, le=3)
+    episode_number: int | None = Field(default=None, ge=1)
+
+
+class VideoReelShotRegenerateRequest(BaseModel):
+    base_prompt: str | None = Field(default=None, max_length=1200)
+    poses_per_shot: int = Field(default=2, ge=2, le=3)
+
+
+class VideoRenderRequest(BaseModel):
+    aspect_ratio: Literal["9:16", "16:9", "1:1"] | None = None
+    include_subtitles: bool = True
+
+
+class VideoRenderResponse(BaseModel):
+    job_id: uuid.UUID
+    story_id: uuid.UUID
+    video_url: str
+    duration_seconds: float
+    aspect_ratio: Literal["9:16", "16:9", "1:1"]
+    shot_count: int
+
+
+class GPUWorkerStatusResponse(BaseModel):
+    configured: bool
+    online: bool
+    provider: str
+    model: str
+    gpu_name: str | None = None
+    queue_size: int = 0
+    error: str | None = None
+
+
+class AIVideoSubmitRequest(BaseModel):
+    aspect_ratio: Literal["9:16", "16:9", "1:1"] = "16:9"
+    visual_style: Literal["2d_anime", "2d_cartoon", "3d_animation", "real_person"] = "3d_animation"
+    target_shot_seconds: float = Field(default=5.0, ge=3.0, le=6.0)
+    max_shots: int = Field(default=36, ge=1, le=45)
+    episode_number: int | None = Field(default=None, ge=1)
+    use_keyframe_i2v: bool = True
