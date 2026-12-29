@@ -321,6 +321,55 @@ class TestVideoProviders(unittest.IsolatedAsyncioTestCase):
         assert matched_caption is not None
         self.assertEqual(matched_caption.name, "Lulu")
 
+    async def test_agnes_wait_over_5min_or_error_switches_entire_story_to_kaggle(self) -> None:
+        from datetime import UTC, datetime, timedelta
+        from storyverse.modules.media import service as media_service
+        from storyverse.modules.stories.models import Genre, Story, StoryFormat
+
+        old_started = (datetime.now(UTC) - timedelta(seconds=360)).isoformat()
+        story = Story(
+            title="Test",
+            genre=Genre.FANTASY,
+            format=StoryFormat.SINGLE,
+            episode_count=1,
+            target_duration_seconds=30,
+            video_reel_plan={
+                "locked_provider": "agnes",
+                "locked_model": "agnes-video-2.5-flash",
+                "provider": "agnes",
+                "agnes_queue_started_at": old_started,
+                "shots": [
+                    {"shot_number": 1, "status": "queued", "external_job_id": "v1", "clip_url": None},
+                    {"shot_number": 2, "status": "pending", "external_job_id": None, "clip_url": None},
+                ],
+            },
+        )
+        db = AsyncMock()
+        storage = AsyncMock()
+        agnes_prov = MagicMock()
+
+        with (
+            patch.object(media_service, "is_kaggle_auto_start_configured", return_value=True),
+            patch.object(media_service, "_is_headless_worker_recent", return_value=False),
+            patch.object(media_service, "trigger_kaggle_kernel", new=AsyncMock(return_value=(True, "v2"))) as mock_trigger,
+        ):
+            new_plan, changed, errs = await media_service._advance_agnes_plan(
+                db,
+                story=story,
+                storage=storage,
+                agnes_prov=agnes_prov,
+            )
+
+        self.assertTrue(changed)
+        self.assertEqual(new_plan["locked_provider"], "selfhost_gpu")
+        self.assertEqual(new_plan["locked_model"], "ltx-video")
+        self.assertTrue(new_plan["headless_kaggle"])
+        self.assertTrue(new_plan["auto_started_kaggle"])
+        self.assertTrue(all(s["status"] == "pending" and s["external_job_id"] is None for s in new_plan["shots"]))
+        self.assertIn("exceeded 5 min", new_plan["agnes_fallback_reason"])
+        self.assertTrue(errs)
+        mock_trigger.assert_awaited_once()
+
 
 if __name__ == "__main__":
     unittest.main()

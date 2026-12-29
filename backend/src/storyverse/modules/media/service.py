@@ -1956,6 +1956,80 @@ async def _maybe_auto_render_mp4(
         logger.warning("Auto-render MP4 skipped for story %s: %s", story.id, exc)
 
 
+def _is_agnes_long_wait_error(exc: Exception) -> bool:
+    """Return True when an Agnes error explicitly signals a queue wait > max wait (5 min)."""
+    details = getattr(exc, "details", None)
+    if isinstance(details, dict):
+        raw_ra = details.get("retry_after")
+        if raw_ra:
+            try:
+                if float(raw_ra) > settings.agnes_max_queue_wait_seconds:
+                    return True
+            except (TypeError, ValueError):
+                pass
+        code = details.get("status_code")
+        if code in {402, 403, 429, 503}:
+            return True
+    msg = str(exc).lower()
+    return any(
+        tok in msg
+        for tok in ("queue", "wait", "too many", "rate limit", "quota", "overloaded", "unavailable", "30", "40", "60 min")
+    )
+
+
+async def _switch_story_to_kaggle(
+    db: AsyncSession,
+    *,
+    story: Story,
+    plan: dict[str, Any],
+    reason: str,
+) -> dict[str, Any]:
+    """Switch an ENTIRE unstarted story (0 finished clips) from Agnes -> headless Kaggle LTX-Video.
+
+    Preserves 100% single-model art style across every clip of the episode.
+    """
+    shots = [
+        {
+            **dict(s),
+            "status": "pending",
+            "external_job_id": None,
+            "retry_count": 0,
+            "error": None,
+            "clip_url": None,
+            "provider": "selfhost_gpu",
+        }
+        for s in (plan.get("shots") or [])
+    ]
+    auto_started = False
+    trigger_msg = ""
+    if not _is_headless_worker_recent() and is_kaggle_auto_start_configured(settings):
+        auto_started, trigger_msg = await trigger_kaggle_kernel(settings)
+    kaggle_note = (
+        f"Started headless Kaggle LTX-Video worker ({trigger_msg})."
+        if auto_started
+        else f"Queued for Kaggle LTX-Video worker{f' ({trigger_msg})' if trigger_msg else ''}."
+    )
+    new_plan: dict[str, Any] = {
+        **plan,
+        "shots": shots,
+        "provider": "selfhost_gpu",
+        "model": settings.gpu_worker_model,
+        "locked_provider": "selfhost_gpu",
+        "locked_model": settings.gpu_worker_model,
+        "headless_kaggle": True,
+        "auto_started_kaggle": auto_started,
+        "kaggle_last_triggered_at": datetime.now(UTC).isoformat() if auto_started else plan.get("kaggle_last_triggered_at"),
+        "next_submit_at": None,
+        "agnes_fallback_reason": reason[:400],
+        "pipeline_status": "running",
+        "status_message": f"Switched entire story to Kaggle {settings.gpu_worker_model} ({reason[:180]}). {kaggle_note}",
+    }
+    story.video_reel_plan = new_plan
+    await db.flush()
+    logger.warning("Story %s switched Agnes -> Kaggle LTX-Video: %s", story.id, reason[:250])
+    return new_plan
+
+
 async def submit_ai_video_shots(
     db: AsyncSession,
     *,
@@ -2077,9 +2151,12 @@ async def submit_ai_video_shots(
     auto_started_kaggle = False
     next_submit_at: str | None = None
     kaggle_last_triggered_at: str | None = None
+    agnes_queue_started_at: str | None = None
+    agnes_fallback_reason: str | None = None
 
     if locked_provider == "agnes":
         agnes_prov = AgnesVideoProvider(settings)
+        agnes_queue_started_at = datetime.now(UTC).isoformat()
         # Submit ONLY shot #1 right away to respect Agnes free-tier ~1 req/min pacing!
         first = shots[0]
         motion_hint = (first.get("pose_edits") or [""])[0]
@@ -2102,10 +2179,31 @@ async def submit_ai_video_shots(
                 datetime.now(UTC) + timedelta(seconds=settings.agnes_min_interval_seconds)
             ).isoformat()
         except Exception as exc:
-            first["status"] = "pending"
-            first["error"] = str(exc)[:300]
-            next_submit_at = (datetime.now(UTC) + timedelta(seconds=60)).isoformat()
-            failures.append(f"Shot 1 deferred (will retry on Agnes): {exc}")
+            err_text = str(exc)[:300]
+            can_fallback_kaggle = is_kaggle_auto_start_configured(settings) or _is_headless_worker_recent()
+            if can_fallback_kaggle and (_is_agnes_long_wait_error(exc) or True):
+                # Switch ENTIRE story before shot #1 completes so art style stays 100% consistent!
+                locked_provider = "selfhost_gpu"
+                locked_model = settings.gpu_worker_model
+                use_headless_kaggle = True
+                agnes_queue_started_at = None
+                agnes_fallback_reason = err_text
+                for s in shots:
+                    s["status"] = "pending"
+                    s["external_job_id"] = None
+                    s["provider"] = "selfhost_gpu"
+                    s["error"] = None
+                if not _is_headless_worker_recent() and is_kaggle_auto_start_configured(settings):
+                    auto_started_kaggle, msg = await trigger_kaggle_kernel(settings)
+                    kaggle_last_triggered_at = datetime.now(UTC).isoformat()
+                    failures.append(f"Agnes failed ({err_text}) — switched entire story to Kaggle LTX-Video ({msg}).")
+                else:
+                    failures.append(f"Agnes failed ({err_text}) — switched entire story to Kaggle LTX-Video.")
+            else:
+                first["status"] = "pending"
+                first["error"] = err_text
+                next_submit_at = (datetime.now(UTC) + timedelta(seconds=60)).isoformat()
+                failures.append(f"Shot 1 deferred (will retry on Agnes): {exc}")
     elif use_headless_kaggle:
         # Outbound polling mode: shots stay `pending`; trigger Kaggle headless kernel if idle.
         if not _is_headless_worker_recent() and is_kaggle_auto_start_configured(settings):
@@ -2194,6 +2292,8 @@ async def submit_ai_video_shots(
         "auto_started_kaggle": auto_started_kaggle,
         "kaggle_last_triggered_at": kaggle_last_triggered_at,
         "next_submit_at": next_submit_at,
+        "agnes_queue_started_at": agnes_queue_started_at,
+        "agnes_fallback_reason": agnes_fallback_reason,
         "reference_image_urls": list(ref_urls),
         "reference_cast_prefix": ref_prefix,
     }
@@ -2229,6 +2329,28 @@ async def _advance_agnes_plan(
     failures: list[str] = []
     changed = False
 
+    # 0. Fail-safe: if Agnes has completed 0 clips and waited > 5 min (default 300s),
+    # switch the ENTIRE story cleanly to headless Kaggle LTX-Video (keeps 100% consistent style!).
+    now = datetime.now(UTC)
+    done_count = sum(1 for s in shots if s.get("clip_url") or s.get("gif_url"))
+    can_fallback_kaggle = is_kaggle_auto_start_configured(settings) or _is_headless_worker_recent()
+    queue_started_raw = plan.get("agnes_queue_started_at")
+    if done_count == 0 and can_fallback_kaggle and isinstance(queue_started_raw, str) and queue_started_raw:
+        try:
+            started_dt = datetime.fromisoformat(queue_started_raw)
+            if started_dt.tzinfo is None:
+                started_dt = started_dt.replace(tzinfo=UTC)
+            waited_sec = (now - started_dt).total_seconds()
+            if waited_sec >= settings.agnes_max_queue_wait_seconds:
+                last_err = next((str(s.get("error")) for s in shots if s.get("error")), "")
+                reason = f"Agnes queue wait exceeded {int(settings.agnes_max_queue_wait_seconds // 60)} min ({int(waited_sec)}s elapsed)"
+                if last_err:
+                    reason += f" — {last_err}"
+                new_plan = await _switch_story_to_kaggle(db, story=story, plan=plan, reason=reason)
+                return new_plan, True, [reason]
+        except ValueError:
+            pass
+
     # 1. Poll every in-flight Agnes clip
     for shot in shots:
         ext_id = shot.get("external_job_id")
@@ -2246,28 +2368,37 @@ async def _advance_agnes_plan(
                 shot["status"] = "completed"
                 shot["output_url"] = st.output_url
                 shot["error"] = None
+                done_count += 1
                 changed = True
             elif st.status == "failed":
+                err_msg = st.error or "Agnes generation failed."
+                if done_count == 0 and can_fallback_kaggle:
+                    new_plan = await _switch_story_to_kaggle(
+                        db,
+                        story=story,
+                        plan=plan,
+                        reason=f"Agnes error on shot {shot['shot_number']}: {err_msg}",
+                    )
+                    return new_plan, True, [f"Switched entire story to Kaggle LTX-Video: {err_msg}"]
                 retries = int(shot.get("retry_count") or 0)
                 if retries < _MAX_CLIP_RETRIES:
                     shot["retry_count"] = retries + 1
                     shot["external_job_id"] = None
                     shot["status"] = "pending"
-                    shot["error"] = f"Retrying ({retries + 1}/{_MAX_CLIP_RETRIES}): {st.error or 'transient error'}"
+                    shot["error"] = f"Retrying ({retries + 1}/{_MAX_CLIP_RETRIES}): {err_msg}"
                 else:
                     shot["status"] = "failed"
-                    shot["error"] = st.error or "Agnes generation failed."
+                    shot["error"] = err_msg
                     failures.append(f"Shot {shot['shot_number']}: {shot['error']}")
                 changed = True
             elif st.status != shot.get("status"):
                 shot["status"] = st.status
                 changed = True
         except Exception as exc:
-            # Never fail an Agnes clip on a transient poll timeout during a 60+ min queue!
+            # Never fail an Agnes clip on a transient poll timeout during a queue wait.
             failures.append(f"Shot {shot['shot_number']} poll notice: {exc}")
 
     # 2. Submit at most ONE next pending shot when pacing window has elapsed
-    now = datetime.now(UTC)
     next_submit_raw = plan.get("next_submit_at")
     can_submit = True
     if isinstance(next_submit_raw, str) and next_submit_raw:

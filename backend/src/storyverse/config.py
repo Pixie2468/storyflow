@@ -105,6 +105,7 @@ class Settings(BaseSettings):
     agnes_base_url: str = "https://apihub.agnes-ai.com/v1"
     agnes_video_model: str = "agnes-video-2.5-flash"
     agnes_min_interval_seconds: int = Field(default=62, ge=0, le=600)
+    agnes_max_queue_wait_seconds: int = Field(default=300, ge=30, le=7200)
     agnes_timeout_seconds: float = Field(default=45.0, gt=0.0)
     # Kaggle headless auto-starter (uses Kaggle REST API — works on Vercel too)
     kaggle_username: str = ""
