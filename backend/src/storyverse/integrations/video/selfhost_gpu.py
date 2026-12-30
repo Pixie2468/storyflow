@@ -36,7 +36,7 @@ class SelfHostGPUVideoProvider(VideoProvider):
     def __init__(self, app_settings: Settings = settings) -> None:
         self._base_url = app_settings.gpu_worker_url.strip().rstrip("/")
         self._secret = app_settings.gpu_worker_secret.strip()
-        self._model = app_settings.gpu_worker_model.strip() or "wan-1.3b"
+        self._model = app_settings.gpu_worker_model.strip() or "wan-1.3b-causvid"
         self._timeout = app_settings.gpu_worker_timeout_seconds
 
     @property

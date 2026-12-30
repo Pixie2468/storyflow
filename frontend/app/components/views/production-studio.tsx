@@ -1660,7 +1660,7 @@ function ProductionStudioInner({
                             {gpuStatus?.agnes_configured &&
                             preferredProvider !== "zsky" &&
                             preferredProvider !== "selfhost_gpu"
-                              ? `Race: Agnes${gpuStatus?.zsky_configured ? " + ZSky" : ""}${gpuStatus?.kaggle_configured || gpuStatus?.kaggle_headless_online ? " + Wan 1.3B" : ""}`
+                              ? `Race: Agnes${gpuStatus?.zsky_configured ? " + ZSky" : ""}${gpuStatus?.kaggle_configured || gpuStatus?.kaggle_headless_online ? " + Wan 1.3B CausVid" : ""}`
                               : gpuStatus?.zsky_configured && preferredProvider !== "selfhost_gpu"
                                 ? `ZSky AI · Ready (5s 720p + audio)`
                                 : gpuStatus?.kaggle_headless_online
@@ -1706,10 +1706,10 @@ function ProductionStudioInner({
                             }
                             className="sv-input px-2.5 py-1 text-[11px] bg-sv-surface"
                           >
-                            <option value="auto">Auto race (Agnes + ZSky + Kaggle/Colab Wan 1.3B)</option>
+                            <option value="auto">Auto race (Agnes + ZSky + Wan 1.3B CausVid)</option>
                             <option value="agnes">Agnes AI (720p · 12s · async)</option>
                             <option value="zsky">ZSky AI (720p · 5s · synced audio)</option>
-                            <option value="selfhost_gpu">Kaggle / Colab Wan 1.3B</option>
+                            <option value="selfhost_gpu">Kaggle / Colab Wan 1.3B CausVid (fast 8-step)</option>
                             <option value="flux_motion">FLUX Motion Clips ($0 instant)</option>
                           </select>
                         </div>
@@ -1739,13 +1739,13 @@ function ProductionStudioInner({
                           <strong>Story-Locked Free Video (2–5 min max):</strong> Locks{" "}
                           <strong>ONE model</strong> for all ~{estShots} clips so art style never changes mid-story.{" "}
                           {preferredProvider === "auto"
-                            ? "Races Agnes, ZSky, and Kaggle/Colab Wan 1.3B on each shot — first finished wins and cancels the rest (Kaggle & Colab share one queue)."
+                            ? "Races Agnes, ZSky, and Kaggle/Colab Wan 1.3B CausVid (8-step, mobile vertical) on each shot — first finished wins and cancels the rest."
                             : isAgnesActive
                               ? "Agnes only — free queue can wait longer."
                               : preferredProvider === "zsky"
                                 ? "ZSky AI generates 5s 720p clips with synced audio."
                                 : isLocalDevEnv
-                                  ? "Kaggle/Colab Wan 1.3B shares one queue across notebooks."
+                                  ? "Kaggle/Colab Wan 1.3B CausVid shares one queue across notebooks."
                                   : "Runs completely in the background and auto-stitches your .MP4 when finished."}
                         </p>
                         <div className="flex flex-wrap items-center gap-2 shrink-0">

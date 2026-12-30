@@ -302,9 +302,9 @@ class GPUWorkerStatusResponse(BaseModel):
 
 
 class AIVideoSubmitRequest(BaseModel):
-    aspect_ratio: Literal["9:16", "16:9", "1:1"] = "16:9"
+    aspect_ratio: Literal["9:16", "16:9", "1:1"] = "9:16"
     visual_style: Literal["2d_anime", "2d_cartoon", "3d_animation", "real_person"] = "2d_cartoon"
-    target_shot_seconds: float = Field(default=5.0, ge=3.0, le=12.0)
+    target_shot_seconds: float = Field(default=4.0, ge=3.0, le=12.0)
     max_shots: int = Field(default=60, ge=1, le=60)
     episode_number: int | None = Field(default=None, ge=1)
     use_keyframe_i2v: bool = True
@@ -316,14 +316,14 @@ class WorkerClaimedJob(BaseModel):
     shot_number: int
     prompt: str
     negative_prompt: str = (
-        "worst quality, blurry, jittery, distorted, static image, watermark, text, subtitles, logo"
+        "worst quality, inconsistent motion, blurry, jittery, distorted, static image, watermark, text, subtitles, logo"
     )
-    width: int = 704
-    height: int = 480
-    duration_seconds: float = 4.5
+    width: int = 384
+    height: int = 672
+    duration_seconds: float = 4.0
     fps: int = 16
     keyframe_url: str | None = None
-    model: str = "wan-1.3b"
+    model: str = "wan-1.3b-causvid"
 
 
 class WorkerStitchClip(BaseModel):

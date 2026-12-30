@@ -127,7 +127,7 @@ class Settings(BaseSettings):
     kaggle_start_cooldown_seconds: int = Field(default=300, ge=30, le=3600)
     gpu_worker_url: str = ""
     gpu_worker_secret: str = ""
-    gpu_worker_model: str = "wan-1.3b"
+    gpu_worker_model: str = "wan-1.3b-causvid"
     gpu_worker_timeout_seconds: float = Field(default=30.0, gt=0.0)
     gemini_video_model: str = "veo-2.0-generate-001"
 

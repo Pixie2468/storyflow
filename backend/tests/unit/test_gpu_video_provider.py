@@ -364,7 +364,7 @@ class TestVideoProviders(unittest.IsolatedAsyncioTestCase):
 
         self.assertTrue(changed)
         self.assertEqual(new_plan["locked_provider"], "selfhost_gpu")
-        self.assertEqual(new_plan["locked_model"], "wan-1.3b")
+        self.assertEqual(new_plan["locked_model"], "wan-1.3b-causvid")
         self.assertTrue(new_plan["headless_kaggle"])
         self.assertTrue(new_plan["auto_started_kaggle"])
         self.assertTrue(all(s["status"] == "pending" and s["external_job_id"] is None for s in new_plan["shots"]))

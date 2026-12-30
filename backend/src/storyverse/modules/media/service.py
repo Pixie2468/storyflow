@@ -1787,12 +1787,12 @@ async def get_gpu_worker_status(
 
 
 def _clip_dims(aspect_ratio: str) -> tuple[int, int]:
-    """Return T4-friendly dimensions divisible by 32 for LTX-Video & Wan2.1."""
+    """Return fast mobile-friendly dimensions divisible by 16 for Wan2.1-1.3B CausVid."""
     if aspect_ratio == "9:16":
-        return 480, 704
+        return 384, 672
     if aspect_ratio == "1:1":
-        return 512, 512
-    return 704, 480
+        return 480, 480
+    return 672, 384
 
 
 def _compute_pipeline_state(plan: dict[str, Any]) -> tuple[str, str, bool]:
