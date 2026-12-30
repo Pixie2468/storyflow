@@ -164,6 +164,12 @@ class ComicReelPanelResponse(BaseModel):
     caption: str
     speaker: str = "NARRATOR"
     stamp_text: str | None = None
+    stamp_tone: Literal["red", "gold", "green"] | None = None
+    archetype: str | None = None
+    speech_bubble: str | None = None
+    metric_text: str | None = None
+    theme: Literal["warm", "cool"] | None = None
+    prop: Literal["boomerang", "prism", "scroll", "key"] | None = None
     effect: Literal["stamp_slam", "dust_puff", "sparkles", "shake", "dizzy", "pan_zoom"] = "pan_zoom"
     camera: Literal["zoom_in", "zoom_out", "pan_left", "pan_right"] = "zoom_in"
     weight: float = 1.0

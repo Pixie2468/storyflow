@@ -64,6 +64,12 @@ class TestComicReel(unittest.IsolatedAsyncioTestCase):
             self.assertIn("NO text", p["image_prompt"])
             self.assertTrue(p["image_prompt"])
             self.assertGreater(p["duration_seconds"], 0)
+            self.assertIn(p["theme"], {"warm", "cool"})
+            self.assertIn(p["stamp_tone"], {"red", "gold", "green"})
+            self.assertTrue(p["archetype"])
+            self.assertIn(p["prop"], {"boomerang", "prism", "scroll", "key"})
+        self.assertEqual(plan["panels"][0]["archetype"], "setup")
+        self.assertEqual(plan["panels"][-1]["archetype"], "payoff")
 
     def test_apply_panel_timings_without_audio_estimates_from_caption(self) -> None:
         plan = {

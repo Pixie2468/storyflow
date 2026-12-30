@@ -28,6 +28,106 @@ ComicVisualStyle = Literal[
 ]
 ComicEffect = Literal["stamp_slam", "dust_puff", "sparkles", "shake", "dizzy", "pan_zoom"]
 ComicCamera = Literal["zoom_in", "zoom_out", "pan_left", "pan_right"]
+ComicArchetype = Literal[
+    "setup",
+    "walkout",
+    "reaction_split",
+    "mistake",
+    "doorway_sendoff",
+    "brain_idea",
+    "stopwatch_return",
+    "running_discount",
+    "cash_stamp",
+    "shop_counter",
+    "calendar_loss",
+    "cash_box_leak",
+    "product_macro",
+    "shop_compare",
+    "clever",
+    "payoff",
+]
+ComicStampTone = Literal["red", "gold", "green"]
+ComicTheme = Literal["warm", "cool"]
+ComicProp = Literal["boomerang", "prism", "scroll", "key"]
+
+_ARCHETYPE_ROTATION: tuple[ComicArchetype, ...] = (
+    "walkout",
+    "reaction_split",
+    "mistake",
+    "doorway_sendoff",
+    "brain_idea",
+    "product_macro",
+    "shop_compare",
+    "stopwatch_return",
+    "running_discount",
+    "cash_stamp",
+    "shop_counter",
+    "calendar_loss",
+    "cash_box_leak",
+    "clever",
+)
+
+_COOL_ARCHETYPES: frozenset[str] = frozenset(
+    {
+        "doorway_sendoff",
+        "brain_idea",
+        "stopwatch_return",
+        "running_discount",
+        "cash_stamp",
+        "shop_counter",
+        "product_macro",
+        "shop_compare",
+        "clever",
+        "payoff",
+    }
+)
+
+
+def _infer_archetype(text: str, index: int, total: int) -> ComicArchetype:
+    """Pick a visual-metaphor archetype matching the beat's narrative intent."""
+    if index == 0:
+        return "setup"
+    if index == total - 1:
+        return "payoff"
+    s = text.lower()
+    if any(w in s for w in ("brain", "idea", "think", "mind", "question", "sawaal", "dimag", "clue", "realize")):
+        return "brain_idea"
+    if any(w in s for w in ("minute", "clock", "timer", "stopwatch", "wait", "second", "hour", "waqt")):
+        return "stopwatch_return"
+    if any(w in s for w in ("month", "calendar", "30 day", "year", "loss", "mahina", "hisab")):
+        return "calendar_loss"
+    if any(w in s for w in ("counter", "daily", "traffic", "crowd", "customer", "roz", "grahak")):
+        return "shop_counter"
+    if any(w in s for w in ("paid", "bill", "stamp", "receipt", "approved", "locked", "seal")):
+        return "cash_stamp"
+    if any(w in s for w in ("cash", "money", "profit", "safe", "vault", "box", "trunk", "galla", "treasure", "rupee", "₹")):
+        return "cash_box_leak"
+    if any(w in s for w in ("compare", "rival", "other shop", " vs ", "versus", "cheap", "sasta", "choice")):
+        return "shop_compare"
+    if any(w in s for w in ("zoom", "inspect", "quality", "check", "detail", "magnif", "stitch", "sole")):
+        return "product_macro"
+    if any(w in s for w in ("run", "sprint", "rush", "hurry", "discount", "bhaag", "chase")):
+        return "running_discount"
+    if any(w in s for w in ("angry", "scold", "rain", "sad", "sweat", "fear", "worry", "storm")):
+        return "reaction_split"
+    if any(w in s for w in ("mistake", "never", "stop", "danger", "error", "galti", "wrong", "trap", "don't")):
+        return "mistake"
+    if any(w in s for w in ("door", "goodbye", "bye", "send", "smile", "welcome", "exit", "leave", "wave")):
+        return "doorway_sendoff"
+    if any(w in s for w in ("walk", "out", "gone", "bagal", "away")):
+        return "walkout"
+    return _ARCHETYPE_ROTATION[index % len(_ARCHETYPE_ROTATION)]
+
+
+def _infer_prop(genre: str) -> ComicProp:
+    g = genre.lower()
+    if any(k in g for k in ("sci", "mystery", "fantasy")):
+        return "prism"
+    if any(k in g for k in ("hist", "edu", "info")):
+        return "scroll"
+    if any(k in g for k in ("thrill", "horror")):
+        return "key"
+    return "boomerang"
 
 # Carefully tuned to produce the crisp, clean, distortion-free 2D stick-figure webcomic
 # look (matching test-storyflow.mp4): round cream heads, thin black limbs, solid-color
@@ -87,6 +187,12 @@ class _LLMComicPanel(BaseModel):
     caption: str = Field(min_length=3, max_length=180)
     speaker: str = Field(default="NARRATOR", max_length=80)
     stamp_text: str | None = Field(default=None, max_length=48)
+    stamp_tone: ComicStampTone | None = None
+    archetype: ComicArchetype | None = None
+    speech_bubble: str | None = Field(default=None, max_length=64)
+    metric_text: str | None = Field(default=None, max_length=18)
+    theme: ComicTheme | None = None
+    prop: ComicProp | None = None
     effect: ComicEffect = "pan_zoom"
     camera: ComicCamera = "zoom_in"
     weight: float = Field(default=1.0, ge=0.5, le=3.0)
@@ -186,6 +292,7 @@ def _build_heuristic_panels(
             picked.append((last[0], last[1], last[2], f"Close-up expressive reaction of {last[3]}"))
 
     panels: list[dict[str, Any]] = []
+    default_prop = _infer_prop(story.genre.value)
     for idx, (sc_num, speaker, caption, visual) in enumerate(picked):
         is_conflict = idx == 1 or any(
             w in caption.lower()
@@ -202,6 +309,23 @@ def _build_heuristic_panels(
             if effect == "stamp_slam"
             else None
         )
+        archetype = _infer_archetype(f"{visual} {caption}", idx, len(picked))
+        theme: ComicTheme = "cool" if archetype in _COOL_ARCHETYPES else "warm"
+        stamp_tone: ComicStampTone = (
+            "red"
+            if archetype in {"mistake", "calendar_loss", "reaction_split"}
+            else ("green" if archetype == "cash_stamp" else "gold")
+        )
+        speech_bubble = (
+            caption[:48]
+            if speaker.upper() != "NARRATOR" and archetype in {"setup", "walkout", "doorway_sendoff", "clever"}
+            else None
+        )
+        metric_text = (
+            "5 MIN"
+            if archetype == "stopwatch_return"
+            else ("30 DAYS" if archetype == "calendar_loss" else ("?" if archetype == "brain_idea" else None))
+        )
         panels.append(
             {
                 "panel_number": idx + 1,
@@ -216,6 +340,12 @@ def _build_heuristic_panels(
                 "caption": caption,
                 "speaker": speaker,
                 "stamp_text": stamp_text,
+                "stamp_tone": stamp_tone,
+                "archetype": archetype,
+                "speech_bubble": speech_bubble,
+                "metric_text": metric_text,
+                "theme": theme,
+                "prop": default_prop,
                 "effect": effect,
                 "camera": _DEFAULT_CAMERAS[idx % len(_DEFAULT_CAMERAS)],
                 "weight": 1.0,
@@ -372,7 +502,8 @@ async def plan_comic_reel(
                     "- `character_style_sheet`: lock 1-line exact outfit color/hat/silhouette for every recurring character.\n"
                     "- Each panel's `visual_description`: describe pose, facial expression, action, and pastel props. "
                     "NEVER include text, letters, numbers, stamps, or speech bubbles inside the image description.\n"
-                    "- Keep `stamp_text` short (2-4 words) on key conflict/mistake panels only.\n"
+                    "- Keep `stamp_text` short (2-4 words) on key conflict/mistake panels only, and set `stamp_tone` ('red', 'gold', or 'green').\n"
+                    "- Pick a fitting `archetype` visual metaphor for each panel ('setup', 'walkout', 'reaction_split', 'mistake', 'doorway_sendoff', 'brain_idea', 'stopwatch_return', 'running_discount', 'cash_stamp', 'shop_counter', 'calendar_loss', 'cash_box_leak', 'product_macro', 'shop_compare', 'clever', 'payoff'), `theme` ('warm' for conflict, 'cool' for solution), optional short `speech_bubble` (<=48 chars), and optional short `metric_text` (e.g. '5 MIN', '30 DAYS', '?').\n"
                     "- Vary `effect` ('stamp_slam', 'dust_puff', 'sparkles', 'shake', 'dizzy', 'pan_zoom') "
                     "and `camera` ('zoom_in', 'zoom_out', 'pan_left', 'pan_right')."
                 ),
@@ -395,8 +526,15 @@ async def plan_comic_reel(
                 temperature=0.45,
             )
             locked_chars = generated.character_style_sheet.strip() or char_hint
+            default_prop = _infer_prop(story.genre.value)
             panels: list[dict[str, Any]] = []
-            for idx, p in enumerate(generated.panels[:clamped_count]):
+            gen_list = generated.panels[:clamped_count]
+            for idx, p in enumerate(gen_list):
+                arch = p.archetype or _infer_archetype(f"{p.visual_description} {p.caption}", idx, len(gen_list))
+                theme: ComicTheme = p.theme or ("cool" if arch in _COOL_ARCHETYPES else "warm")
+                stamp_tone: ComicStampTone = p.stamp_tone or (
+                    "red" if arch in {"mistake", "calendar_loss", "reaction_split"} else ("green" if arch == "cash_stamp" else "gold")
+                )
                 panels.append(
                     {
                         "panel_number": idx + 1,
@@ -411,6 +549,12 @@ async def plan_comic_reel(
                         "caption": p.caption.strip(),
                         "speaker": p.speaker.strip() or "NARRATOR",
                         "stamp_text": p.stamp_text.strip() if p.stamp_text else None,
+                        "stamp_tone": stamp_tone,
+                        "archetype": arch,
+                        "speech_bubble": p.speech_bubble.strip() if p.speech_bubble else None,
+                        "metric_text": p.metric_text.strip() if p.metric_text else None,
+                        "theme": theme,
+                        "prop": p.prop or default_prop,
                         "effect": p.effect,
                         "camera": p.camera,
                         "weight": p.weight,

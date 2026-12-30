@@ -39,6 +39,12 @@ export interface ComicReelPanel {
   caption: string;
   speaker: string;
   stamp_text: string | null;
+  stamp_tone?: "red" | "gold" | "green" | null;
+  archetype?: string | null;
+  speech_bubble?: string | null;
+  metric_text?: string | null;
+  theme?: "warm" | "cool" | null;
+  prop?: "boomerang" | "prism" | "scroll" | "key" | null;
   effect: "stamp_slam" | "dust_puff" | "sparkles" | "shake" | "dizzy" | "pan_zoom";
   camera: "zoom_in" | "zoom_out" | "pan_left" | "pan_right";
   weight: number;

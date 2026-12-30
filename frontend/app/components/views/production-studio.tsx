@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
 import { ComicReelPlayer } from "~/components/comic-reel-player";
+import { VectorComicStudio } from "~/components/vector-comic-studio";
 import { VideoReelPlayer } from "~/components/video-reel-player";
 import { EmptyProjectState } from "~/components/empty-project-state";
 import { FrameArtwork } from "~/components/frame-artwork";
@@ -191,8 +192,8 @@ function ProductionStudioInner({
   const [scriptScope, setScriptScope] = useState<"all" | number>("all");
   const [showScriptInVideo, setShowScriptInVideo] = useState(false);
   const [brokenImgIds, setBrokenImgIds] = useState<Record<string, boolean>>({});
-  // Free Plan ($0) — Clean 2D Comic Explainer / Storybook (default, zero distortion) vs AI Video
-  const [freeFormat, setFreeFormat] = useState<"comic_strip" | "gif_video">("comic_strip");
+  // Free Plan ($0) — Animated Vector 2D (instant procedural), 2D Comic Explainer (FLUX), or AI Video
+  const [freeFormat, setFreeFormat] = useState<"vector_2d" | "comic_strip" | "gif_video">("comic_strip");
   const [videoReelPlan, setVideoReelPlan] = useState<VideoReelPlan | null>(
     activeProject.videoReelPlan ?? null,
   );
@@ -1688,7 +1689,18 @@ function ProductionStudioInner({
           <div className="space-y-5">
             {/* Format Switch: Clean 2D Comic Explainer / Storybook (default) vs AI Video */}
             <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="inline-flex items-center p-1 rounded-full bg-sv-surface-subtle border border-sv-border">
+              <div className="inline-flex flex-wrap items-center p-1 rounded-full bg-sv-surface-subtle border border-sv-border">
+                <button
+                  type="button"
+                  onClick={() => setFreeFormat("vector_2d")}
+                  className={`px-3.5 py-1.5 rounded-full text-xs font-medium transition-colors cursor-pointer ${
+                    freeFormat === "vector_2d"
+                      ? "bg-sv-surface text-sv-text shadow-xs"
+                      : "text-sv-text-secondary hover:text-sv-text"
+                  }`}
+                >
+                  Animated Vector 2D (Instant · $0)
+                </button>
                 <button
                   type="button"
                   onClick={() => setFreeFormat("comic_strip")}
@@ -1719,7 +1731,26 @@ function ProductionStudioInner({
               </span>
             </div>
 
-            {freeFormat === "gif_video" ? (
+            {freeFormat === "vector_2d" ? (
+              <VectorComicStudio
+                project={activeProject}
+                episode={
+                  (vidEpisodeNum !== null
+                    ? activeProject.episodes.find((e) => e.number === vidEpisodeNum)
+                    : undefined) ?? activeProject.episodes[0]
+                }
+                audioUrl={
+                  (vidEpisodeNum !== null
+                    ? activeProject.episodes.find((e) => e.number === vidEpisodeNum)?.audioUrl
+                    : undefined) || activeProject.audioUrl
+                }
+                characters={characters.filter(
+                  (c) => c.projectId === activeProject.id || c.projectId === activeProject.backendId,
+                )}
+                defaultAspectRatio={reelAspect}
+                onNotify={notify}
+              />
+            ) : freeFormat === "gif_video" ? (
               <div className="space-y-5">
                 <div className="grid sm:grid-cols-2 lg:grid-cols-5 gap-3">
                   <div>
