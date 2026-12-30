@@ -221,7 +221,7 @@ function ProductionStudioInner({
   const [submittingGpu, setSubmittingGpu] = useState(false);
   const [resumingVideo, setResumingVideo] = useState(false);
   const [preferredProvider, setPreferredProvider] = useState<
-    "auto" | "agnes" | "selfhost_gpu" | "flux_motion"
+    "auto" | "agnes" | "zsky" | "selfhost_gpu" | "flux_motion"
   >("auto");
   const isLocalDevEnv =
     process.env.NEXT_PUBLIC_APP_ENV !== "production" &&
@@ -242,7 +242,7 @@ function ProductionStudioInner({
     void checkGpuWorker();
   }, []);
 
-  // Adaptive auto-poll: 30s for Agnes free queue (tolerates 60+ min wait), 8s for Kaggle/LTX & stitching.
+  // Adaptive auto-poll: 20-30s for Agnes/ZSky shared queues, 8s for Kaggle Wan 1.3B & stitching.
   useEffect(() => {
     if (!activeProject.backendId || !videoReelPlan) return;
     const isStitching = videoReelPlan.pipeline_status === "stitching";
@@ -255,10 +255,9 @@ function ProductionStudioInner({
           s.status === "running",
       );
     if (!hasPending) return;
-    const isAgnes =
-      !isStitching &&
-      (videoReelPlan.locked_provider || videoReelPlan.provider) === "agnes";
-    const intervalMs = isAgnes ? 30_000 : 8_000;
+    const locked = videoReelPlan.locked_provider || videoReelPlan.provider;
+    const isCloudQueue = !isStitching && (locked === "agnes" || locked === "zsky");
+    const intervalMs = isCloudQueue ? 25_000 : 8_000;
     const id = window.setInterval(async () => {
       try {
         const updated = await pollAiVideoShotsApi(activeProject.backendId!);
@@ -1630,6 +1629,7 @@ function ProductionStudioInner({
                   const canRunAiVideo = Boolean(
                     gpuStatus?.online ||
                       gpuStatus?.agnes_configured ||
+                      gpuStatus?.zsky_configured ||
                       gpuStatus?.kaggle_configured ||
                       preferredProvider === "flux_motion",
                   );
@@ -1639,31 +1639,41 @@ function ProductionStudioInner({
                         <div className="flex flex-wrap items-center gap-2">
                           <span
                             className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full font-mono text-[10px] uppercase tracking-[0.05em] ${
-                              gpuStatus?.online || gpuStatus?.agnes_configured || gpuStatus?.kaggle_configured
+                              gpuStatus?.online ||
+                              gpuStatus?.agnes_configured ||
+                              gpuStatus?.zsky_configured ||
+                              gpuStatus?.kaggle_configured
                                 ? "bg-emerald-100 text-emerald-800 border border-emerald-200"
                                 : "bg-amber-100 text-amber-800 border border-amber-200"
                             }`}
                           >
                             <span
                               className={`size-1.5 rounded-full ${
-                                gpuStatus?.online || gpuStatus?.agnes_configured || gpuStatus?.kaggle_configured
+                                gpuStatus?.online ||
+                                gpuStatus?.agnes_configured ||
+                                gpuStatus?.zsky_configured ||
+                                gpuStatus?.kaggle_configured
                                   ? "bg-emerald-600"
                                   : "bg-amber-500"
                               }`}
                             />
-                            {gpuStatus?.agnes_configured && preferredProvider !== "selfhost_gpu"
-                              ? `Agnes 2.5 Flash · Ready ($0)`
-                              : gpuStatus?.kaggle_headless_online
-                                ? `Kaggle Headless · ${gpuStatus.model}`
-                                : gpuStatus?.kaggle_configured
-                                  ? `Kaggle ${
-                                      gpuStatus.kaggle_kernel_status
-                                        ? gpuStatus.kaggle_kernel_status.toUpperCase()
-                                        : "Auto-Start Ready"
-                                    } · ${gpuStatus.model}`
-                                  : gpuStatus?.online
-                                    ? `GPU Online · ${gpuStatus.model}${gpuStatus.gpu_name ? ` (${gpuStatus.gpu_name})` : ""}`
-                                    : "No AI Video Worker Ready (FLUX fallback active)"}
+                            {gpuStatus?.agnes_configured &&
+                            preferredProvider !== "zsky" &&
+                            preferredProvider !== "selfhost_gpu"
+                              ? `Agnes 2.5 Flash (≤10m) → ${gpuStatus?.zsky_configured ? "ZSky" : "Kaggle Wan 1.3B"}`
+                              : gpuStatus?.zsky_configured && preferredProvider !== "selfhost_gpu"
+                                ? `ZSky AI · Ready (5s 720p + audio)`
+                                : gpuStatus?.kaggle_headless_online
+                                  ? `Kaggle Headless · ${gpuStatus.model}`
+                                  : gpuStatus?.kaggle_configured
+                                    ? `Kaggle ${
+                                        gpuStatus.kaggle_kernel_status
+                                          ? gpuStatus.kaggle_kernel_status.toUpperCase()
+                                          : "Auto-Start Ready"
+                                      } · ${gpuStatus.model}`
+                                    : gpuStatus?.online
+                                      ? `GPU Online · ${gpuStatus.model}${gpuStatus.gpu_name ? ` (${gpuStatus.gpu_name})` : ""}`
+                                      : "No AI Video Worker Ready (FLUX fallback active)"}
                           </span>
                           {gpuStatus?.kaggle_kernel_status && (
                             <span
@@ -1686,14 +1696,20 @@ function ProductionStudioInner({
                             value={preferredProvider}
                             onChange={(e) =>
                               setPreferredProvider(
-                                e.target.value as "auto" | "agnes" | "selfhost_gpu" | "flux_motion",
+                                e.target.value as
+                                  | "auto"
+                                  | "agnes"
+                                  | "zsky"
+                                  | "selfhost_gpu"
+                                  | "flux_motion",
                               )
                             }
                             className="sv-input px-2.5 py-1 text-[11px] bg-sv-surface"
                           >
-                            <option value="auto">Auto lock (1 model/story)</option>
+                            <option value="auto">Auto (Agnes 10m → ZSky → Kaggle Wan 1.3B)</option>
                             <option value="agnes">Agnes AI (720p · 12s · async)</option>
-                            <option value="selfhost_gpu">Kaggle / Colab LTX-Video</option>
+                            <option value="zsky">ZSky AI (720p · 5s · synced audio)</option>
+                            <option value="selfhost_gpu">Kaggle / Colab Wan 1.3B</option>
                             <option value="flux_motion">FLUX Motion Clips ($0 instant)</option>
                           </select>
                         </div>
@@ -1723,10 +1739,12 @@ function ProductionStudioInner({
                           <strong>Story-Locked Free Video (2–5 min max):</strong> Locks{" "}
                           <strong>ONE model</strong> for all ~{estShots} clips so art style never changes mid-story.{" "}
                           {isAgnesActive
-                            ? "Agnes free queue can take 30–60+ min — safe to close tab; clips save automatically."
-                            : isLocalDevEnv
-                              ? "Kaggle auto-starts headlessly (or uses local ngrok) and falls back to T2V on Cloudflare 429."
-                              : "Runs completely in the background and auto-stitches your .MP4 when finished."}
+                            ? "Tries Agnes first — if wait > 10 min before clip #1, switches the whole story to ZSky AI, then Kaggle Wan 1.3B."
+                            : preferredProvider === "zsky"
+                              ? "ZSky AI generates 5s 720p clips with synced audio (falls back to Kaggle Wan 1.3B if clip #1 fails)."
+                              : isLocalDevEnv
+                                ? "Kaggle Wan 1.3B auto-starts headlessly (or uses local ngrok)."
+                                : "Runs completely in the background and auto-stitches your .MP4 when finished."}
                         </p>
                         <div className="flex flex-wrap items-center gap-2 shrink-0">
                           <button

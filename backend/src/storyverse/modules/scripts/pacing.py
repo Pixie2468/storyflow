@@ -10,19 +10,19 @@ from dataclasses import dataclass
 
 from storyverse.modules.scripts.schemas import ScriptScene
 
-# Realistic video storytelling pacing:
-# - Spoken dialogue averages ~135 words/min in dramatic/narrated video with pauses.
-# - Visual action lines occupy screen time at a slower effective rate alongside beats.
-DIALOGUE_WORDS_PER_MINUTE = 135
-ACTION_WORDS_PER_MINUTE = 240
-ACTION_OVERLAP_FACTOR = 0.72
-SECONDS_PER_DIALOGUE_TURN = 0.9
+# Realistic short-form AI video storytelling pacing:
+# - Spoken narration + dialogue averages ~140 words/min with natural pauses.
+# - Visual action lines do NOT get read aloud; they represent silent visual beats.
+DIALOGUE_WORDS_PER_MINUTE = 140
+ACTION_WORDS_PER_MINUTE = 280
+ACTION_OVERLAP_FACTOR = 0.25
+SECONDS_PER_DIALOGUE_TURN = 0.65
 
 # Target density per second of screen time when prompting the LLM.
-TARGET_DIALOGUE_WPS = 1.72  # ~103 spoken words / minute of screen time
-TARGET_ACTION_WPS = 1.05    # ~63 visual action words / minute of screen time
-MIN_DIALOGUE_RATIO = 0.72   # Expand scene if LLM returns < 72% of target dialogue words
-MIN_ACTION_RATIO = 0.55
+TARGET_DIALOGUE_WPS = 1.95  # ~117 spoken words / minute (tight, engaging video voiceover!)
+TARGET_ACTION_WPS = 0.65    # concise filmable action & SFX notes (never spoken)
+MIN_DIALOGUE_RATIO = 0.58   # Only expand genuinely stubby scenes (avoid forcing filler!)
+MIN_ACTION_RATIO = 0.4
 
 # Scene sizing bounds so no single call is asked to write > ~75s of screenplay.
 MIN_SCENE_SECONDS = 25
@@ -51,7 +51,11 @@ class EpisodePacingPlan:
 
 
 def count_dialogue_words(scene: ScriptScene) -> int:
-    return sum(len(entry.line.split()) for entry in scene.dialogue)
+    """Count all SPOKEN words (voiceover narration + dialogue lines — excludes action notes)."""
+    spoken = sum(len(entry.line.split()) for entry in scene.dialogue)
+    if scene.narration and scene.narration.strip():
+        spoken += len(scene.narration.split())
+    return spoken
 
 
 def count_action_words(scene: ScriptScene) -> int:
@@ -73,14 +77,12 @@ def estimate_scene_duration_seconds(scene: ScriptScene) -> int:
 
 
 def scene_needs_expansion(scene: ScriptScene, budget: SceneBudget) -> bool:
-    """Return True when a generated scene is substantially shorter than its budget."""
+    """Return True only when a generated scene is genuinely too short (avoid padding weird filler)."""
     dialogue_words = count_dialogue_words(scene)
-    action_words = count_action_words(scene)
     actual_sec = estimate_scene_duration_seconds(scene)
     return (
         dialogue_words < budget.min_dialogue_words
-        or actual_sec < round(budget.target_duration_seconds * 0.72)
-        or (action_words < budget.min_action_words and dialogue_words < budget.target_dialogue_words)
+        and actual_sec < round(budget.target_duration_seconds * 0.65)
     )
 
 

@@ -40,10 +40,14 @@ def build_outline_generation_messages(
     core_prompt = (story.enhanced_prompt or story.user_prompt or story.seed_keyword or "").strip()
     minutes = round(story.target_duration_seconds / 60, 1)
     system = (
-        "You are a lead showrunner and story architect for StoryFlow. "
-        "Design a cohesive, emotionally engaging story outline ready for episodic scriptwriting. "
-        "Every episode plan must hand off cleanly to the next episode with clear cause-and-effect continuity. "
-        "Scale the dramatic complexity and subplots to match the target duration per episode. "
+        "You are a lead showrunner designing a crisp, tightly plotted story outline built specifically "
+        "for AI-generated video episodes (Agnes / ZSky / Wan). "
+        "Prioritize clarity, emotional stakes, logical cause-and-effect, and filmable action over abstract "
+        "exposition. Keep the cast compact (2-4 distinct characters) and locations memorable (2-3 per episode) "
+        "so AI image/video models stay visually consistent. "
+        "CRITICAL: Every entry in `character_arcs` MUST include a concrete `visual_description` describing ONLY "
+        "how the character LOOKS on screen (age/species, face/hair, exact outfit & colors, 1 signature prop) — "
+        "never put plot events in `visual_description`. "
         "Write all creative text strictly in the requested language."
     )
     user_lines = [
@@ -57,10 +61,14 @@ def build_outline_generation_messages(
         f"Story premise:\n{core_prompt}",
         "",
         "Generate:\n"
-        "- synopsis: compelling narrative overview\n"
-        "- main_plots: primary dramatic arcs\n"
-        "- sub_plots: supporting narrative threads (include richer threads for longer episodes)\n"
-        "- character_arcs: key characters with concise arc summaries\n"
+        "- synopsis: clear, grounded 2-4 sentence overview with beginning, conflict, and stakes (no fluff)\n"
+        "- main_plots: 1-3 focused dramatic arcs with concrete cause-and-effect\n"
+        "- sub_plots: 0-2 compact supporting threads (skip filler subplots for short episodes)\n"
+        "- character_arcs: 2-4 main characters, EACH with:\n"
+        "    - name: short, simple, pronounceable name (used verbatim as dialogue speaker)\n"
+        "    - arc: 1 concise sentence describing their goal & emotional shift\n"
+        "    - visual_description: 1-2 concrete sentences of unchanging visual design "
+        "(e.g. 'Short bearded baker in his 40s, round expressive face, warm cream apron over a teal shirt, brass whisk in belt')\n"
         f"- episode_plans: EXACTLY {story.episode_count} ordered episode plan(s) numbered 1..{story.episode_count}.",
     ]
     if extra_instructions and extra_instructions.strip():
@@ -96,10 +104,12 @@ def build_episode_beat_sheet_messages(
     )
 
     system = (
-        "You are a veteran TV/video showrunner breaking an episode into a complete, "
-        "properly paced scene-by-scene beat sheet. Each scene must carry ONE rich dramatic unit "
-        "(real conflict, progression, reveal, emotional shift, or payoff) — never cram the whole "
-        "story into the first two scenes or pad with empty filler. "
+        "You are a senior short-form video showrunner breaking an episode into a crisp, logical "
+        "scene-by-scene beat sheet designed for AI video generation. "
+        "Every scene needs ONE clear visual moment, ONE real obstacle/turn, and natural forward momentum. "
+        "Hook the viewer in the first 3 seconds of Scene 1 — never waste scenes on slow greetings, "
+        "confusing lore dumps, or repetitive filler. "
+        "Only use character names that exist in `character_arcs`. "
         "Never include Follow/Subscribe CTAs in any scene beat. "
         "Write all creative text strictly in the requested language."
     )
@@ -178,39 +188,47 @@ def build_single_scene_messages(
         handoff = "This is Scene 1 of Episode 1. Open strong and establish the world, tone, and hook."
 
     system = (
-        "You are a senior screenwriter writing ONE complete, filmable screenplay scene at full length. "
-        "HIT THE REQUESTED WORD AND DURATION BUDGET using real, natural back-and-forth dialogue "
-        "(subtext, conflict, reactions, questions, pauses) and vivid visual action lines. "
-        "Do NOT summarize events or wrap up the scene prematurely in 2-3 lines. "
-        "Do NOT jump ahead to events belonging to later scenes. "
-        "NEVER include any Follow/Subscribe CTA anywhere in action or dialogue. "
-        "Write all creative text strictly in the requested language."
+        "You are a top short-form video scriptwriter writing ONE gripping, natural, voice-ready scene. "
+        "Your script directly drives BOTH AI voiceover AND AI video generation, so keep every field cleanly separated:\n"
+        "1. `narration`: 1-3 crisp, natural SPOKEN storytelling sentences for the narrator voiceover. "
+        "NEVER put 'INT.'/'EXT.', camera angles, lighting descriptions, background lists, sound tags ([SFX]), "
+        "or stage directions in `narration` — write it purely like a great human storyteller speaking aloud.\n"
+        "2. `dialogue`: tight, believable, punchy spoken lines (5-18 words per line, natural rhythm, zero robotic exposition). "
+        "Use `speaker` names EXACTLY matching `character_arcs` so every character keeps their own voice. "
+        "Keep stage/tone hints ONLY in `direction`, never inside `line`.\n"
+        "3. `visual_summary`: 1-2 concrete, filmable visual sentences for the AI video generator naming WHO is in frame, "
+        "their exact clothing/appearance, the setting, and ONE clear physical action (easy for video AI to animate cleanly).\n"
+        "4. `action_opening` / `action_closing`: concise physical action & SFX blocking notes (e.g. door slams, stone pillar cracks) — "
+        "these guide sound effects and visuals and are NOT read aloud.\n"
+        "Stay grounded, logical, emotionally engaging, and true to the beat. Never ramble or invent random twists. "
+        "NEVER include Follow/Subscribe CTAs anywhere. Write strictly in the requested language."
     )
     user_lines = [
         f"Story: {story.title} | Episode {episode_number} of {story.episode_count}: {episode_title}",
-        f"Now write ONLY Scene {current_beat.scene_number} of {len(all_beats)}: {current_beat.title}",
+        f"Write ONLY Scene {current_beat.scene_number} of {len(all_beats)}: {current_beat.title}",
         f"Language: {story.language}",
         "",
-        "STRICT PACING & LENGTH BUDGET (this scene MUST feel like real screen time):",
-        f"- Target scene screen duration: {budget.target_duration_seconds} seconds",
-        f"- Dialogue spoken words target: ~{budget.target_dialogue_words} words (minimum {budget.min_dialogue_words} words across dialogue lines — DO NOT go below this!)",
-        f"- Suggested dialogue exchanges: {suggested_turns}–{suggested_turns + 4} natural lines/turns",
-        f"- Action lines target (action_opening + action_closing combined): ~{budget.target_action_words} vivid visual words",
-        "- Set scene.estimated_duration_seconds to approximately "
-        f"{budget.target_duration_seconds} (backend will verify from actual word count).",
+        "PACING & CLARITY BUDGET (natural, tight — NO filler padding):",
+        f"- Target screen duration: {budget.target_duration_seconds} seconds",
+        f"- Total spoken words (narration + dialogue lines combined): ~{budget.target_dialogue_words} words (minimum {budget.min_dialogue_words})",
+        f"- Suggested dialogue turns: 2–{min(8, max(3, suggested_turns))} short, natural lines (or crisp narration-led flow)",
+        f"- Action notes (silent visual/SFX cues): concise (~{budget.target_action_words} words total)",
+        "- Set `scene.narration` to clean spoken storytelling ONLY (no backgrounds/camera cues!).",
+        "- Set `scene.visual_summary` to one clear AI-video shot description (who, outfit, place, single clear action).",
+        f"- Set scene.estimated_duration_seconds near {budget.target_duration_seconds} (backend recalculates).",
         "",
-        "Current scene beat to dramatize in full:",
+        "Current scene beat to dramatize:",
         json.dumps(current_beat.model_dump(mode="json"), indent=2, ensure_ascii=False),
         "",
         handoff,
         "",
-        "Episode beat map (for pacing awareness only — DO NOT write other scenes):",
+        "Episode beat map (for continuity awareness only — DO NOT write other scenes):",
         json.dumps(beat_overview, indent=2, ensure_ascii=False),
         "",
-        "Story outline context:",
+        "Story outline & character visual sheet:",
         json.dumps(_outline_snapshot(story, episode_plan), indent=2, ensure_ascii=False),
         "",
-        f"Set scene.scene_number = {current_beat.scene_number}. Keep dialogue punchy, natural, and in-character.",
+        f"Set scene.scene_number = {current_beat.scene_number}. Keep dialogue crisp, human, and consistent with the characters.",
     ]
     if extra_instructions and extra_instructions.strip():
         user_lines.extend(["", f"Additional creator instructions:\n{extra_instructions.strip()}"])
@@ -236,11 +254,12 @@ def build_scene_expansion_messages(
     needed_dl = max(15, budget.target_dialogue_words - current_dl)
 
     system = (
-        "You are a script doctor expanding an under-written screenplay scene to hit its true runtime. "
-        "Keep the exact same plot beat, slugline, characters, and ending hook, while deepening the "
-        "dialogue exchanges, emotional tension, subtext, visual blocking, and character reactions. "
-        "Do NOT add fluff or repetition, and NEVER add any Follow/Subscribe CTA. "
-        "Write all creative text strictly in the requested language."
+        "You are a tight short-form video script editor sharpening an under-written scene. "
+        "Keep the exact plot beat, characters, and ending hook while adding natural spoken "
+        "narration (`narration`) or crisp dialogue lines so the scene hits its target length. "
+        "NEVER pad with repetitive fluff, NEVER put camera/background directions in `narration` or `line`, "
+        "keep `visual_summary` concrete and filmable, and NEVER add any Follow/Subscribe CTA. "
+        "Write strictly in the requested language."
     )
     user = (
         f"Story: {story.title} | Episode: {episode_title} | Scene {beat.scene_number}: {beat.title}\n"

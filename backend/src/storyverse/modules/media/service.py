@@ -16,6 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from storyverse.config import settings
 from storyverse.core.exceptions import DomainValidationError
 from storyverse.integrations.audio.base import AudioProvider, AudioSynthesisRequest
+from storyverse.integrations.image.agnes import AgnesImageProvider, bytes_to_data_uri
 from storyverse.integrations.image.base import ImageGenerationRequest, ImageProvider
 from storyverse.integrations.image.cloudflare import CloudflareImageProvider
 from storyverse.integrations.llm.base import LLMProvider
@@ -26,6 +27,7 @@ from storyverse.integrations.video import (
     SelfHostGPUVideoProvider,
     VideoClipRequest,
     VideoProvider,
+    ZSkyVideoProvider,
     get_kaggle_kernel_status,
     is_kaggle_auto_start_configured,
     trigger_kaggle_kernel,
@@ -154,7 +156,9 @@ def get_media_config_summary(
     aud_name = audio_provider.provider_name
 
     image_configured = (
-        bool(settings.cloudflare_account_id.strip() and settings.cloudflare_api_token.strip())
+        bool(settings.agnes_api_key.strip())
+        if img_name == "agnes"
+        else bool(settings.cloudflare_account_id.strip() and settings.cloudflare_api_token.strip())
         if img_name == "cloudflare"
         else False
     )
@@ -290,9 +294,17 @@ async def _sync_characters_from_outline(
         if not name:
             continue
         key = name.lower()
+        # Prefer concrete visual appearance (`visual_description`) over plot summary (`arc`)
+        # so image/video models receive repeatable look/outfit cues instead of story exposition!
+        visual_desc = str(arc.get("visual_description") or "").strip()
+        fallback_arc = str(arc.get("arc") or "").strip()
+        description = (visual_desc or fallback_arc) or None
         if key in by_name:
+            existing_char = by_name[key]
+            if visual_desc and (not existing_char.description or not existing_char.description.strip()):
+                existing_char.description = visual_desc
+                created_any = True
             continue
-        description = str(arc.get("arc") or "").strip() or None
         char = Character(
             owner_id=owner_id,
             owner_email=owner_email,
@@ -629,7 +641,7 @@ async def generate_story_audio(
                 llm=llm,
                 narrator_voice=narrator_voice,
                 multi_voice=(mode == "multi_voice"),
-                include_title=True,
+                include_title=(len(scripted_episodes) > 1),
             )
             audio_bytes = mixed.data
             content_type = mixed.content_type
@@ -914,19 +926,87 @@ async def generate_comic_reel(
     semaphore = asyncio.Semaphore(2)
     failures: list[str] = []
     panel_w, panel_h, panel_ar = (1024, 768, "4:3") if payload.layout == "split_2panel" else (1024, 1024, "1:1")
+    portrait_cache: dict[str, bytes | None] = {}
+    used_models: list[str] = []
 
     async def _gen_panel(panel: dict) -> None:
         async with semaphore:
             try:
-                img = await image_provider.generate_image(
-                    ImageGenerationRequest(
-                        prompt=str(panel["image_prompt"]),
-                        width=panel_w,
-                        height=panel_h,
-                        aspect_ratio=panel_ar,
-                        steps=payload.steps,
-                    )
+                matched_char = _match_character_for_shot(panel, characters)
+                ref_portrait = (
+                    await _load_character_portrait_bytes(matched_char, portrait_cache)
+                    if matched_char is not None
+                    else None
                 )
+                base_prompt = str(panel["image_prompt"])
+                if isinstance(image_provider, AgnesImageProvider) and ref_portrait is not None:
+                    seeded_prompt = (
+                        f"Match the character {matched_char.name if matched_char else ''} "
+                        f"(outfit colors, headwear/hairstyle, key props, silhouette) from the reference image. "
+                        f"{base_prompt}"
+                    )
+                    try:
+                        img = await image_provider.generate_with_references(
+                            prompt=seeded_prompt,
+                            aspect_ratio=panel_ar,
+                            width=panel_w,
+                            height=panel_h,
+                            reference_images=(bytes_to_data_uri(ref_portrait),),
+                        )
+                    except Exception as seed_exc:
+                        logger.warning(
+                            "Agnes ref comic panel %s failed (%s); falling back to text-only.",
+                            panel.get("panel_number"),
+                            seed_exc,
+                        )
+                        img = await image_provider.generate_image(
+                            ImageGenerationRequest(
+                                prompt=base_prompt,
+                                width=panel_w,
+                                height=panel_h,
+                                aspect_ratio=panel_ar,
+                                steps=payload.steps,
+                            )
+                        )
+                elif isinstance(image_provider, CloudflareImageProvider) and ref_portrait is not None:
+                    seeded_prompt = (
+                        f"Keep the exact character identity, face features, hairstyle/headwear, outfit colors, "
+                        f"and accessories of {matched_char.name if matched_char else 'the character'} from the reference image, "
+                        f"drawn cleanly in this target style: {base_prompt}"
+                    )
+                    try:
+                        img = await image_provider.generate_pose_frame(
+                            prompt=seeded_prompt,
+                            width=panel_w,
+                            height=panel_h,
+                            input_image_bytes=ref_portrait,
+                        )
+                    except Exception as seed_exc:
+                        logger.warning(
+                            "Portrait-seeded comic panel %s failed (%s); falling back to unseeded.",
+                            panel.get("panel_number"),
+                            seed_exc,
+                        )
+                        img = await image_provider.generate_image(
+                            ImageGenerationRequest(
+                                prompt=base_prompt,
+                                width=panel_w,
+                                height=panel_h,
+                                aspect_ratio=panel_ar,
+                                steps=payload.steps,
+                            )
+                        )
+                else:
+                    img = await image_provider.generate_image(
+                        ImageGenerationRequest(
+                            prompt=base_prompt,
+                            width=panel_w,
+                            height=panel_h,
+                            aspect_ratio=panel_ar,
+                            steps=payload.steps,
+                        )
+                    )
+                used_models.append(img.model)
                 storage_path = (
                     f"stories/{story.id}/reel/panel-{int(panel['panel_number']):02d}.{img.extension}"
                 )
@@ -948,8 +1028,9 @@ async def generate_comic_reel(
         await db.commit()
         raise
 
+    model_used = used_models[0] if used_models else image_provider.model_name
     plan["provider"] = image_provider.provider_name
-    plan["model"] = image_provider.model_name
+    plan["model"] = model_used
     story.comic_reel_plan = plan
     await db.flush()
 
@@ -960,6 +1041,7 @@ async def generate_comic_reel(
             "panel_count": len(plan["panels"]),
             "generated": sum(1 for p in plan["panels"] if p.get("image_url")),
             "failures": len(failures),
+            "model": model_used,
         },
     )
 
@@ -974,7 +1056,7 @@ async def generate_comic_reel(
         total_duration_seconds=float(plan.get("total_duration_seconds") or 16.0),
         panels=[ComicReelPanelResponse.model_validate(p) for p in plan["panels"]],
         provider=image_provider.provider_name,
-        model=image_provider.model_name,
+        model=model_used,
         failures=failures,
     )
 
@@ -1000,15 +1082,84 @@ async def regenerate_comic_reel_panel(
     panel_layout = str(plan.get("layout") or "split_2panel")
     panel_w, panel_h, panel_ar = (1024, 768, "4:3") if panel_layout == "split_2panel" else (1024, 1024, "1:1")
     prompt = payload.prompt.strip() if payload.prompt and payload.prompt.strip() else str(target["image_prompt"])
-    img = await image_provider.generate_image(
-        ImageGenerationRequest(
-            prompt=prompt,
-            width=panel_w,
-            height=panel_h,
-            aspect_ratio=panel_ar,
-            steps=payload.steps,
-        )
+    characters = await characters_service.list_characters(
+        db,
+        owner_id=owner_id,
+        story_id=story.id,
     )
+    matched_char = _match_character_for_shot(target, characters)
+    ref_portrait = (
+        await _load_character_portrait_bytes(matched_char, {})
+        if matched_char is not None
+        else None
+    )
+    if isinstance(image_provider, AgnesImageProvider) and ref_portrait is not None:
+        seeded_prompt = (
+            f"Match the character {matched_char.name if matched_char else ''} "
+            f"(outfit colors, headwear/hairstyle, key props, silhouette) from the reference image. "
+            f"{prompt}"
+        )
+        try:
+            img = await image_provider.generate_with_references(
+                prompt=seeded_prompt,
+                aspect_ratio=panel_ar,
+                width=panel_w,
+                height=panel_h,
+                reference_images=(bytes_to_data_uri(ref_portrait),),
+            )
+        except Exception as seed_exc:
+            logger.warning(
+                "Agnes ref redraw for comic panel %s failed (%s); falling back to text-only.",
+                panel_number,
+                seed_exc,
+            )
+            img = await image_provider.generate_image(
+                ImageGenerationRequest(
+                    prompt=prompt,
+                    width=panel_w,
+                    height=panel_h,
+                    aspect_ratio=panel_ar,
+                    steps=payload.steps,
+                )
+            )
+    elif isinstance(image_provider, CloudflareImageProvider) and ref_portrait is not None:
+        seeded_prompt = (
+            f"Keep the exact character identity, face features, hairstyle/headwear, outfit colors, "
+            f"and accessories of {matched_char.name if matched_char else 'the character'} from the reference image, "
+            f"drawn cleanly in this target style: {prompt}"
+        )
+        try:
+            img = await image_provider.generate_pose_frame(
+                prompt=seeded_prompt,
+                width=panel_w,
+                height=panel_h,
+                input_image_bytes=ref_portrait,
+            )
+        except Exception as seed_exc:
+            logger.warning(
+                "Portrait-seeded redraw for comic panel %s failed (%s); falling back to unseeded.",
+                panel_number,
+                seed_exc,
+            )
+            img = await image_provider.generate_image(
+                ImageGenerationRequest(
+                    prompt=prompt,
+                    width=panel_w,
+                    height=panel_h,
+                    aspect_ratio=panel_ar,
+                    steps=payload.steps,
+                )
+            )
+    else:
+        img = await image_provider.generate_image(
+            ImageGenerationRequest(
+                prompt=prompt,
+                width=panel_w,
+                height=panel_h,
+                aspect_ratio=panel_ar,
+                steps=payload.steps,
+            )
+        )
     storage_path = f"stories/{story.id}/reel/panel-{panel_number:02d}.{img.extension}"
     url = _with_cache_bust(
         await storage.upload_bytes(
@@ -1178,6 +1329,7 @@ async def generate_video_reel(
         visual_style=payload.visual_style,
         poses_per_shot=payload.poses_per_shot,
         llm=llm,
+        episodes=episodes,
     )
 
     width, height = get_generation_dims(payload.aspect_ratio)
@@ -1505,12 +1657,26 @@ async def render_story_video_mp4(
     )
 
 
+def _is_zsky_configured(app_settings=settings) -> bool:
+    return bool(app_settings.zsky_api_key.strip() or app_settings.zsky_mcp_token.strip())
+
+
+def _zsky_mode(app_settings=settings) -> str | None:
+    if app_settings.zsky_api_key.strip():
+        return "api_key"
+    if app_settings.zsky_mcp_token.strip():
+        return "mcp"
+    return None
+
+
 async def get_gpu_worker_status(
     *,
     video_provider: VideoProvider,
 ) -> GPUWorkerStatusResponse:
-    """Return unified status for Agnes AI, headless Kaggle worker, and local ngrok worker."""
+    """Return unified status for Agnes AI -> ZSky AI -> headless Kaggle Wan 1.3B worker."""
     agnes_configured = bool(settings.agnes_api_key.strip())
+    zsky_configured = _is_zsky_configured(settings)
+    zsky_mode = _zsky_mode(settings)
     kaggle_configured = is_kaggle_auto_start_configured(settings)
     headless_online = _is_headless_worker_recent()
     heartbeat_at = (
@@ -1522,19 +1688,41 @@ async def get_gpu_worker_status(
         kaggle_status, kaggle_failure = await get_kaggle_kernel_status(settings)
 
     if isinstance(video_provider, AgnesVideoProvider) and agnes_configured:
+        wait_mins = max(1, int(settings.agnes_max_queue_wait_seconds // 60))
         return GPUWorkerStatusResponse(
             configured=True,
             online=True,
             provider="agnes",
             model=video_provider.model_name,
-            gpu_name="Agnes Cloud (720P · 12s clips · async queue)",
+            gpu_name=f"Agnes Cloud (720P · 12s · ≤{wait_mins}m wait before failover)",
             queue_size=0,
             agnes_configured=True,
+            zsky_configured=zsky_configured,
+            zsky_mode=zsky_mode,
             kaggle_configured=kaggle_configured,
             kaggle_headless_online=headless_online,
             kaggle_kernel_status=kaggle_status,
             kaggle_failure_message=kaggle_failure,
             worker_mode="agnes_async",
+            last_heartbeat_at=heartbeat_at,
+        )
+
+    if isinstance(video_provider, ZSkyVideoProvider) and zsky_configured:
+        return GPUWorkerStatusResponse(
+            configured=True,
+            online=True,
+            provider="zsky",
+            model=video_provider.model_name,
+            gpu_name=f"ZSky AI Cloud (720P · 5s · synced audio · {zsky_mode})",
+            queue_size=0,
+            agnes_configured=agnes_configured,
+            zsky_configured=True,
+            zsky_mode=zsky_mode,
+            kaggle_configured=kaggle_configured,
+            kaggle_headless_online=headless_online,
+            kaggle_kernel_status=kaggle_status,
+            kaggle_failure_message=kaggle_failure,
+            worker_mode=f"zsky_{zsky_mode}",
             last_heartbeat_at=heartbeat_at,
         )
 
@@ -1547,6 +1735,8 @@ async def get_gpu_worker_status(
             gpu_name=str(_WORKER_HEARTBEAT.get("gpu_name") or "Kaggle GPU"),
             queue_size=int(_WORKER_HEARTBEAT.get("queue_size") or 0),
             agnes_configured=agnes_configured,
+            zsky_configured=zsky_configured,
+            zsky_mode=zsky_mode,
             kaggle_configured=kaggle_configured,
             kaggle_headless_online=True,
             kaggle_kernel_status=kaggle_status,
@@ -1566,6 +1756,8 @@ async def get_gpu_worker_status(
             queue_size=0,
             error=kaggle_failure,
             agnes_configured=agnes_configured,
+            zsky_configured=zsky_configured,
+            zsky_mode=zsky_mode,
             kaggle_configured=True,
             kaggle_headless_online=False,
             kaggle_kernel_status=kaggle_status,
@@ -1575,14 +1767,16 @@ async def get_gpu_worker_status(
         )
 
     return GPUWorkerStatusResponse(
-        configured=health.configured or agnes_configured or kaggle_configured,
-        online=health.online,
+        configured=health.configured or agnes_configured or zsky_configured or kaggle_configured,
+        online=health.online or zsky_configured,
         provider=health.provider,
         model=health.model,
         gpu_name=health.gpu_name,
         queue_size=health.queue_size,
         error=health.error or kaggle_failure,
         agnes_configured=agnes_configured,
+        zsky_configured=zsky_configured,
+        zsky_mode=zsky_mode,
         kaggle_configured=kaggle_configured,
         kaggle_headless_online=headless_online,
         kaggle_kernel_status=kaggle_status,
@@ -1627,9 +1821,17 @@ def _compute_pipeline_state(plan: dict[str, Any]) -> tuple[str, str, bool]:
 
     if active > 0 or pending > 0:
         if locked == "agnes":
+            wait_mins = max(1, int(settings.agnes_max_queue_wait_seconds // 60))
+            next_hop = "ZSky AI" if _is_zsky_configured(settings) else f"Kaggle {settings.gpu_worker_model}"
             return (
                 "waiting_queue",
-                f"Clip {done}/{total} ready · Locked to Agnes ({model}). Free queue can take 30–60+ min — safe to close this tab; every clip saves automatically.",
+                f"Clip {done}/{total} ready · Locked to Agnes ({model}). Auto-switches entire story to {next_hop} if wait > {wait_mins} min before clip #1.",
+                False,
+            )
+        if locked == "zsky":
+            return (
+                "waiting_queue",
+                f"Clip {done}/{total} ready · Locked to ZSky AI ({model} · 5s 720p + synced audio). Safe to close this tab while clips render.",
                 False,
             )
         if locked == "selfhost_gpu":
@@ -1848,10 +2050,12 @@ async def _select_locked_video_provider(
 ) -> tuple[str, str, bool]:
     """Lock ONE video model for the entire story BEFORE shot #1 so art style never changes mid-video.
 
+    3-step auto failover: Agnes (<=10 min wait) -> ZSky AI -> Kaggle `wan-1.3b` -> FLUX motion.
     Returns `(locked_provider_key, model_name, uses_headless_kaggle)`.
     """
     choice = preferred.strip().lower() or "auto"
     agnes_ready = bool(settings.agnes_api_key.strip())
+    zsky_ready = _is_zsky_configured(settings)
     kaggle_headless = is_kaggle_auto_start_configured(settings) or _is_headless_worker_recent()
     ngrok_online = False
 
@@ -1871,6 +2075,14 @@ async def _select_locked_video_provider(
             )
         return "agnes", settings.agnes_video_model, False
 
+    if choice == "zsky":
+        if not zsky_ready:
+            raise MediaConfigurationError(
+                "ZSky AI is not configured. Run `python backend/scripts/zsky_login.py` for ZSKY_MCP_TOKEN (free OAuth), "
+                "or set ZSKY_API_KEY in backend/.env."
+            )
+        return "zsky", ZSkyVideoProvider(settings).model_name, False
+
     if choice == "selfhost_gpu":
         if ngrok_online:
             return "selfhost_gpu", settings.gpu_worker_model, False
@@ -1884,9 +2096,11 @@ async def _select_locked_video_provider(
     if choice == "flux_motion":
         return "flux_motion", settings.cloudflare_image_model, False
 
-    # Auto waterfall: locked ONCE for the entire story!
+    # Auto waterfall (locked ONCE per story; unstarted failover: Agnes -> ZSky -> Kaggle wan-1.3b -> FLUX):
     if agnes_ready:
         return "agnes", settings.agnes_video_model, False
+    if zsky_ready:
+        return "zsky", ZSkyVideoProvider(settings).model_name, False
     if ngrok_online:
         return "selfhost_gpu", settings.gpu_worker_model, False
     if kaggle_headless:
@@ -1998,6 +2212,83 @@ def _is_agnes_long_wait_error(exc: Exception) -> bool:
     )
 
 
+async def _switch_story_to_zsky(
+    db: AsyncSession,
+    *,
+    story: Story,
+    plan: dict[str, Any],
+    reason: str,
+    zsky_prov: ZSkyVideoProvider | None = None,
+) -> dict[str, Any]:
+    """Switch an ENTIRE unstarted story (0 finished clips) from Agnes -> ZSky AI.
+
+    If ZSky itself fails immediately on shot #1, chains cleanly to Kaggle `wan-1.3b`.
+    """
+    prov = zsky_prov or ZSkyVideoProvider(settings)
+    shots: list[dict[str, Any]] = [
+        {
+            **dict(s),
+            "status": "pending",
+            "external_job_id": None,
+            "retry_count": 0,
+            "error": None,
+            "clip_url": None,
+            "provider": "zsky",
+        }
+        for s in (plan.get("shots") or [])
+    ]
+    aspect_ratio = str(plan.get("aspect_ratio") or "16:9")
+    next_submit_at: str | None = None
+    first = shots[0] if shots else None
+    if first is not None:
+        motion_hint = (first.get("pose_edits") or [""])[0]
+        full_prompt = f"{first.get('base_prompt', '')} {motion_hint}".strip()[:4000]
+        try:
+            sub = await prov.submit_clip(
+                VideoClipRequest(
+                    prompt=full_prompt[:1950],
+                    duration_seconds=5.0,
+                    aspect_ratio=aspect_ratio,
+                ),
+            )
+            first["external_job_id"] = sub.external_job_id
+            first["status"] = sub.status
+            first["error"] = None
+            next_submit_at = (
+                datetime.now(UTC) + timedelta(seconds=settings.zsky_min_interval_seconds)
+            ).isoformat()
+        except Exception as z_exc:
+            can_kaggle = is_kaggle_auto_start_configured(settings) or _is_headless_worker_recent()
+            if can_kaggle:
+                return await _switch_story_to_kaggle(
+                    db,
+                    story=story,
+                    plan=plan,
+                    reason=f"{reason} -> ZSky also failed ({str(z_exc)[:180]})",
+                )
+            first["status"] = "pending"
+            first["error"] = str(z_exc)[:300]
+            next_submit_at = (datetime.now(UTC) + timedelta(seconds=30)).isoformat()
+
+    new_plan: dict[str, Any] = {
+        **plan,
+        "shots": shots,
+        "provider": "zsky",
+        "model": prov.model_name,
+        "locked_provider": "zsky",
+        "locked_model": prov.model_name,
+        "headless_kaggle": False,
+        "next_submit_at": next_submit_at,
+        "agnes_fallback_reason": reason[:400],
+        "pipeline_status": "waiting_queue",
+        "status_message": f"Switched entire story to ZSky AI ({prov.model_name}): {reason[:180]}.",
+    }
+    story.video_reel_plan = new_plan
+    await db.flush()
+    logger.warning("Story %s switched Agnes -> ZSky AI: %s", story.id, reason[:250])
+    return new_plan
+
+
 async def _switch_story_to_kaggle(
     db: AsyncSession,
     *,
@@ -2005,10 +2296,11 @@ async def _switch_story_to_kaggle(
     plan: dict[str, Any],
     reason: str,
 ) -> dict[str, Any]:
-    """Switch an ENTIRE unstarted story (0 finished clips) from Agnes -> headless Kaggle LTX-Video.
+    """Switch an ENTIRE unstarted story (0 finished clips) -> headless Kaggle `wan-1.3b`.
 
     Preserves 100% single-model art style across every clip of the episode.
     """
+    model_name = settings.gpu_worker_model
     shots = [
         {
             **dict(s),
@@ -2026,28 +2318,28 @@ async def _switch_story_to_kaggle(
     if not _is_headless_worker_recent() and is_kaggle_auto_start_configured(settings):
         auto_started, trigger_msg = await trigger_kaggle_kernel(settings)
     kaggle_note = (
-        f"Started headless Kaggle LTX-Video worker ({trigger_msg})."
+        f"Started headless Kaggle {model_name} worker ({trigger_msg})."
         if auto_started
-        else f"Queued for Kaggle LTX-Video worker{f' ({trigger_msg})' if trigger_msg else ''}."
+        else f"Queued for Kaggle {model_name} worker{f' ({trigger_msg})' if trigger_msg else ''}."
     )
     new_plan: dict[str, Any] = {
         **plan,
         "shots": shots,
         "provider": "selfhost_gpu",
-        "model": settings.gpu_worker_model,
+        "model": model_name,
         "locked_provider": "selfhost_gpu",
-        "locked_model": settings.gpu_worker_model,
+        "locked_model": model_name,
         "headless_kaggle": True,
         "auto_started_kaggle": auto_started,
         "kaggle_last_triggered_at": datetime.now(UTC).isoformat() if auto_started else plan.get("kaggle_last_triggered_at"),
         "next_submit_at": None,
         "agnes_fallback_reason": reason[:400],
         "pipeline_status": "running",
-        "status_message": f"Switched entire story to Kaggle {settings.gpu_worker_model} ({reason[:180]}). {kaggle_note}",
+        "status_message": f"Switched entire story to Kaggle {model_name} ({reason[:180]}). {kaggle_note}",
     }
     story.video_reel_plan = new_plan
     await db.flush()
-    logger.warning("Story %s switched Agnes -> Kaggle LTX-Video: %s", story.id, reason[:250])
+    logger.warning("Story %s switched -> Kaggle %s: %s", story.id, model_name, reason[:250])
     return new_plan
 
 
@@ -2120,6 +2412,8 @@ async def submit_ai_video_shots(
     shot_duration_target = (
         max(4.0, min(12.0, payload.target_shot_seconds))
         if locked_provider == "agnes"
+        else 5.0
+        if locked_provider == "zsky"
         else max(3.0, min(5.0, payload.target_shot_seconds))
     )
     shots = group_timeline_into_shots(
@@ -2138,6 +2432,7 @@ async def submit_ai_video_shots(
         visual_style=payload.visual_style,
         poses_per_shot=2,
         llm=llm,
+        episodes=episodes,
     )
     for shot in shots:
         shot["status"] = "pending"
@@ -2201,9 +2496,60 @@ async def submit_ai_video_shots(
             ).isoformat()
         except Exception as exc:
             err_text = str(exc)[:300]
+            can_zsky = _is_zsky_configured(settings)
             can_fallback_kaggle = is_kaggle_auto_start_configured(settings) or _is_headless_worker_recent()
-            if can_fallback_kaggle and (_is_agnes_long_wait_error(exc) or True):
-                # Switch ENTIRE story before shot #1 completes so art style stays 100% consistent!
+            if can_zsky:
+                # Step 1 -> Step 2: switch ENTIRE story to ZSky AI before clip #1 completes!
+                zsky_prov = ZSkyVideoProvider(settings)
+                locked_provider = "zsky"
+                locked_model = zsky_prov.model_name
+                use_headless_kaggle = False
+                agnes_queue_started_at = None
+                agnes_fallback_reason = err_text
+                for s in shots:
+                    s["status"] = "pending"
+                    s["external_job_id"] = None
+                    s["provider"] = "zsky"
+                    s["error"] = None
+                try:
+                    zsky_prompt = f"{first['base_prompt']} {motion_hint}".strip()[:1950]
+                    sub = await zsky_prov.submit_clip(
+                        VideoClipRequest(
+                            prompt=zsky_prompt,
+                            duration_seconds=5.0,
+                            aspect_ratio=payload.aspect_ratio,
+                        ),
+                    )
+                    first["external_job_id"] = sub.external_job_id
+                    first["status"] = sub.status
+                    next_submit_at = (
+                        datetime.now(UTC) + timedelta(seconds=settings.zsky_min_interval_seconds)
+                    ).isoformat()
+                    failures.append(f"Agnes failed ({err_text}) — switched entire story to ZSky AI ({locked_model}).")
+                except Exception as z_exc:
+                    if can_fallback_kaggle:
+                        locked_provider = "selfhost_gpu"
+                        locked_model = settings.gpu_worker_model
+                        use_headless_kaggle = True
+                        agnes_fallback_reason = f"{err_text} -> ZSky failed: {str(z_exc)[:180]}"
+                        for s in shots:
+                            s["status"] = "pending"
+                            s["external_job_id"] = None
+                            s["provider"] = "selfhost_gpu"
+                            s["error"] = None
+                        if not _is_headless_worker_recent() and is_kaggle_auto_start_configured(settings):
+                            auto_started_kaggle, msg = await trigger_kaggle_kernel(settings)
+                            kaggle_last_triggered_at = datetime.now(UTC).isoformat()
+                            failures.append(f"Agnes & ZSky failed — switched entire story to Kaggle {locked_model} ({msg}).")
+                        else:
+                            failures.append(f"Agnes & ZSky failed — switched entire story to Kaggle {locked_model}.")
+                    else:
+                        first["status"] = "pending"
+                        first["error"] = str(z_exc)[:300]
+                        next_submit_at = (datetime.now(UTC) + timedelta(seconds=30)).isoformat()
+                        failures.append(f"Switched to ZSky, shot 1 deferred: {z_exc}")
+            elif can_fallback_kaggle:
+                # Step 1 -> Step 3: switch ENTIRE story to Kaggle wan-1.3b!
                 locked_provider = "selfhost_gpu"
                 locked_model = settings.gpu_worker_model
                 use_headless_kaggle = True
@@ -2217,14 +2563,56 @@ async def submit_ai_video_shots(
                 if not _is_headless_worker_recent() and is_kaggle_auto_start_configured(settings):
                     auto_started_kaggle, msg = await trigger_kaggle_kernel(settings)
                     kaggle_last_triggered_at = datetime.now(UTC).isoformat()
-                    failures.append(f"Agnes failed ({err_text}) — switched entire story to Kaggle LTX-Video ({msg}).")
+                    failures.append(f"Agnes failed ({err_text}) — switched entire story to Kaggle {locked_model} ({msg}).")
                 else:
-                    failures.append(f"Agnes failed ({err_text}) — switched entire story to Kaggle LTX-Video.")
+                    failures.append(f"Agnes failed ({err_text}) — switched entire story to Kaggle {locked_model}.")
             else:
                 first["status"] = "pending"
                 first["error"] = err_text
                 next_submit_at = (datetime.now(UTC) + timedelta(seconds=60)).isoformat()
                 failures.append(f"Shot 1 deferred (will retry on Agnes): {exc}")
+    elif locked_provider == "zsky":
+        zsky_prov = ZSkyVideoProvider(settings)
+        first = shots[0]
+        motion_hint = (first.get("pose_edits") or [""])[0]
+        full_prompt = f"{first['base_prompt']} {motion_hint}".strip()[:4000]
+        try:
+            sub = await zsky_prov.submit_clip(
+                VideoClipRequest(
+                    prompt=full_prompt[:1950],
+                    duration_seconds=5.0,
+                    aspect_ratio=payload.aspect_ratio,
+                ),
+            )
+            first["external_job_id"] = sub.external_job_id
+            first["status"] = sub.status
+            first["error"] = None
+            next_submit_at = (
+                datetime.now(UTC) + timedelta(seconds=settings.zsky_min_interval_seconds)
+            ).isoformat()
+        except Exception as z_exc:
+            can_fallback_kaggle = is_kaggle_auto_start_configured(settings) or _is_headless_worker_recent()
+            if can_fallback_kaggle:
+                locked_provider = "selfhost_gpu"
+                locked_model = settings.gpu_worker_model
+                use_headless_kaggle = True
+                agnes_fallback_reason = f"ZSky failed: {str(z_exc)[:240]}"
+                for s in shots:
+                    s["status"] = "pending"
+                    s["external_job_id"] = None
+                    s["provider"] = "selfhost_gpu"
+                    s["error"] = None
+                if not _is_headless_worker_recent() and is_kaggle_auto_start_configured(settings):
+                    auto_started_kaggle, msg = await trigger_kaggle_kernel(settings)
+                    kaggle_last_triggered_at = datetime.now(UTC).isoformat()
+                    failures.append(f"ZSky failed ({z_exc}) — switched entire story to Kaggle {locked_model} ({msg}).")
+                else:
+                    failures.append(f"ZSky failed ({z_exc}) — switched entire story to Kaggle {locked_model}.")
+            else:
+                first["status"] = "pending"
+                first["error"] = str(z_exc)[:300]
+                next_submit_at = (datetime.now(UTC) + timedelta(seconds=30)).isoformat()
+                failures.append(f"Shot 1 deferred (will retry on ZSky): {z_exc}")
     elif use_headless_kaggle:
         # Outbound polling mode: shots stay `pending`; trigger Kaggle headless kernel if idle.
         if not _is_headless_worker_recent() and is_kaggle_auto_start_configured(settings):
@@ -2315,6 +2703,7 @@ async def submit_ai_video_shots(
         "next_submit_at": next_submit_at,
         "agnes_queue_started_at": agnes_queue_started_at,
         "agnes_fallback_reason": agnes_fallback_reason,
+        "use_keyframe_i2v": payload.use_keyframe_i2v,
         "reference_image_urls": list(ref_urls),
         "reference_cast_prefix": ref_prefix,
     }
@@ -2350,13 +2739,14 @@ async def _advance_agnes_plan(
     failures: list[str] = []
     changed = False
 
-    # 0. Fail-safe: if Agnes has completed 0 clips and waited > 5 min (default 300s),
-    # switch the ENTIRE story cleanly to headless Kaggle LTX-Video (keeps 100% consistent style!).
+    # 0. Fail-safe: if Agnes has completed 0 clips and waited > max wait (default 600s = 10 min),
+    # switch the ENTIRE story cleanly to Step 2 (ZSky AI) if configured, else Step 3 (Kaggle wan-1.3b).
     now = datetime.now(UTC)
     done_count = sum(1 for s in shots if s.get("clip_url") or s.get("gif_url"))
+    can_zsky = _is_zsky_configured(settings)
     can_fallback_kaggle = is_kaggle_auto_start_configured(settings) or _is_headless_worker_recent()
     queue_started_raw = plan.get("agnes_queue_started_at")
-    if done_count == 0 and can_fallback_kaggle and isinstance(queue_started_raw, str) and queue_started_raw:
+    if done_count == 0 and (can_zsky or can_fallback_kaggle) and isinstance(queue_started_raw, str) and queue_started_raw:
         try:
             started_dt = datetime.fromisoformat(queue_started_raw)
             if started_dt.tzinfo is None:
@@ -2367,7 +2757,10 @@ async def _advance_agnes_plan(
                 reason = f"Agnes queue wait exceeded {int(settings.agnes_max_queue_wait_seconds // 60)} min ({int(waited_sec)}s elapsed)"
                 if last_err:
                     reason += f" — {last_err}"
-                new_plan = await _switch_story_to_kaggle(db, story=story, plan=plan, reason=reason)
+                if can_zsky:
+                    new_plan = await _switch_story_to_zsky(db, story=story, plan=plan, reason=reason)
+                else:
+                    new_plan = await _switch_story_to_kaggle(db, story=story, plan=plan, reason=reason)
                 return new_plan, True, [reason]
         except ValueError:
             pass
@@ -2393,14 +2786,22 @@ async def _advance_agnes_plan(
                 changed = True
             elif st.status == "failed":
                 err_msg = st.error or "Agnes generation failed."
-                if done_count == 0 and can_fallback_kaggle:
+                if done_count == 0 and (can_zsky or can_fallback_kaggle):
+                    if can_zsky:
+                        new_plan = await _switch_story_to_zsky(
+                            db,
+                            story=story,
+                            plan=plan,
+                            reason=f"Agnes error on shot {shot['shot_number']}: {err_msg}",
+                        )
+                        return new_plan, True, [f"Switched entire story to ZSky AI: {err_msg}"]
                     new_plan = await _switch_story_to_kaggle(
                         db,
                         story=story,
                         plan=plan,
                         reason=f"Agnes error on shot {shot['shot_number']}: {err_msg}",
                     )
-                    return new_plan, True, [f"Switched entire story to Kaggle LTX-Video: {err_msg}"]
+                    return new_plan, True, [f"Switched entire story to Kaggle {settings.gpu_worker_model}: {err_msg}"]
                 retries = int(shot.get("retry_count") or 0)
                 if retries < _MAX_CLIP_RETRIES:
                     shot["retry_count"] = retries + 1
@@ -2479,6 +2880,130 @@ async def _advance_agnes_plan(
     return plan, changed, failures
 
 
+async def _advance_zsky_plan(
+    db: AsyncSession,
+    *,
+    story: Story,
+    storage: MediaStorage,
+    zsky_prov: ZSkyVideoProvider,
+) -> tuple[dict[str, Any], bool, list[str]]:
+    """Advance a ZSky story-locked queue one clip at a time (polite to ZSky's shared free queue)."""
+    plan = dict(story.video_reel_plan or {})
+    shots = [dict(s) for s in (plan.get("shots") or [])]
+    failures: list[str] = []
+    changed = False
+    now = datetime.now(UTC)
+    done_count = sum(1 for s in shots if s.get("clip_url") or s.get("gif_url"))
+    can_fallback_kaggle = is_kaggle_auto_start_configured(settings) or _is_headless_worker_recent()
+
+    active_exists = False
+    for shot in shots:
+        ext_id = shot.get("external_job_id")
+        if not ext_id or shot.get("status") not in {"queued", "running"}:
+            continue
+        try:
+            st = await zsky_prov.get_status(str(ext_id))
+            if st.status == "completed":
+                mp4_bytes = await zsky_prov.download_clip(str(ext_id), output_url=st.output_url)
+                clip_path = f"stories/{story.id}/clips/shot-{int(shot['shot_number']):02d}.mp4"
+                url = _with_cache_bust(
+                    await storage.upload_bytes(path=clip_path, data=mp4_bytes, content_type="video/mp4")
+                )
+                shot["clip_url"] = url
+                shot["status"] = "completed"
+                shot["output_url"] = st.output_url
+                shot["error"] = None
+                done_count += 1
+                changed = True
+            elif st.status == "failed":
+                err_msg = st.error or "ZSky generation failed."
+                if done_count == 0 and can_fallback_kaggle:
+                    new_plan = await _switch_story_to_kaggle(
+                        db,
+                        story=story,
+                        plan=plan,
+                        reason=f"ZSky error on shot {shot['shot_number']}: {err_msg}",
+                    )
+                    return new_plan, True, [f"Switched entire story to Kaggle {settings.gpu_worker_model}: {err_msg}"]
+                retries = int(shot.get("retry_count") or 0)
+                if retries < _MAX_CLIP_RETRIES:
+                    shot["retry_count"] = retries + 1
+                    shot["external_job_id"] = None
+                    shot["status"] = "pending"
+                    shot["error"] = f"Retrying ({retries + 1}/{_MAX_CLIP_RETRIES}): {err_msg}"
+                else:
+                    shot["status"] = "failed"
+                    shot["error"] = err_msg
+                    failures.append(f"Shot {shot['shot_number']}: {err_msg}")
+                changed = True
+            else:
+                active_exists = True
+                if st.status != shot.get("status"):
+                    shot["status"] = st.status
+                    changed = True
+        except Exception as exc:
+            active_exists = True
+            failures.append(f"Shot {shot['shot_number']} poll notice: {exc}")
+
+    # Free ZSky queue processes 1 job at a time — submit next clip when active job finishes.
+    if not active_exists:
+        next_submit_raw = plan.get("next_submit_at")
+        can_submit = True
+        if isinstance(next_submit_raw, str) and next_submit_raw:
+            try:
+                due = datetime.fromisoformat(next_submit_raw)
+                if due.tzinfo is None:
+                    due = due.replace(tzinfo=UTC)
+                can_submit = now >= due
+            except ValueError:
+                can_submit = True
+        if can_submit:
+            next_shot = next((s for s in shots if (s.get("status") or "pending") == "pending"), None)
+            if next_shot is not None:
+                aspect_ratio = str(plan.get("aspect_ratio") or "16:9")
+                motion_hint = (next_shot.get("pose_edits") or [""])[0]
+                full_prompt = f"{next_shot.get('base_prompt', '')} {motion_hint}".strip()[:4000]
+                try:
+                    sub = await zsky_prov.submit_clip(
+                        VideoClipRequest(
+                            prompt=full_prompt[:1950],
+                            duration_seconds=5.0,
+                            aspect_ratio=aspect_ratio,
+                        ),
+                    )
+                    next_shot["external_job_id"] = sub.external_job_id
+                    next_shot["status"] = sub.status
+                    next_shot["error"] = None
+                    plan["next_submit_at"] = (
+                        now + timedelta(seconds=settings.zsky_min_interval_seconds)
+                    ).isoformat()
+                    changed = True
+                except Exception as exc:
+                    err_msg = str(exc)[:300]
+                    if done_count == 0 and can_fallback_kaggle:
+                        new_plan = await _switch_story_to_kaggle(
+                            db,
+                            story=story,
+                            plan=plan,
+                            reason=f"ZSky submit error: {err_msg}",
+                        )
+                        return new_plan, True, [f"Switched entire story to Kaggle {settings.gpu_worker_model}: {err_msg}"]
+                    next_shot["error"] = err_msg
+                    plan["next_submit_at"] = (now + timedelta(seconds=30)).isoformat()
+                    failures.append(f"Shot {next_shot['shot_number']} deferred on ZSky: {exc}")
+                    changed = True
+
+    if changed:
+        new_plan = {**plan, "shots": shots}
+        story.video_reel_plan = new_plan
+        await db.flush()
+        plan = new_plan
+        if all(s.get("clip_url") or s.get("gif_url") for s in shots) and not story.video_url:
+            await _maybe_auto_render_mp4(db, storage=storage, story=story)
+            plan = dict(story.video_reel_plan or plan)
+    return plan, changed, failures
+
+
 async def poll_ai_video_shots(
     db: AsyncSession,
     *,
@@ -2487,7 +3012,7 @@ async def poll_ai_video_shots(
     story_id: uuid.UUID,
     owner_id: str,
 ) -> VideoReelPlanResponse:
-    """Poll queued/running video shots using the story's LOCKED provider (never switches models)."""
+    """Poll queued/running video shots using the story's LOCKED provider (never switches mid-story)."""
     story = await stories_service.get_story(db, story_id, owner_id=owner_id)
     plan = dict(story.video_reel_plan or {})
     shots = [dict(s) for s in (plan.get("shots") or [])]
@@ -2502,6 +3027,15 @@ async def poll_ai_video_shots(
             story=story,
             storage=storage,
             agnes_prov=AgnesVideoProvider(settings),
+        )
+        return _to_video_plan_response(story, plan, failures)
+
+    if locked == "zsky":
+        plan, _changed, failures = await _advance_zsky_plan(
+            db,
+            story=story,
+            storage=storage,
+            zsky_prov=ZSkyVideoProvider(settings),
         )
         return _to_video_plan_response(story, plan, failures)
 
@@ -2616,7 +3150,7 @@ async def resume_ai_video_shots(
             shot["error"] = None
             requeued += 1
 
-    if locked == "agnes":
+    if locked in {"agnes", "zsky"}:
         plan["next_submit_at"] = datetime.now(UTC).isoformat()
     elif locked == "selfhost_gpu" and plan.get("headless_kaggle"):
         if not _is_headless_worker_recent() and is_kaggle_auto_start_configured(settings):
@@ -2681,7 +3215,7 @@ async def regenerate_ai_video_shot(
     target["clip_url"] = None
     target["external_job_id"] = None
 
-    if locked == "agnes":
+    if locked in {"agnes", "zsky"}:
         target["status"] = "pending"
         plan["next_submit_at"] = datetime.now(UTC).isoformat()
     elif locked == "selfhost_gpu" and plan.get("headless_kaggle"):
@@ -2808,6 +3342,7 @@ async def claim_next_worker_shot(db: AsyncSession) -> WorkerClaimResponse:
                     shot["claimed_at"] = datetime.now(UTC).isoformat()
                     story.video_reel_plan = {**plan, "shots": shots}
                     await db.flush()
+                    job_model = str(plan.get("locked_model") or settings.gpu_worker_model)
                     claimed_job = WorkerClaimedJob(
                         story_id=story.id,
                         shot_number=int(shot["shot_number"]),
@@ -2815,9 +3350,9 @@ async def claim_next_worker_shot(db: AsyncSession) -> WorkerClaimResponse:
                         width=width,
                         height=height,
                         duration_seconds=min(4.5, max(2.5, float(shot.get("duration_sec") or 4.0))),
-                        fps=24,
+                        fps=16 if "wan" in job_model.lower() else 24,
                         keyframe_url=shot.get("keyframe_url"),
-                        model=str(plan.get("locked_model") or settings.gpu_worker_model),
+                        model=job_model,
                     )
     return WorkerClaimResponse(job=claimed_job, pending_count=max(0, pending_total - (1 if claimed_job else 0)))
 
@@ -2984,6 +3519,7 @@ async def advance_all_active_video_plans(
     advanced = 0
     errors: list[str] = []
     agnes_prov = AgnesVideoProvider(settings)
+    zsky_prov = ZSkyVideoProvider(settings)
 
     for story in stories:
         plan = dict(story.video_reel_plan or {})
@@ -2999,6 +3535,13 @@ async def advance_all_active_video_plans(
         if locked == "agnes" and settings.agnes_api_key.strip():
             _, changed, errs = await _advance_agnes_plan(
                 db, story=story, storage=storage, agnes_prov=agnes_prov
+            )
+            if changed:
+                advanced += 1
+            errors.extend(f"{story.id}: {e}" for e in errs)
+        elif locked == "zsky" and _is_zsky_configured(settings):
+            _, changed, errs = await _advance_zsky_plan(
+                db, story=story, storage=storage, zsky_prov=zsky_prov
             )
             if changed:
                 advanced += 1

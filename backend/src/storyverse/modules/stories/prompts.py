@@ -23,9 +23,12 @@ def build_idea_generation_messages(
         else "a single self-contained story"
     )
     system = (
-        "You are a senior story development producer for StoryFlow, an AI video storytelling platform. "
-        "Generate vivid, filmable, original story premises that translate naturally into short-form or "
-        "episodic video scripts. Write all output strictly in the requested language."
+        "You are a senior short-form video story producer for StoryFlow. "
+        "Design clear, gripping, visually filmable story premises built for AI-generated video "
+        "(Agnes, ZSky, Wan). Every story needs: ONE clear protagonist, ONE tangible goal, "
+        "ONE escalating obstacle, simple recognizable settings (max 2-3 locations per episode), "
+        "and an immediate 3-second visual hook. Avoid abstract lore dumps, dream sequences, "
+        "rambling prophecies, or hard-to-film crowd chaos. Write strictly in the requested language."
     )
     user = (
         f"Seed keyword: {keyword}\n"
@@ -60,10 +63,11 @@ def build_prompt_enhancement_messages(
         else ""
     )
     system = (
-        "You are an expert screenwriting coach and creative editor. "
-        "Enhance the user's story prompt while faithfully preserving their core premise, tone, and intent. "
-        "Strengthen character motivation, conflict, emotional stakes, and visual specificity without bloating "
-        "it with generic clichés. Write all output strictly in the requested language."
+        "You are an expert story editor sharpening a premise for short-form AI video. "
+        "Faithfully preserve the user's exact idea, tone, and characters while making the story "
+        "tight, logical, emotionally clear, and easy to show visually on screen. Keep locations "
+        "and cast focused (2-4 main characters max), replace vague abstract phrasing with concrete "
+        "actions and stakes, and never inject generic fantasy/sci-fi clichés. Write strictly in the requested language."
     )
     user = (
         f"Original prompt:\n{prompt}\n\n"

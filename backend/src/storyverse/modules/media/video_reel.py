@@ -14,6 +14,7 @@ from pydantic import BaseModel, Field
 from storyverse.config import settings
 from storyverse.integrations.llm.base import LLMMessage, LLMProvider
 from storyverse.modules.characters.models import Character
+from storyverse.modules.media.prompts import extract_spoken_beats_from_scene
 from storyverse.modules.scripts.models import Episode
 from storyverse.modules.stories.models import Story
 
@@ -35,10 +36,10 @@ _RENDER_DIMS: dict[str, tuple[int, int]] = {
 }
 
 _STYLE_DESC: dict[str, str] = {
-    "2d_anime": "cinematic 2D animated film frame, Makoto Shinkai inspired lush lighting, clean expressive animation art, NO text, NO subtitles, NO comic borders, NO speech bubbles, NO watermarks",
-    "2d_cartoon": "charming modern 2D animated series still, crisp clean outlines, vibrant warm palette, expressive character animation, NO text, NO subtitles, NO comic borders, NO speech bubbles, NO watermarks",
-    "3d_animation": "stylized 3D animated short film frame, Pixar-quality lighting and depth, expressive characters, NO text, NO subtitles, NO comic borders, NO speech bubbles, NO watermarks",
-    "real_person": "cinematic live-action movie still, 35mm lens, shallow depth of field, natural film lighting, NO text, NO subtitles, NO borders, NO watermarks",
+    "2d_anime": "clean stylized 2D animation film frame, clear line art, smooth cel-shaded colors, uncluttered atmospheric background, NO text, NO subtitles, NO comic borders, NO speech bubbles, NO watermarks",
+    "2d_cartoon": "clean modern 2D animated series still, crisp uniform outlines, flat cel shading, bold solid outfit colors, uncluttered background, NO text, NO subtitles, NO comic borders, NO speech bubbles, NO watermarks",
+    "3d_animation": "clean stylized 3D animated short frame, smooth simplified surfaces, soft even lighting, solid readable outfit colors, uncluttered background, NO text, NO subtitles, NO comic borders, NO speech bubbles, NO watermarks",
+    "real_person": "clean natural live-action TV frame, soft even daylight, uncluttered background, clear framing, authentic colors, NO text, NO subtitles, NO borders, NO watermarks",
 }
 
 
@@ -50,7 +51,7 @@ class _LLMShotMotion(BaseModel):
 
 
 class _LLMShotMotionPlan(BaseModel):
-    shots: list[_LLMShotMotion] = Field(min_length=1, max_length=12)
+    shots: list[_LLMShotMotion] = Field(min_length=1, max_length=60)
 
 
 def get_generation_dims(aspect_ratio: str) -> tuple[int, int]:
@@ -65,30 +66,19 @@ def build_fallback_timeline(
     story: Story,
     episodes: list[Episode],
 ) -> list[dict[str, Any]]:
-    """Build a proportional word-count timeline when audio predates exact cue capture."""
+    """Build a proportional word-count timeline strictly from SPOKEN beats (never backgrounds)."""
     raw_beats: list[tuple[int, int, str, str, str]] = []
     for ep in sorted(episodes, key=lambda e: e.episode_number):
         for idx, sc in enumerate(ep.script_scenes or []):
             sc_num = int(sc.get("scene_number") or idx + 1)
-            opening = str(sc.get("action_opening") or "").strip()
-            if opening:
-                raw_beats.append((ep.episode_number, sc_num, "opening", "NARRATOR", opening))
-            for d_idx, dl in enumerate(sc.get("dialogue") or []):
-                if not isinstance(dl, dict):
-                    continue
-                sp = str(dl.get("speaker") or "NARRATOR").strip()
-                ln = str(dl.get("line") or "").strip()
-                if ln:
-                    raw_beats.append((ep.episode_number, sc_num, f"dialogue:{d_idx}", sp, ln))
-            closing = str(sc.get("action_closing") or "").strip()
-            if closing:
-                raw_beats.append((ep.episode_number, sc_num, "closing", "NARRATOR", closing))
+            for anchor, speaker, spoken in extract_spoken_beats_from_scene(sc):
+                raw_beats.append((ep.episode_number, sc_num, anchor, speaker, spoken))
 
     if not raw_beats:
         text = (story.synopsis or story.enhanced_prompt or story.user_prompt or story.title).strip()
         sentences = [s.strip() for s in text.replace("\n", " ").split(".") if s.strip()]
         for i, s in enumerate(sentences or [text]):
-            raw_beats.append((1, i + 1, "opening", "NARRATOR", s))
+            raw_beats.append((1, i + 1, "narration", "NARRATOR", s))
 
     weights = [max(4, len(b[4].split())) for b in raw_beats]
     total_w = sum(weights)
@@ -292,30 +282,52 @@ async def plan_shot_motion_prompts(
     visual_style: VideoVisualStyle,
     poses_per_shot: int,
     llm: LLMProvider | None,
+    episodes: list[Episode] | None = None,
 ) -> list[dict[str, Any]]:
-    """Populate `base_prompt` + consistent-character `pose_edits` for every shot."""
+    """Populate `base_prompt` + consistent-character motion prompts synced with scene visuals."""
     style_desc = _STYLE_DESC.get(visual_style, _STYLE_DESC["2d_anime"])
     char_hint = ", ".join(
-        f"{c.name}: {(c.description or '').strip()[:90]}" if c.description else c.name
+        f"{c.name} ({(c.description or '').strip()[:110]})" if c.description else c.name
         for c in characters[:4]
     )
 
-    # Default heuristic pose motions (always populated as reliable fallback)
+    # Map (episode_number, scene_number) -> rich visual description (kept OUT of voice TTS!).
+    visual_by_scene: dict[tuple[int, int], str] = {}
+    for ep in episodes or []:
+        for idx, sc in enumerate(ep.script_scenes or []):
+            sc_num = int(sc.get("scene_number") or idx + 1)
+            vis_parts: list[str] = []
+            if sc.get("visual_summary"):
+                vis_parts.append(str(sc["visual_summary"]).strip())
+            if sc.get("slugline"):
+                vis_parts.append(str(sc["slugline"]).strip())
+            if sc.get("action_opening"):
+                vis_parts.append(str(sc["action_opening"]).strip()[:180])
+            if sc.get("action_closing"):
+                vis_parts.append(str(sc["action_closing"]).strip()[:140])
+            if vis_parts:
+                visual_by_scene[(ep.episode_number, sc_num)] = " ".join(vis_parts)[:360]
+
+    # Default heuristic pose/motion prompts (always populated as reliable fallback)
     for shot in shots:
-        text = str(shot["caption"]).strip()
-        char_clause = f" Recurring cast: {char_hint}." if char_hint else ""
+        ep_num = int(shot.get("episode_number") or 1)
+        sc_num = int(shot.get("scene_number") or 1)
+        vis_ctx = visual_by_scene.get((ep_num, sc_num), "")
+        spoken = str(shot["caption"]).strip()
+        scene_desc = f"{vis_ctx} Beat: {spoken[:160]}" if vis_ctx else spoken[:260]
+        char_clause = f" Recurring cast (exact appearance): {char_hint}." if char_hint else ""
+        shot["visual_context"] = vis_ctx
         shot["base_prompt"] = (
-            f"Full-bleed movie frame for '{story.title}' ({story.genre.value}): {text[:320]}."
+            f"Single clean shot for '{story.title}' ({story.genre.value}): {scene_desc.strip()}."
             f"{char_clause} Style: {style_desc}."
         )
         edit2 = (
-            "Keep the exact same character, clothes, colors, lighting, background, and art style. "
-            "Animate forward in motion: dynamic movement, slight wind in hair and clothes, changed facial "
-            "expression, natural follow-through of the action happening in this scene."
+            "Keep the exact same character, clothes, colors, background, and art style. "
+            "ONE simple smooth motion: gentle natural gesture, expression shift, subtle camera push-in."
         )
         edit3 = (
-            "Keep the exact same character, clothes, colors, lighting, background, and art style. "
-            "Show the emotional reaction and climax beat of the movement with shifting light and subtle camera depth."
+            "Keep the exact same character, clothes, colors, background, and art style. "
+            "Show the clear emotional reaction with steady framing."
         )
         shot["pose_edits"] = [edit2] if poses_per_shot <= 2 else [edit2, edit3]
 
@@ -323,22 +335,24 @@ async def plan_shot_motion_prompts(
         return shots
 
     shot_listing = "\n".join(
-        f"Shot {s['shot_number']} ({s['duration_sec']:.1f}s, speaker={s['speaker']}): {s['caption']}"
+        f"Shot {s['shot_number']} ({s['duration_sec']:.1f}s, speaker={s['speaker']}): "
+        f"SPOKEN=\"{s['caption']}\" | VISUAL_CONTEXT=\"{str(s.get('visual_context') or '')[:220]}\""
         for s in shots
     )
     messages = [
         LLMMessage(
             role="system",
             content=(
-                "You are an animation director turning story beats into short looping animated GIF shots. "
-                "For each shot, write:\n"
-                "- `base_prompt`: rich visual description of the starting frame (characters, pose, clothes, setting, lighting). "
-                "NEVER include text, subtitles, comic borders, or speech bubbles.\n"
-                "- `pose_edit_2`: MUST begin with 'Keep the exact same character, outfit, background, and art style. Now...' "
-                "and describe a clear visible movement/action change (e.g. raises sword, pillar cracks and tilts, eyes widen, steps forward).\n"
-                "- `pose_edit_3`: MUST begin with 'Keep the exact same character, outfit, background, and art style. Now...' "
-                "and describe the follow-through / impact / reaction frame (e.g. rubble collapses in dust, bright smile, flame flares).\n"
-                f"Maintain consistent character appearances across all shots: {char_hint or story.title}."
+                "You are an AI video director converting story scenes into clean, consistent video shot prompts "
+                "for Agnes / ZSky / Wan2.1. Follow these rules strictly:\n"
+                "- Write `base_prompt` showing WHAT THE VIEWER SEES (who is in frame, exact clothing/colors from the cast sheet, "
+                "simple uncluttered setting, ONE clear action matching VISUAL_CONTEXT and SPOKEN). "
+                "Never describe abstract thoughts, NEVER include text/subtitles/borders/watermarks, and never overload with 4+ actions.\n"
+                "- Write `pose_edit_2` beginning with 'Keep the exact same character, outfit, background, and art style. ' "
+                "with ONE smooth simple camera or character motion (e.g. 'Slow push-in as she steps forward and looks up.').\n"
+                "- Write `pose_edit_3` beginning with 'Keep the exact same character, outfit, background, and art style. ' "
+                "with a steady reaction beat.\n"
+                f"Locked cast appearance sheet (repeat faithfully whenever a character appears): {char_hint or story.title}."
             ),
         ),
         LLMMessage(

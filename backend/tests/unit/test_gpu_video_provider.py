@@ -321,12 +321,12 @@ class TestVideoProviders(unittest.IsolatedAsyncioTestCase):
         assert matched_caption is not None
         self.assertEqual(matched_caption.name, "Lulu")
 
-    async def test_agnes_wait_over_5min_or_error_switches_entire_story_to_kaggle(self) -> None:
+    async def test_agnes_wait_over_10min_switches_to_zsky_then_kaggle_wan(self) -> None:
         from datetime import UTC, datetime, timedelta
         from storyverse.modules.media import service as media_service
         from storyverse.modules.stories.models import Genre, Story, StoryFormat
 
-        old_started = (datetime.now(UTC) - timedelta(seconds=360)).isoformat()
+        old_started = (datetime.now(UTC) - timedelta(seconds=660)).isoformat()
         story = Story(
             title="Test",
             genre=Genre.FANTASY,
@@ -339,8 +339,8 @@ class TestVideoProviders(unittest.IsolatedAsyncioTestCase):
                 "provider": "agnes",
                 "agnes_queue_started_at": old_started,
                 "shots": [
-                    {"shot_number": 1, "status": "queued", "external_job_id": "v1", "clip_url": None},
-                    {"shot_number": 2, "status": "pending", "external_job_id": None, "clip_url": None},
+                    {"shot_number": 1, "status": "queued", "external_job_id": "v1", "clip_url": None, "base_prompt": "Hero steps forward"},
+                    {"shot_number": 2, "status": "pending", "external_job_id": None, "clip_url": None, "base_prompt": "Hero looks up"},
                 ],
             },
         )
@@ -348,7 +348,9 @@ class TestVideoProviders(unittest.IsolatedAsyncioTestCase):
         storage = AsyncMock()
         agnes_prov = MagicMock()
 
+        # Case A: ZSky unconfigured -> jumps straight to Kaggle wan-1.3b
         with (
+            patch.object(media_service, "_is_zsky_configured", return_value=False),
             patch.object(media_service, "is_kaggle_auto_start_configured", return_value=True),
             patch.object(media_service, "_is_headless_worker_recent", return_value=False),
             patch.object(media_service, "trigger_kaggle_kernel", new=AsyncMock(return_value=(True, "v2"))) as mock_trigger,
@@ -362,13 +364,154 @@ class TestVideoProviders(unittest.IsolatedAsyncioTestCase):
 
         self.assertTrue(changed)
         self.assertEqual(new_plan["locked_provider"], "selfhost_gpu")
-        self.assertEqual(new_plan["locked_model"], "ltx-video")
+        self.assertEqual(new_plan["locked_model"], "wan-1.3b")
         self.assertTrue(new_plan["headless_kaggle"])
         self.assertTrue(new_plan["auto_started_kaggle"])
         self.assertTrue(all(s["status"] == "pending" and s["external_job_id"] is None for s in new_plan["shots"]))
-        self.assertIn("exceeded 5 min", new_plan["agnes_fallback_reason"])
+        self.assertIn("exceeded 10 min", new_plan["agnes_fallback_reason"])
         self.assertTrue(errs)
         mock_trigger.assert_awaited_once()
+
+        # Case B: ZSky IS configured -> switches entire story to ZSky first (Step 2)!
+        story.video_reel_plan = {
+            "locked_provider": "agnes",
+            "locked_model": "agnes-video-2.5-flash",
+            "provider": "agnes",
+            "agnes_queue_started_at": old_started,
+            "use_keyframe_i2v": False,
+            "shots": [
+                {"shot_number": 1, "status": "queued", "external_job_id": "v1", "clip_url": None, "base_prompt": "Hero steps forward"},
+                {"shot_number": 2, "status": "pending", "external_job_id": None, "clip_url": None, "base_prompt": "Hero looks up"},
+            ],
+        }
+        fake_sub = MagicMock(external_job_id="zsky_job_1", status="queued")
+        with (
+            patch.object(media_service, "_is_zsky_configured", return_value=True),
+            patch("storyverse.modules.media.service.ZSkyVideoProvider") as mock_zsky_cls,
+        ):
+            mock_zsky = mock_zsky_cls.return_value
+            mock_zsky.model_name = "zsky-fast"
+            mock_zsky.submit_clip = AsyncMock(return_value=fake_sub)
+            plan_z, changed_z, _errs_z = await media_service._advance_agnes_plan(
+                db,
+                story=story,
+                storage=storage,
+                agnes_prov=agnes_prov,
+            )
+        self.assertTrue(changed_z)
+        self.assertEqual(plan_z["locked_provider"], "zsky")
+        self.assertEqual(plan_z["shots"][0]["external_job_id"], "zsky_job_1")
+        self.assertEqual(plan_z["shots"][1]["status"], "pending")
+
+    async def test_zsky_mcp_sse_and_rest_api_contracts(self) -> None:
+        from storyverse.integrations.video import ZSkyVideoProvider
+
+        # MCP mode with SSE streamable HTTP response
+        mcp_prov = ZSkyVideoProvider(
+            Settings(_env_file=None, zsky_mcp_token="tok_mcp", zsky_mcp_url="https://zsky.ai/mcp")
+        )
+        self.assertEqual(mcp_prov.auth_mode, "mcp")
+        sse_submit = MagicMock(spec=httpx.Response)
+        sse_submit.status_code = 200
+        sse_submit.headers = {"content-type": "text/event-stream"}
+        sse_submit.text = 'event: message\ndata: {"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text","text":"{\\"job_id\\":\\"zjob_99\\",\\"status\\":\\"queued\\"}"}]}}\n\n'
+
+        sse_poll = MagicMock(spec=httpx.Response)
+        sse_poll.status_code = 200
+        sse_poll.headers = {"content-type": "application/json"}
+        sse_poll.text = ""
+        sse_poll.json.return_value = {
+            "jsonrpc": "2.0",
+            "id": 2,
+            "result": {
+                "structuredContent": {
+                    "status": "completed",
+                    "video_url": "https://cdn.zsky.ai/v/zjob_99.mp4",
+                }
+            },
+        }
+
+        mock_client = AsyncMock()
+        mock_client.post.side_effect = [sse_submit, sse_poll]
+        mock_client.__aenter__.return_value = mock_client
+        mock_client.__aexit__.return_value = None
+
+        with patch("storyverse.integrations.video.zsky.httpx.AsyncClient", return_value=mock_client):
+            sub = await mcp_prov.submit_clip(
+                VideoClipRequest(prompt="Hero walks in sunset", duration_seconds=5.0, aspect_ratio="16:9")
+            )
+            st = await mcp_prov.get_status(sub.external_job_id)
+
+        sent_args = mock_client.post.call_args_list[0].kwargs["json"]["params"]["arguments"]
+        self.assertEqual(sent_args["duration_seconds"], 5)
+        self.assertEqual(sent_args["resolution"], "720p")
+        self.assertEqual(sub.external_job_id, "zjob_99")
+        self.assertEqual(st.status, "completed")
+        self.assertEqual(st.output_url, "https://cdn.zsky.ai/v/zjob_99.mp4")
+
+        # REST API mode
+        rest_prov = ZSkyVideoProvider(
+            Settings(_env_file=None, zsky_api_key="zsky_live_abc")
+        )
+        self.assertEqual(rest_prov.auth_mode, "api_key")
+        self.assertEqual(
+            get_video_provider(Settings(_env_file=None, video_provider="auto", zsky_api_key="zsky_live_abc")).provider_name,
+            "zsky",
+        )
+
+    def test_voice_skips_background_and_stage_directions(self) -> None:
+        from storyverse.modules.media.prompts import clean_spoken_text, extract_spoken_beats_from_scene
+
+        self.assertEqual(
+            clean_spoken_text("INT. DARK HALL — NIGHT\n(whispering) Watch out! [SFX: thunder]"),
+            "Watch out!",
+        )
+        scene = {
+            "scene_number": 1,
+            "slugline": "EXT. MARKET — DAY",
+            "action_opening": "Wide camera pan over dusty stalls and background crowd.",
+            "narration": "Mara had one coin left to save her shop.",
+            "dialogue": [{"speaker": "MARA", "line": "(quietly) Stay close. [footsteps]", "direction": "nervous"}],
+            "action_closing": "Camera zooms out as heavy pillar cracks in background.",
+        }
+        beats = extract_spoken_beats_from_scene(scene)
+        combined = " ".join(text for _a, _sp, text in beats)
+        self.assertIn("Mara had one coin left", combined)
+        self.assertIn("Stay close.", combined)
+        self.assertNotIn("Wide camera pan", combined)
+        self.assertNotIn("dusty stalls", combined)
+        self.assertNotIn("pillar cracks", combined)
+        self.assertNotIn("footsteps", combined)
+        self.assertNotIn("quietly", combined)
+
+    async def test_agnes_image_provider_and_auto_factory(self) -> None:
+        from storyverse.integrations.image import AgnesImageProvider, get_image_provider
+
+        prov = get_image_provider(Settings(_env_file=None, image_provider="auto", agnes_api_key="ag_k"))
+        self.assertIsInstance(prov, AgnesImageProvider)
+        self.assertEqual(prov.model_name, "agnes-image-2.5-flash")
+
+        ok_resp = MagicMock(spec=httpx.Response)
+        ok_resp.status_code = 200
+        ok_resp.json.return_value = {"data": [{"b64_json": "iVBORw0KGgoAAAANSUhEUg=="}]}
+
+        mock_client = AsyncMock()
+        mock_client.post.return_value = ok_resp
+        mock_client.__aenter__.return_value = mock_client
+        mock_client.__aexit__.return_value = None
+
+        with patch("storyverse.integrations.image.agnes.httpx.AsyncClient", return_value=mock_client):
+            res = await prov.generate_with_references(
+                prompt="clean 2D stick-figure shopkeeper",
+                aspect_ratio="4:3",
+                reference_images=("data:image/png;base64,AAAA",),
+            )
+        sent = mock_client.post.call_args.kwargs["json"]
+        self.assertEqual(sent["model"], "agnes-image-2.5-flash")
+        self.assertEqual(sent["size"], "1K")
+        self.assertEqual(sent["ratio"], "4:3")
+        self.assertEqual(sent["extra_body"]["image"], ["data:image/png;base64,AAAA"])
+        self.assertEqual(res.provider, "agnes")
 
 
 if __name__ == "__main__":

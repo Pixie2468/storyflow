@@ -15,9 +15,10 @@ from storyverse.modules.scripts.schemas import ScriptScene
 
 
 def format_scenes_as_script_text(scenes: list[ScriptScene]) -> str:
-    """Render structured scenes deterministically into clean screenplay-style text.
+    """Render structured scenes deterministically into clean AI-video script text.
 
     Deliberately accepts only `scenes` so `follow_cta` can never leak into `script_text`.
+    Keeps SPOKEN text (`NARRATION` + dialogue) visually separate from silent `VISUAL` notes.
     """
     blocks: list[str] = []
     for scene in scenes:
@@ -25,9 +26,12 @@ def format_scenes_as_script_text(scenes: list[ScriptScene]) -> str:
             f"SCENE {scene.scene_number:02d} — {scene.title.upper()}",
             scene.slugline.upper(),
             f"[EST. {scene.estimated_duration_seconds}s]",
-            "",
-            scene.action_opening.strip(),
         ]
+        if scene.visual_summary and scene.visual_summary.strip():
+            lines.extend(["", f"VISUAL: {scene.visual_summary.strip()}"])
+        lines.extend(["", f"(Scene note: {scene.action_opening.strip()})"])
+        if scene.narration and scene.narration.strip():
+            lines.extend(["", "NARRATOR", scene.narration.strip()])
         if scene.dialogue:
             lines.append("")
             for entry in scene.dialogue:
@@ -40,7 +44,7 @@ def format_scenes_as_script_text(scenes: list[ScriptScene]) -> str:
                 lines.append("")
         else:
             lines.append("")
-        lines.append(scene.action_closing.strip())
+        lines.append(f"(End note: {scene.action_closing.strip()})")
         blocks.append("\n".join(lines).strip())
     return "\n\n---\n\n".join(blocks)
 

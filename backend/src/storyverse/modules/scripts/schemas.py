@@ -19,6 +19,8 @@ from storyverse.modules.stories.models import StoryStatus
 class CharacterArc(BaseModel):
     name: str = Field(min_length=1, max_length=120)
     arc: str = Field(min_length=5, max_length=1000)
+    # Concrete repeatable visual look (age/species, hair/face, exact outfit & colors, 1 prop).
+    visual_description: str | None = Field(default=None, max_length=600)
 
 
 class EpisodePlan(BaseModel):
@@ -82,6 +84,10 @@ class ScriptScene(BaseModel):
     title: str = Field(min_length=1, max_length=200)
     slugline: str = Field(min_length=2, max_length=200)
     estimated_duration_seconds: int = Field(ge=5, le=1800)
+    # Pure spoken voiceover ONLY (no INT./EXT., camera notes, background lists, or SFX tags).
+    narration: str | None = Field(default=None, max_length=1200)
+    # Filmable AI-video visual shot guide naming recurring characters and ONE clear action.
+    visual_summary: str | None = Field(default=None, max_length=600)
     action_opening: str = Field(min_length=5, max_length=3000)
     dialogue: list[DialogueLine] = Field(default_factory=list)
     action_closing: str = Field(min_length=5, max_length=3000)
@@ -228,6 +234,9 @@ class EpisodeResponse(BaseModel):
             return 0
         total = 0
         for sc in self.script_scenes:
+            narration = sc.get("narration")
+            if isinstance(narration, str) and narration.strip():
+                total += len(narration.split())
             for line in sc.get("dialogue") or []:
                 text = line.get("line", "")
                 if isinstance(text, str):

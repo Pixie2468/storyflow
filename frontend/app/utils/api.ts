@@ -1352,7 +1352,7 @@ export function renderStoryVideoMp4Api(
 }
 
 // ---------------------------------------------------------------------------
-// Free Plan Kaggle / Google Colab GPU Video Worker API (LTX-Video / Wan2.1)
+// Free Plan Multi-Step Video API (Agnes <=10m -> ZSky AI -> Kaggle/Colab Wan2.1-1.3B)
 // ---------------------------------------------------------------------------
 
 export interface BackendGPUWorkerStatus {
@@ -1364,6 +1364,8 @@ export interface BackendGPUWorkerStatus {
   queue_size: number;
   error: string | null;
   agnes_configured?: boolean;
+  zsky_configured?: boolean;
+  zsky_mode?: string | null;
   kaggle_configured?: boolean;
   kaggle_headless_online?: boolean;
   kaggle_kernel_status?: string | null;
@@ -1385,7 +1387,7 @@ export function submitAiVideoShotsApi(
     max_shots?: number;
     episode_number?: number | null;
     use_keyframe_i2v?: boolean;
-    preferred_provider?: "auto" | "agnes" | "selfhost_gpu" | "flux_motion";
+    preferred_provider?: "auto" | "agnes" | "zsky" | "selfhost_gpu" | "flux_motion";
   },
 ) {
   return apiFetch<BackendVideoReelPlanResponse>(

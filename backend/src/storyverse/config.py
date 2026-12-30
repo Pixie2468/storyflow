@@ -67,8 +67,9 @@ class Settings(BaseSettings):
     ai_timeout_seconds: float = Field(default=90.0, gt=0.0)
     ai_max_retries: int = Field(default=2, ge=0, le=5)
 
-    # Image generation provider ("cloudflare" now, "gemini" later)
-    image_provider: str = "cloudflare"
+    # Image generation provider ("auto" prefers Agnes Image 2.5 Flash, else Cloudflare FLUX; "gemini" later)
+    image_provider: str = "auto"
+    agnes_image_model: str = "agnes-image-2.5-flash"
     cloudflare_account_id: str = ""
     cloudflare_api_token: str = ""
     cloudflare_image_model: str = "@cf/black-forest-labs/flux-1-schnell"
@@ -95,9 +96,10 @@ class Settings(BaseSettings):
     sfx_effect_volume: float = Field(default=0.65, ge=0.0, le=1.0)
 
     # Video generation:
-    # - "auto": story-level lock (Agnes AI -> Kaggle/Colab LTX-Video -> FLUX motion clips)
+    # - "auto": story-level lock (Agnes <=10 min -> ZSky AI -> Kaggle wan-1.3b -> FLUX motion clips)
     # - "agnes": Agnes AI free promo (agnes-video-2.5-flash, 720p, 4-12s clips, ~1 req/min)
-    # - "selfhost_gpu": Kaggle/Colab LTX-Video (headless outbound poll OR local ngrok)
+    # - "zsky": ZSky AI (5s 720p + synced audio, via official MCP OAuth token OR REST API key)
+    # - "selfhost_gpu": Kaggle/Colab Wan2.1-1.3B (headless outbound poll OR local ngrok)
     # - "gemini": Google AI Studio Veo (paid Creator Studio later)
     # - "flux_motion": Cloudflare FLUX animated motion clips
     video_provider: str = Field(default="auto")
@@ -105,8 +107,16 @@ class Settings(BaseSettings):
     agnes_base_url: str = "https://apihub.agnes-ai.com/v1"
     agnes_video_model: str = "agnes-video-2.5-flash"
     agnes_min_interval_seconds: int = Field(default=62, ge=0, le=600)
-    agnes_max_queue_wait_seconds: int = Field(default=300, ge=30, le=7200)
+    agnes_max_queue_wait_seconds: int = Field(default=600, ge=30, le=7200)
     agnes_timeout_seconds: float = Field(default=45.0, gt=0.0)
+    # ZSky AI (free tier: unlimited 5s 720p clips with synced audio via MCP OAuth, OR paid REST API key)
+    zsky_api_key: str = ""
+    zsky_mcp_token: str = ""
+    zsky_mcp_url: str = "https://zsky.ai/mcp"
+    zsky_api_base_url: str = "https://zsky.ai/api"
+    zsky_mode: str = "fast"
+    zsky_min_interval_seconds: int = Field(default=5, ge=0, le=300)
+    zsky_timeout_seconds: float = Field(default=45.0, gt=0.0)
     # Kaggle headless auto-starter (uses Kaggle REST API — works on Vercel too)
     kaggle_username: str = ""
     kaggle_key: str = ""
@@ -115,7 +125,7 @@ class Settings(BaseSettings):
     kaggle_start_cooldown_seconds: int = Field(default=300, ge=30, le=3600)
     gpu_worker_url: str = ""
     gpu_worker_secret: str = ""
-    gpu_worker_model: str = "ltx-video"
+    gpu_worker_model: str = "wan-1.3b"
     gpu_worker_timeout_seconds: float = Field(default=30.0, gt=0.0)
     gemini_video_model: str = "veo-2.0-generate-001"
 

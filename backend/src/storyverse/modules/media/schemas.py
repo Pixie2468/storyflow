@@ -34,7 +34,7 @@ class MediaConfigResponse(BaseModel):
 
 class ThumbnailGenerateRequest(BaseModel):
     prompt: str | None = Field(default=None, max_length=2000)
-    style: str = Field(default="3d_animation", max_length=64)
+    style: str = Field(default="2d_animation", max_length=64)
     steps: int | None = Field(default=None, ge=1, le=8)
 
 
@@ -49,7 +49,7 @@ class ThumbnailGenerateResponse(BaseModel):
 
 class CharacterImageGenerateRequest(BaseModel):
     prompt: str | None = Field(default=None, max_length=2000)
-    style: str = Field(default="3d_animation", max_length=64)
+    style: str = Field(default="2d_animation", max_length=64)
     steps: int | None = Field(default=None, ge=1, le=8)
 
 
@@ -62,7 +62,7 @@ class CharacterImageGenerateResponse(BaseModel):
 
 
 class StoryCharactersImagesGenerateRequest(BaseModel):
-    style: str = Field(default="3d_animation", max_length=64)
+    style: str = Field(default="2d_animation", max_length=64)
     sync_from_outline: bool = True
     overwrite: bool = False
     steps: int | None = Field(default=None, ge=1, le=8)
@@ -291,6 +291,8 @@ class GPUWorkerStatusResponse(BaseModel):
     queue_size: int = 0
     error: str | None = None
     agnes_configured: bool = False
+    zsky_configured: bool = False
+    zsky_mode: str | None = None
     kaggle_configured: bool = False
     kaggle_headless_online: bool = False
     kaggle_kernel_status: str | None = None
@@ -301,12 +303,12 @@ class GPUWorkerStatusResponse(BaseModel):
 
 class AIVideoSubmitRequest(BaseModel):
     aspect_ratio: Literal["9:16", "16:9", "1:1"] = "16:9"
-    visual_style: Literal["2d_anime", "2d_cartoon", "3d_animation", "real_person"] = "3d_animation"
+    visual_style: Literal["2d_anime", "2d_cartoon", "3d_animation", "real_person"] = "2d_cartoon"
     target_shot_seconds: float = Field(default=5.0, ge=3.0, le=12.0)
     max_shots: int = Field(default=60, ge=1, le=60)
     episode_number: int | None = Field(default=None, ge=1)
     use_keyframe_i2v: bool = True
-    preferred_provider: Literal["auto", "agnes", "selfhost_gpu", "flux_motion"] = "auto"
+    preferred_provider: Literal["auto", "agnes", "zsky", "selfhost_gpu", "flux_motion"] = "auto"
 
 
 class WorkerClaimedJob(BaseModel):
@@ -319,9 +321,9 @@ class WorkerClaimedJob(BaseModel):
     width: int = 704
     height: int = 480
     duration_seconds: float = 4.5
-    fps: int = 24
+    fps: int = 16
     keyframe_url: str | None = None
-    model: str = "ltx-video"
+    model: str = "wan-1.3b"
 
 
 class WorkerStitchClip(BaseModel):

@@ -31,7 +31,11 @@ from storyverse.integrations.sfx import (
     mix_scene_timeline,
 )
 from storyverse.modules.characters.models import Character
-from storyverse.modules.media.prompts import _assign_voice_map, _get_or_assign_voice
+from storyverse.modules.media.prompts import (
+    _assign_voice_map,
+    _get_or_assign_voice,
+    extract_spoken_beats_from_scene,
+)
 from storyverse.modules.scripts.models import Episode
 
 logger = logging.getLogger(__name__)
@@ -407,20 +411,13 @@ async def synthesize_episodes_with_sound_design(
         voice_map = _assign_voice_map(characters, narrator_voice) if multi_voice else {}
         for ep in episodes:
             for sc in ep.script_scenes or []:
-                opening = str(sc.get("action_opening") or "").strip()
-                if opening:
-                    flat.append(SpeechSegment(text=opening, voice=narrator_voice, speaker="NARRATOR"))
-                for dl in sc.get("dialogue") or []:
-                    if not isinstance(dl, dict):
-                        continue
-                    sp = str(dl.get("speaker") or "NARRATOR").strip()
-                    ln = str(dl.get("line") or "").strip()
-                    if ln:
-                        v = _get_or_assign_voice(sp, voice_map, narrator_voice) if multi_voice else narrator_voice
-                        flat.append(SpeechSegment(text=ln, voice=v, speaker=sp))
-                closing = str(sc.get("action_closing") or "").strip()
-                if closing:
-                    flat.append(SpeechSegment(text=closing, voice=narrator_voice, speaker="NARRATOR"))
+                for _anchor, sp, spoken in extract_spoken_beats_from_scene(sc):
+                    v = (
+                        narrator_voice
+                        if sp.upper() in {"NARRATOR", "VOICEOVER", "VO", "V.O."}
+                        else (_get_or_assign_voice(sp, voice_map, narrator_voice) if multi_voice else narrator_voice)
+                    )
+                    flat.append(SpeechSegment(text=spoken, voice=v, speaker=sp))
         plain = await audio_provider.synthesize(
             AudioSynthesisRequest(segments=flat, default_voice=narrator_voice)
         )
@@ -512,23 +509,15 @@ async def synthesize_episodes_with_sound_design(
             if plan.ambience != "quiet" and plan.ambience not in ambience_seen:
                 ambience_seen.append(plan.ambience)
 
-            # Build ordered beats for this scene: (anchor, SpeechSegment)
+            # Build ONLY spoken beats for TTS (never reads background / stage directions aloud!).
             beats: list[tuple[str, SpeechSegment]] = []
-            opening = str(sc.get("action_opening") or "").strip()
-            if opening:
-                beats.append(("opening", SpeechSegment(text=opening, voice=narrator_voice, speaker="NARRATOR")))
-            for d_idx, dl in enumerate(sc.get("dialogue") or []):
-                if not isinstance(dl, dict):
-                    continue
-                sp = str(dl.get("speaker") or "NARRATOR").strip()
-                ln = str(dl.get("line") or "").strip()
-                if not ln:
-                    continue
-                v = _get_or_assign_voice(sp, voice_map, narrator_voice) if multi_voice else narrator_voice
-                beats.append((f"dialogue:{d_idx}", SpeechSegment(text=ln, voice=v, speaker=sp)))
-            closing = str(sc.get("action_closing") or "").strip()
-            if closing:
-                beats.append(("closing", SpeechSegment(text=closing, voice=narrator_voice, speaker="NARRATOR")))
+            for anchor, sp, spoken in extract_spoken_beats_from_scene(sc):
+                v = (
+                    narrator_voice
+                    if sp.upper() in {"NARRATOR", "VOICEOVER", "VO", "V.O."}
+                    else (_get_or_assign_voice(sp, voice_map, narrator_voice) if multi_voice else narrator_voice)
+                )
+                beats.append((anchor, SpeechSegment(text=spoken, voice=v, speaker=sp)))
 
             if not beats:
                 continue
@@ -538,10 +527,22 @@ async def synthesize_episodes_with_sound_design(
                 *[_synthesize_segment_pcm(audio_provider, seg, tts_sem) for _a, seg in beats]
             )
 
-            # Map anchor -> cues
+            # Map SFX cues onto matching spoken anchors (remapping silent opening/closing onto
+            # first/last spoken beat so Foley SFX still fires cleanly without reading backgrounds!).
+            valid_anchors = {a for a, _seg in beats}
+            first_anchor = beats[0][0]
+            last_anchor = beats[-1][0]
             cues_by_anchor: dict[str, list[PlannedSFXCue]] = {}
             for cue in plan.cues:
-                cues_by_anchor.setdefault(cue.anchor, []).append(cue)
+                target_anchor = cue.anchor
+                if target_anchor not in valid_anchors:
+                    if target_anchor == "opening":
+                        target_anchor = first_anchor
+                    elif target_anchor == "closing":
+                        target_anchor = last_anchor
+                    else:
+                        target_anchor = first_anchor
+                cues_by_anchor.setdefault(target_anchor, []).append(cue)
 
             # Synthesize all SFX cues for this scene concurrently.
             all_cues = list(plan.cues)
