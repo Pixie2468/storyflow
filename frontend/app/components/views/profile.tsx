@@ -506,7 +506,12 @@ export default function ProfileView() {
                         {pad2(idx + 1)}
                       </span>
                       <div className="w-24 aspect-[16/10] rounded-xs overflow-hidden border border-sv-border shrink-0 hidden sm:block">
-                        <FrameArtwork seed={project.id} genre={project.genre} />
+                        <FrameArtwork
+                          seed={project.id}
+                          genre={project.genre}
+                          src={project.thumbnailUrl}
+                          alt={project.title}
+                        />
                       </div>
                       <div className="min-w-0 flex-1">
                         <div className="flex flex-wrap items-baseline gap-2.5">

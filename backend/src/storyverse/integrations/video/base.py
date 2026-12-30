@@ -21,7 +21,8 @@ class VideoClipRequest:
     aspect_ratio: str = "16:9"
     negative_prompt: str = (
         "anime, manga, big shiny eyes, 3d render, cgi, photorealistic, realistic skin, glossy shading, "
-        "cluttered background, worst quality, blurry, jittery, distorted, static image, watermark, "
+        "cluttered background, cropped character, cut-off person, logos, signage, painted letters, "
+        "worst quality, blurry, jittery, distorted, static image, watermark, "
         "text, letters, subtitles, speech bubbles, logo"
     )
     image_bytes: bytes | None = None  # Optional reference frame for Image-to-Video (I2V)

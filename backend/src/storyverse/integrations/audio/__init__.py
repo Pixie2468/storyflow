@@ -20,18 +20,27 @@ from storyverse.integrations.audio.deepgram import (
     DEEPGRAM_VOICES,
     DeepgramAudioProvider,
 )
+from storyverse.integrations.audio.edge import (
+    EDGE_VOICES,
+    EdgeAudioProvider,
+    get_edge_voice_pools,
+    infer_edge_voice_gender,
+    normalize_language_code,
+)
 from storyverse.integrations.audio.gemini import GeminiAudioProvider
 
 
 def get_audio_provider(app_settings: Settings = settings) -> AudioProvider:
     """FastAPI dependency returning the configured audio/TTS provider."""
-    provider = app_settings.audio_provider.strip().lower() or "deepgram"
+    provider = app_settings.audio_provider.strip().lower() or "edge"
+    if provider in {"edge", "auto", "indian"}:
+        return EdgeAudioProvider(app_settings)
     if provider == "deepgram":
         return DeepgramAudioProvider(app_settings)
     if provider in {"gemini", "google"}:
         return GeminiAudioProvider(app_settings)
     raise MediaConfigurationError(
-        f"Unsupported AUDIO_PROVIDER='{provider}'. Expected 'deepgram' or 'gemini'."
+        f"Unsupported AUDIO_PROVIDER='{provider}'. Expected 'edge', 'deepgram', or 'gemini'."
     )
 
 
@@ -42,12 +51,17 @@ __all__ = [
     "CHARACTER_VOICE_POOL",
     "DEEPGRAM_VOICES",
     "DeepgramAudioProvider",
+    "EDGE_VOICES",
+    "EdgeAudioProvider",
     "GeminiAudioProvider",
     "SpeechSegment",
     "VoiceOption",
     "estimate_speech_duration_seconds",
     "get_audio_provider",
+    "get_edge_voice_pools",
+    "infer_edge_voice_gender",
     "merge_adjacent_segments",
+    "normalize_language_code",
     "split_text_into_chunks",
     "strip_id3v2_header",
 ]

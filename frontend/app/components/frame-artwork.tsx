@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 interface FrameArtworkProps {
   seed: number | string;
@@ -89,6 +89,9 @@ function pickPalette(seed: number | string, genre?: string, dark?: boolean): Pal
 export function FrameArtwork(props: FrameArtworkProps) {
   const { seed, genre, alt = "", className = "", dark = false } = props;
   const [imgFailed, setImgFailed] = useState(false);
+  useEffect(() => {
+    setImgFailed(false);
+  }, [props.src]);
   const mediaSrc = !imgFailed ? resolveMediaSrc(props) : null;
 
   if (mediaSrc) {

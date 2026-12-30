@@ -34,7 +34,9 @@ from storyverse.modules.characters.models import Character
 from storyverse.modules.media.prompts import (
     _assign_voice_map,
     _get_or_assign_voice,
-    extract_spoken_beats_from_scene,
+    _normalize_speaker,
+    _NARRATOR_LABELS,
+    extract_spoken_beats_with_gender,
 )
 from storyverse.modules.scripts.models import Episode
 
@@ -400,22 +402,40 @@ async def synthesize_episodes_with_sound_design(
     narrator_voice: str,
     multi_voice: bool,
     include_title: bool,
+    dialogue_only: bool = True,
+    language: str | None = None,
 ) -> CinematicAudioResult:
-    """Synthesize voice segments per scene, layer ducked ambience + timed SFX, export MP3."""
+    """Synthesize dialogue-only voice beats per scene, layer timed SFX, export MP3."""
     if not is_ffmpeg_available():
         logger.warning("ffmpeg not found on PATH; falling back to plain voice-only MP3.")
-        # Build flat segments via existing path
         flat: list[SpeechSegment] = []
-        if include_title:
+        if include_title and not dialogue_only:
             flat.append(SpeechSegment(text=f"{story_title}.", voice=narrator_voice, speaker="NARRATOR"))
-        voice_map = _assign_voice_map(characters, narrator_voice) if multi_voice else {}
+        voice_map = (
+            _assign_voice_map(characters, narrator_voice, language=language)
+            if multi_voice
+            else {}
+        )
         for ep in episodes:
             for sc in ep.script_scenes or []:
-                for _anchor, sp, spoken in extract_spoken_beats_from_scene(sc):
+                for _anchor, sp, spoken, exp_g in extract_spoken_beats_with_gender(
+                    sc, dialogue_only=dialogue_only
+                ):
                     v = (
                         narrator_voice
-                        if sp.upper() in {"NARRATOR", "VOICEOVER", "VO", "V.O."}
-                        else (_get_or_assign_voice(sp, voice_map, narrator_voice) if multi_voice else narrator_voice)
+                        if _normalize_speaker(sp) in _NARRATOR_LABELS
+                        else (
+                            _get_or_assign_voice(
+                                sp,
+                                voice_map,
+                                narrator_voice,
+                                characters=characters,
+                                explicit_gender=exp_g,
+                                language=language,
+                            )
+                            if multi_voice
+                            else narrator_voice
+                        )
                     )
                     flat.append(SpeechSegment(text=spoken, voice=v, speaker=sp))
         plain = await audio_provider.synthesize(
@@ -435,7 +455,11 @@ async def synthesize_episodes_with_sound_design(
             ambience_beds=[],
         )
 
-    voice_map = _assign_voice_map(characters, narrator_voice) if multi_voice else {}
+    voice_map = (
+        _assign_voice_map(characters, narrator_voice, language=language)
+        if multi_voice
+        else {}
+    )
     amb_vol = settings.sfx_ambience_volume
     sfx_base_gain = settings.sfx_effect_volume
     tts_sem = asyncio.Semaphore(5)
@@ -509,13 +533,26 @@ async def synthesize_episodes_with_sound_design(
             if plan.ambience != "quiet" and plan.ambience not in ambience_seen:
                 ambience_seen.append(plan.ambience)
 
-            # Build ONLY spoken beats for TTS (never reads background / stage directions aloud!).
+            # Build ONLY dialogue beats (no narration/background read aloud when dialogue_only=True!).
             beats: list[tuple[str, SpeechSegment]] = []
-            for anchor, sp, spoken in extract_spoken_beats_from_scene(sc):
+            for anchor, sp, spoken, exp_g in extract_spoken_beats_with_gender(
+                sc, dialogue_only=dialogue_only
+            ):
                 v = (
                     narrator_voice
-                    if sp.upper() in {"NARRATOR", "VOICEOVER", "VO", "V.O."}
-                    else (_get_or_assign_voice(sp, voice_map, narrator_voice) if multi_voice else narrator_voice)
+                    if _normalize_speaker(sp) in _NARRATOR_LABELS
+                    else (
+                        _get_or_assign_voice(
+                            sp,
+                            voice_map,
+                            narrator_voice,
+                            characters=characters,
+                            explicit_gender=exp_g,
+                            language=language,
+                        )
+                        if multi_voice
+                        else narrator_voice
+                    )
                 )
                 beats.append((anchor, SpeechSegment(text=spoken, voice=v, speaker=sp)))
 

@@ -13,6 +13,7 @@ import {
 import { Modal } from "~/components/modal";
 import { useStoryVerse } from "~/context/storyverse-context";
 import type { PublishMode, SocialChannel, StoryProject, WeekDay } from "~/data/seed";
+import { downloadStoryVideoApi } from "~/utils/api";
 
 const WEEK_DAYS: WeekDay[] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 
@@ -111,24 +112,26 @@ function DistributionCentreInner({
     setPublishConfirmOpen(false);
   };
 
-  const handleDownloadVideo = () => {
-    const summary = [
-      `STORY FLOW — VIDEO MASTER PACKAGE`,
-      `Project: ${activeProject.title}`,
-      `Episode: ${String(firstEp?.number ?? 1).padStart(2, "0")} · ${firstEp?.title ?? "Pilot"}`,
-      `Specs: ${activeProject.production.videoDuration} · ${activeProject.production.videoResolution} · ${activeProject.production.aspectRatio} · MP4`,
-      `Style: ${activeProject.production.visualStyle}`,
-    ].join("\n");
-    const blob = new Blob([summary], { type: "text/plain;charset=utf-8" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `${activeProject.id}-ep01-master-manifest.txt`;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-    notify("Downloaded episode master export package");
+  const handleDownloadVideo = async () => {
+    if (activeProject.backendId && activeProject.videoUrl) {
+      const slug =
+        activeProject.title
+          .toLowerCase()
+          .replace(/[^a-z0-9]+/g, "-")
+          .replace(/^-|-$/g, "") || "storyflow";
+      try {
+        await downloadStoryVideoApi(activeProject.backendId, `${slug}.mp4`);
+        notify("Downloading .MP4 video…", "success");
+        return;
+      } catch (err) {
+        notify(
+          err instanceof Error ? err.message : "MP4 download failed.",
+          "info",
+        );
+        return;
+      }
+    }
+    notify("No rendered MP4 yet. Render a full or partial MP4 in Production Studio first.", "info");
   };
 
   return (
@@ -180,6 +183,8 @@ function DistributionCentreInner({
           <FrameArtwork
             seed={activeProject.id}
             genre={activeProject.genre}
+            src={activeProject.thumbnailUrl}
+            alt={activeProject.title}
             className="transition-transform duration-500 group-hover:scale-[1.03]"
           />
           <div className="absolute inset-0 bg-[#111110]/20 group-hover:bg-[#111110]/30 transition-colors flex items-center justify-center">
@@ -529,21 +534,23 @@ function DistributionCentreInner({
         subtitle={`${activeProject.production.videoDuration} · ${activeProject.production.videoResolution} · ${activeProject.production.aspectRatio} · Audio + lip-sync`}
         maxWidthClass="max-w-2xl"
       >
-        <div className="rounded-lg overflow-hidden border border-sv-border aspect-video bg-[#111110] flex flex-col items-center justify-center p-8 text-center">
-          <div className="size-14 rounded-full bg-white/15 border border-white/25 flex items-center justify-center text-white mb-4">
-            <IconPlay className="size-6 translate-x-[2px]" />
+        {activeProject.videoUrl ? (
+          <div className="rounded-lg overflow-hidden border border-sv-border bg-black">
+            <video controls src={activeProject.videoUrl} className="w-full max-h-[520px]" />
           </div>
-          <div className="font-editorial text-2xl text-white">
-            {activeProject.title}
+        ) : (
+          <div className="rounded-lg overflow-hidden border border-sv-border aspect-video bg-[#111110] flex flex-col items-center justify-center p-8 text-center">
+            <div className="size-14 rounded-full bg-white/15 border border-white/25 flex items-center justify-center text-white mb-4">
+              <IconPlay className="size-6 translate-x-[2px]" />
+            </div>
+            <div className="font-editorial text-2xl text-white">
+              {activeProject.title}
+            </div>
+            <p className="text-xs text-white/60 mt-2 max-w-sm leading-relaxed">
+              No rendered MP4 yet. Head to Production Studio to render a full or partial MP4 video.
+            </p>
           </div>
-          <p className="text-xs text-white/60 mt-2 max-w-sm leading-relaxed">
-            Final rendered MP4 preview placeholder. Connect a video rendering
-            backend to stream live playback with synced dialogue audio.
-          </p>
-          <div className="mt-5 w-full max-w-sm h-1 rounded-full bg-white/20 overflow-hidden">
-            <div className="h-full w-2/5 rounded-full bg-sv-accent" />
-          </div>
-        </div>
+        )}
       </Modal>
 
       {/* Publish Confirmation Modal */}

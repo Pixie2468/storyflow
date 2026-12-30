@@ -74,7 +74,7 @@ export default function Home() {
       genre: "Fantasy",
       format: "episodic",
       episodeCount: 2,
-      duration: "1-3 min",
+      duration: "1-2 min",
     });
     router.push("/story-creation");
   };
@@ -270,6 +270,7 @@ export default function Home() {
             <FrameArtwork
               seed={activeProject.id}
               genre={activeProject.genre}
+              src={activeProject.thumbnailUrl}
               alt={`${activeProject.title} scene frame`}
               className="transition-transform duration-500 group-hover:scale-[1.02]"
             />
@@ -362,6 +363,14 @@ export default function Home() {
                   <span className="font-mono text-[12px] text-sv-text-muted tabular-nums w-6 shrink-0">
                     {pad2(idx + 1)}
                   </span>
+                  <div className="w-20 aspect-[16/10] rounded-xs overflow-hidden border border-sv-border shrink-0 hidden sm:block">
+                    <FrameArtwork
+                      seed={project.id}
+                      genre={project.genre}
+                      src={project.thumbnailUrl}
+                      alt={project.title}
+                    />
+                  </div>
                   <div className="flex-1 min-w-0">
                     <div className="flex flex-wrap items-baseline gap-2.5">
                       <button

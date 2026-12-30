@@ -38,6 +38,7 @@ from storyverse.modules.media.schemas import (
     StoryAudioGenerateResponse,
     StoryCharactersImagesGenerateRequest,
     StoryCharactersImagesGenerateResponse,
+    ThumbnailApproveResponse,
     ThumbnailGenerateRequest,
     ThumbnailGenerateResponse,
     VideoReelGenerateRequest,
@@ -123,6 +124,24 @@ async def generate_story_thumbnail_endpoint(
         owner_id=user.sub,
         owner_email=user.email,
     )
+
+
+@router.post(
+    "/stories/{story_id}/thumbnail/approve",
+    response_model=ThumbnailApproveResponse,
+)
+async def approve_story_thumbnail_endpoint(
+    story_id: uuid.UUID,
+    user: CurrentUser,
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> ThumbnailApproveResponse:
+    """Approve the current story thumbnail and sync it across production records."""
+    res = await service.approve_story_thumbnail(
+        db,
+        story_id=story_id,
+        owner_id=user.sub,
+    )
+    return ThumbnailApproveResponse(**res)
 
 
 @router.post(
@@ -401,6 +420,30 @@ async def render_story_video_mp4_endpoint(
         payload=payload or VideoRenderRequest(),
         owner_id=user.sub,
         owner_email=user.email,
+    )
+
+
+@router.get("/stories/{story_id}/video/download")
+async def download_story_video_endpoint(
+    story_id: uuid.UUID,
+    user: CurrentUser,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    shot_number: int | None = None,
+) -> Response:
+    """Proxy-stream final/partial MP4 (or a single clip) with Content-Disposition: attachment."""
+    data, media_type, filename = await service.get_story_video_download(
+        db,
+        story_id=story_id,
+        owner_id=user.sub,
+        shot_number=shot_number,
+    )
+    return Response(
+        content=data,
+        media_type=media_type,
+        headers={
+            "Content-Disposition": f'attachment; filename="{filename}"',
+            "Cache-Control": "no-store",
+        },
     )
 
 

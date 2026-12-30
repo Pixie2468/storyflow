@@ -123,11 +123,15 @@ export interface VideoReelPlan {
   next_submit_at?: string | null;
   auto_started_kaggle?: boolean;
   can_resume?: boolean;
+  thumbnail_approved_url?: string | null;
 }
 
 export type StoryLanguage = "English" | "Hindi" | "Gujarati";
 
 export type EpisodeDuration =
+  | "0-1 min"
+  | "1-2 min"
+  | "2-3 min"
   | "1-3 min"
   | "3-5 min"
   | "5-10 min"
@@ -263,6 +267,7 @@ export interface StoryProject {
   progress: number;
   progressColor: "purple" | "blue" | "violet";
   thumbnailUrl?: string;
+  thumbnailApproved?: boolean;
   audioUrl?: string;
   audioDurationSeconds?: number;
   audioVoice?: string;

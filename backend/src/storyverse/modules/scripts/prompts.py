@@ -40,14 +40,16 @@ def build_outline_generation_messages(
     core_prompt = (story.enhanced_prompt or story.user_prompt or story.seed_keyword or "").strip()
     minutes = round(story.target_duration_seconds / 60, 1)
     system = (
-        "You are a lead showrunner designing a crisp, tightly plotted story outline built specifically "
-        "for AI-generated video episodes (Agnes / ZSky / Wan). "
-        "Prioritize clarity, emotional stakes, logical cause-and-effect, and filmable action over abstract "
-        "exposition. Keep the cast compact (2-4 distinct characters) and locations memorable (2-3 per episode) "
-        "so AI image/video models stay visually consistent. "
-        "CRITICAL: Every entry in `character_arcs` MUST include a concrete `visual_description` describing ONLY "
-        "how the character LOOKS on screen (age/species, face/hair, exact outfit & colors, 1 signature prop) — "
-        "never put plot events in `visual_description`. "
+        "You are a lead Bollywood / Indian web-series showrunner designing a crisp, crowd-pleasing "
+        "story outline for a dialogue-driven animated video (Shorts / Reels). "
+        "Every story must feel lively, relatable, funny or dramatic, and 100% Indian in rhythm and heart "
+        "(sharp banter, clever jugad, family/friend/shopkeeper chemistry, dramatic turn, mass payoff). "
+        "NO weird abstract plots, NO slow lore dumps, NO stiff robotic writing. "
+        "Keep the cast small (2–4 distinct characters) and settings iconic (1–2 Indian locations per episode). "
+        "CRITICAL: Every entry in `character_arcs` MUST set:\n"
+        "- `gender`: strictly `'male'` or `'female'` (controls voice casting — NEVER omit!)\n"
+        "- `visual_description`: ONLY unchanging visual appearance in clean flat 2D Indian cartoon style "
+        "(age, hair/mustache, skin tone, solid-color kurta/shirt/turban/sari/dupatta, 1 prop — NO plot events!).\n"
         "Write all creative text strictly in the requested language."
     )
     user_lines = [
@@ -61,14 +63,14 @@ def build_outline_generation_messages(
         f"Story premise:\n{core_prompt}",
         "",
         "Generate:\n"
-        "- synopsis: clear, grounded 2-4 sentence overview with beginning, conflict, and stakes (no fluff)\n"
-        "- main_plots: 1-3 focused dramatic arcs with concrete cause-and-effect\n"
-        "- sub_plots: 0-2 compact supporting threads (skip filler subplots for short episodes)\n"
-        "- character_arcs: 2-4 main characters, EACH with:\n"
-        "    - name: short, simple, pronounceable name (used verbatim as dialogue speaker)\n"
-        "    - arc: 1 concise sentence describing their goal & emotional shift\n"
-        "    - visual_description: 1-2 concrete sentences of unchanging visual design "
-        "(e.g. 'Short bearded baker in his 40s, round expressive face, warm cream apron over a teal shirt, brass whisk in belt')\n"
+        "- synopsis: punchy, entertaining 2-3 sentence Bollywood-style overview (hook, masala conflict, payoff)\n"
+        "- main_plots: 1-2 crisp dramatic/comedy arcs with real cause-and-effect\n"
+        "- sub_plots: 0-1 tight side thread (skip filler for short episodes)\n"
+        "- character_arcs: 2-4 memorable Indian characters, EACH with:\n"
+        "    - name: short, natural Indian first name (used verbatim as dialogue speaker, e.g. Rohan, Meera, Chacha, Priya, Kabir, Baa)\n"
+        "    - gender: EXACTLY 'male' or 'female'\n"
+        "    - arc: 1 crisp sentence describing what they want & how they change\n"
+        "    - visual_description: 1-2 concrete visual sentences (e.g. 'Cheerful 22-year-old Indian boy, spiky black hair, solid navy-blue collared shirt, cream trousers')\n"
         f"- episode_plans: EXACTLY {story.episode_count} ordered episode plan(s) numbered 1..{story.episode_count}.",
     ]
     if extra_instructions and extra_instructions.strip():
@@ -104,14 +106,13 @@ def build_episode_beat_sheet_messages(
     )
 
     system = (
-        "You are a senior short-form video showrunner breaking an episode into a crisp, logical "
-        "scene-by-scene beat sheet designed for AI video generation. "
-        "Every scene needs ONE clear visual moment, ONE real obstacle/turn, and natural forward momentum. "
-        "Hook the viewer in the first 3 seconds of Scene 1 — never waste scenes on slow greetings, "
-        "confusing lore dumps, or repetitive filler. "
-        "Only use character names that exist in `character_arcs`. "
-        "Never include Follow/Subscribe CTAs in any scene beat. "
-        "Write all creative text strictly in the requested language."
+        "You are a hit Bollywood dialogue-drama showrunner breaking an episode into a snappy, "
+        "binge-worthy beat sheet. Structure it like a classic 3-act Indian short:\n"
+        "- Opening Hook (first 3 seconds): bold dialogue, hilarious problem, argument, or shock reveal — NEVER 'it is dark and hero walks in'!\n"
+        "- Middle Tadka: playful banter, rising ego/rivalry, misunderstanding, clever jugad, emotional tension.\n"
+        "- Mass Payoff / Twist: punchy comeback, smart twist, heartwarming beat, or cliffhanger.\n"
+        "Only use character names from `character_arcs`. Never include Follow/Subscribe CTAs. "
+        "Write strictly in the requested language."
     )
     user_lines = [
         f"Break Episode {episode_number} of {story.episode_count} into EXACTLY {pacing.scene_count} scenes.",
@@ -187,34 +188,55 @@ def build_single_scene_messages(
     else:
         handoff = "This is Scene 1 of Episode 1. Open strong and establish the world, tone, and hook."
 
+    lang_low = story.language.strip().lower()
+    if lang_low == "hindi":
+        lang_voice_rule = (
+            "Write dialogue in NATURAL spoken Bollywood Hindi using Devanagari script "
+            "(everyday filmi/conversational tone — warm, witty, punchy, NOT stiff textbook Shuddh Hindi!)."
+        )
+    elif lang_low == "gujarati":
+        lang_voice_rule = (
+            "Write dialogue in NATURAL spoken Gujarati using Gujarati script "
+            "(warm, witty everyday Kathiyawadi/Amdavadi family-comedy warmth — NOT stiff textbook prose!)."
+        )
+    else:
+        lang_voice_rule = (
+            "Write dialogue in NATURAL spoken Indian English (crisp, lively, warm Bollywood banter — "
+            "short punchy sentences real young Indians actually say; light familiar words like 'bhai', "
+            "'yaar', 'arre', 'boss', 'ji' are welcome where natural, no cringey stereotypes!)."
+        )
+
     system = (
-        "You are a top short-form video scriptwriter writing ONE gripping, natural, voice-ready scene. "
-        "Your script directly drives BOTH AI voiceover AND AI video generation, so keep every field cleanly separated:\n"
-        "1. `narration`: 1-3 crisp, natural SPOKEN storytelling sentences for the narrator voiceover. "
-        "NEVER put 'INT.'/'EXT.', camera angles, lighting descriptions, background lists, sound tags ([SFX]), "
-        "or stage directions in `narration` — write it purely like a great human storyteller speaking aloud.\n"
-        "2. `dialogue`: tight, believable, punchy spoken lines (5-18 words per line, natural rhythm, zero robotic exposition). "
-        "Use `speaker` names EXACTLY matching `character_arcs` so every character keeps their own voice. "
-        "Keep stage/tone hints ONLY in `direction`, never inside `line`.\n"
-        "3. `visual_summary`: 1-2 concrete, filmable visual sentences for the AI video generator naming WHO is in frame, "
-        "their exact clothing/appearance, the setting, and ONE clear physical action (easy for video AI to animate cleanly).\n"
-        "4. `action_opening` / `action_closing`: concise physical action & SFX blocking notes (e.g. door slams, stone pillar cracks) — "
-        "these guide sound effects and visuals and are NOT read aloud.\n"
-        "Stay grounded, logical, emotionally engaging, and true to the beat. Never ramble or invent random twists. "
-        "NEVER include Follow/Subscribe CTAs anywhere. Write strictly in the requested language."
+        "You are a superstar Bollywood dialogue writer scripting ONE punchy, hilarious, or gripping "
+        "animated scene where the ENTIRE story is told through CHARACTER DIALOGUE ONLY.\n"
+        "STRICT RULES:\n"
+        f"1. LANGUAGE & FEEL: {lang_voice_rule}\n"
+        "2. DIALOGUE ONLY (`scene.narration = null`): Do NOT write narrator lines or read background "
+        "descriptions aloud! Everything the viewer hears MUST be characters talking to each other "
+        "like real Indians — fast, emotional, funny, witty, full of chemistry and subtext (4–16 words per line, "
+        "zero robotic exposition, zero 'It is dark and the hero is walking'!).\n"
+        "3. EXACT SPEAKER & GENDER: Every `dialogue` entry MUST use a `speaker` name matching "
+        "`character_arcs` EXACTLY, and MUST set `gender` to EXACTLY `'male'` or `'female'` matching that "
+        "character (CRITICAL for voice casting — never let a boy get a female voice!).\n"
+        "4. SILENT VISUAL NOTES ONLY: Put ALL scenery, props, camera framing, and physical actions "
+        "strictly inside `visual_summary`, `action_opening`, and `action_closing` (these guide the AI video "
+        "model & Foley SFX and are NEVER read aloud!).\n"
+        "5. Keep `visual_summary` crisp and centered (WHO is in frame, exact solid-color outfit, simple clean Indian setting, "
+        "ONE clear emotion/action, NO text/logos on stalls or shirts, NO half-cropped edge characters).\n"
+        "NEVER include Follow/Subscribe CTAs anywhere."
     )
     user_lines = [
         f"Story: {story.title} | Episode {episode_number} of {story.episode_count}: {episode_title}",
         f"Write ONLY Scene {current_beat.scene_number} of {len(all_beats)}: {current_beat.title}",
         f"Language: {story.language}",
         "",
-        "PACING & CLARITY BUDGET (natural, tight — NO filler padding):",
+        "PACING & DIALOGUE BUDGET (snappy Bollywood banter — NO filler padding):",
         f"- Target screen duration: {budget.target_duration_seconds} seconds",
-        f"- Total spoken words (narration + dialogue lines combined): ~{budget.target_dialogue_words} words (minimum {budget.min_dialogue_words})",
-        f"- Suggested dialogue turns: 2–{min(8, max(3, suggested_turns))} short, natural lines (or crisp narration-led flow)",
-        f"- Action notes (silent visual/SFX cues): concise (~{budget.target_action_words} words total)",
-        "- Set `scene.narration` to clean spoken storytelling ONLY (no backgrounds/camera cues!).",
-        "- Set `scene.visual_summary` to one clear AI-video shot description (who, outfit, place, single clear action).",
+        f"- Spoken dialogue words target: ~{budget.target_dialogue_words} words (minimum {budget.min_dialogue_words})",
+        f"- Suggested back-and-forth turns: {max(5, min(14, suggested_turns + 2))} crisp, lively lines",
+        "- Set `scene.narration = null` (DIALOGUE ONLY — zero narrator reading backgrounds!).",
+        "- Set `gender` ('male' or 'female') on EVERY single dialogue line matching `character_arcs`.",
+        "- Set `scene.visual_summary` to one clean centered visual frame (who, solid outfit, Indian setting, 1 simple action).",
         f"- Set scene.estimated_duration_seconds near {budget.target_duration_seconds} (backend recalculates).",
         "",
         "Current scene beat to dramatize:",
@@ -225,10 +247,10 @@ def build_single_scene_messages(
         "Episode beat map (for continuity awareness only — DO NOT write other scenes):",
         json.dumps(beat_overview, indent=2, ensure_ascii=False),
         "",
-        "Story outline & character visual sheet:",
+        "Story outline & character visual/gender sheet:",
         json.dumps(_outline_snapshot(story, episode_plan), indent=2, ensure_ascii=False),
         "",
-        f"Set scene.scene_number = {current_beat.scene_number}. Keep dialogue crisp, human, and consistent with the characters.",
+        f"Set scene.scene_number = {current_beat.scene_number}. Make every line feel alive, funny/dramatic, and 100% speakable!",
     ]
     if extra_instructions and extra_instructions.strip():
         user_lines.extend(["", f"Additional creator instructions:\n{extra_instructions.strip()}"])
@@ -254,11 +276,11 @@ def build_scene_expansion_messages(
     needed_dl = max(15, budget.target_dialogue_words - current_dl)
 
     system = (
-        "You are a tight short-form video script editor sharpening an under-written scene. "
-        "Keep the exact plot beat, characters, and ending hook while adding natural spoken "
-        "narration (`narration`) or crisp dialogue lines so the scene hits its target length. "
-        "NEVER pad with repetitive fluff, NEVER put camera/background directions in `narration` or `line`, "
-        "keep `visual_summary` concrete and filmable, and NEVER add any Follow/Subscribe CTA. "
+        "You are a Bollywood dialogue doctor punching up an under-written scene. "
+        "Keep `scene.narration = null` (DIALOGUE ONLY — zero narrator lines reading backgrounds!). "
+        "Add lively, natural back-and-forth Indian dialogue lines with humor, tension, and emotion — "
+        "every line MUST include `gender` ('male' or 'female') matching `character_arcs`. "
+        "NEVER pad with robotic fluff, NEVER add any Follow/Subscribe CTA. "
         "Write strictly in the requested language."
     )
     user = (

@@ -145,15 +145,18 @@ export default function ProjectsPage() {
                   <span className="font-mono text-[11.5px] text-sv-text-muted tabular-nums w-6 shrink-0">
                     {String(idx + 1).padStart(2, "0")}
                   </span>
-                  <div className="w-24 aspect-[16/10] rounded-xs overflow-hidden border border-sv-border shrink-0 hidden sm:block">
-                    {project.thumbnailUrl ? (
-                      <img
-                        src={project.thumbnailUrl}
-                        alt={project.title}
-                        className="w-full h-full object-cover"
+                  <div className="relative w-24 aspect-[16/10] rounded-xs overflow-hidden border border-sv-border shrink-0 hidden sm:block">
+                    <FrameArtwork
+                      seed={project.id}
+                      genre={project.genre}
+                      src={project.thumbnailUrl}
+                      alt={project.title}
+                    />
+                    {project.thumbnailApproved && (
+                      <span
+                        title="Approved thumbnail"
+                        className="absolute bottom-1 right-1 size-2 rounded-full bg-emerald-500 ring-1 ring-white"
                       />
-                    ) : (
-                      <FrameArtwork seed={project.id} genre={project.genre} />
                     )}
                   </div>
                   <div className="min-w-0 flex-1">
@@ -272,8 +275,15 @@ export default function ProjectsPage() {
                   <FrameArtwork
                     seed={project.id}
                     genre={project.genre}
+                    src={project.thumbnailUrl}
+                    alt={project.title}
                     className="transition-transform duration-500 group-hover:scale-[1.03]"
                   />
+                  {project.thumbnailApproved && (
+                    <span className="absolute top-2.5 right-2.5 px-2 py-0.5 rounded-full bg-emerald-600/90 font-mono text-[9.5px] font-medium uppercase tracking-[0.06em] text-white">
+                      Cover OK
+                    </span>
+                  )}
                   {isActive && (
                     <span className="absolute top-2.5 left-2.5 px-2 py-0.5 rounded-full bg-white/90 font-mono text-[10px] font-medium uppercase tracking-[0.06em] text-sv-accent">
                       Active

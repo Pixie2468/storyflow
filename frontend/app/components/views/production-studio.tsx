@@ -37,6 +37,7 @@ import type {
   VisualStyle,
 } from "~/data/seed";
 import {
+  approveStoryThumbnailApi,
   formatMmSs,
   generateAllStoryCharacterImagesApi,
   generateComicReelApi,
@@ -180,9 +181,11 @@ function ProductionStudioInner({
   const [audioMode, setAudioMode] = useState<"multi_voice" | "narrator">(
     "multi_voice",
   );
+  const [dialogueOnly, setDialogueOnly] = useState<boolean>(true);
   const [includeSfx, setIncludeSfx] = useState<boolean>(true);
   const [soundCues, setSoundCues] = useState<BackendEpisodeSoundCue[]>([]);
   const [genThumbBusy, setGenThumbBusy] = useState(false);
+  const [approvingThumb, setApprovingThumb] = useState(false);
   const [genCastBusy, setGenCastBusy] = useState(false);
   const [genAudioBusy, setGenAudioBusy] = useState(false);
   const [scriptScope, setScriptScope] = useState<"all" | number>("all");
@@ -372,8 +375,8 @@ function ProductionStudioInner({
       await refreshBackendProject(activeProject.backendId);
       notify(
         `Generated ${res.shots.length} continuous GIF shots (${formatMmSs(res.total_duration_seconds)})${
-          res.capped_to_free_limit ? " · capped at 3:00 Free Plan limit" : ""
-        }${res.failures.length > 0 ? ` · ${res.failures.length} failed` : ""}`,
+          res.failures.length > 0 ? ` · ${res.failures.length} failed` : ""
+        }`,
         res.failures.length > 0 ? "info" : "success",
       );
     } catch (err) {
@@ -603,6 +606,23 @@ function ProductionStudioInner({
     }
   };
 
+  const handleApproveThumbnail = async () => {
+    if (!activeProject.backendId || !activeProject.thumbnailUrl) return;
+    setApprovingThumb(true);
+    try {
+      await approveStoryThumbnailApi(activeProject.backendId);
+      await refreshBackendProject(activeProject.backendId);
+      notify("Thumbnail approved & synced across your project!", "success");
+    } catch (err) {
+      notify(
+        err instanceof Error ? err.message : "Failed to approve thumbnail.",
+        "info",
+      );
+    } finally {
+      setApprovingThumb(false);
+    }
+  };
+
   const handleGenerateAllCastImages = async (overwrite = false) => {
     if (!activeProject.backendId) return;
     setGenCastBusy(true);
@@ -640,44 +660,101 @@ function ProductionStudioInner({
     }
   };
 
-  // Mirror backend CHARACTER_VOICE_POOL assignment so the read-along script shows
-  // the exact voice that Deepgram uses for each speaker line.
-  const voicePool = [
-    "aura-2-apollo-en",
-    "aura-2-asteria-en",
-    "aura-2-orpheus-en",
-    "aura-2-hera-en",
-    "aura-2-arcas-en",
-    "aura-2-luna-en",
-    "aura-2-zeus-en",
-    "aura-2-athena-en",
-    "aura-2-hermes-en",
-    "aura-2-orion-en",
-  ];
-  const narratorVoiceId = selectedVoice || activeProject.audioVoice || "aura-2-thalia-en";
+  const projectLangCode = useMemo(() => {
+    const lang = (activeProject.language || "").toLowerCase();
+    if (lang.startsWith("hi")) return "hi-IN";
+    if (lang.startsWith("gu")) return "gu-IN";
+    return "en-IN";
+  }, [activeProject.language]);
+
+  const matchingVoices = useMemo(
+    () =>
+      voices.filter(
+        (v) => (v.language || "").toLowerCase() === projectLangCode.toLowerCase(),
+      ),
+    [voices, projectLangCode],
+  );
+  const otherVoices = useMemo(
+    () =>
+      voices.filter(
+        (v) => (v.language || "").toLowerCase() !== projectLangCode.toLowerCase(),
+      ),
+    [voices, projectLangCode],
+  );
+
+  useEffect(() => {
+    if (voices.length === 0) return;
+    setSelectedVoice((prev) => {
+      const hasPrev = voices.find((v) => v.id === prev);
+      const isEdge = voices.some((v) => v.provider === "edge");
+      if (hasPrev && (!isEdge || hasPrev.language.toLowerCase() === projectLangCode.toLowerCase())) {
+        return prev;
+      }
+      const saved = voices.find(
+        (v) =>
+          v.id === activeProject.audioVoice &&
+          (!isEdge || v.language.toLowerCase() === projectLangCode.toLowerCase()),
+      );
+      return saved?.id || matchingVoices[0]?.id || voices[0]?.id || "";
+    });
+  }, [activeProject.id, activeProject.audioVoice, projectLangCode, voices, matchingVoices]);
+
+  // Mirror backend language- + gender-strict voice assignment for Read-Along badges.
+  const narratorVoiceId =
+    selectedVoice ||
+    matchingVoices[0]?.id ||
+    activeProject.audioVoice ||
+    "en-IN-PrabhatNeural";
   const formatVoiceLabel = (voiceId: string) => {
     const match = voices.find((v) => v.id === voiceId);
     if (match) return match.label;
-    const parts = voiceId.replace(/^aura-2-/, "").replace(/-en$/, "");
-    return parts.charAt(0).toUpperCase() + parts.slice(1);
+    const base = voiceId.split("|")[0];
+    const cleaned = base
+      .replace(/^(en|hi|gu)-IN-/, "")
+      .replace(/Neural$/, "")
+      .replace(/^aura-2-/, "")
+      .replace(/-en$/, "");
+    return cleaned.charAt(0).toUpperCase() + cleaned.slice(1);
   };
   const speakerVoiceMap = useMemo(() => {
     const map: Record<string, string> = { NARRATOR: narratorVoiceId };
-    const filteredPool = voicePool.filter((v) => v !== narratorVoiceId);
-    let idx = 0;
+    const poolBase = matchingVoices.length > 0 ? matchingVoices : voices;
+    const malePool = poolBase.filter((v) => v.gender === "male").map((v) => v.id);
+    const femalePool = poolBase.filter((v) => v.gender === "female").map((v) => v.id);
+    const fallbackPool =
+      malePool.length > 0 ? malePool : poolBase.map((v) => v.id);
+    const femaleHint = new Set([
+      "priya", "meera", "ananya", "diya", "aisha", "neha", "pooja", "puja", "kavita",
+      "sunita", "geeta", "sita", "radha", "kiran", "sneha", "riya", "tanvi", "nisha",
+      "foram", "hetvi", "kinjal", "mansi", "payal", "bhavna", "hetal", "komal", "simran",
+      "baa", "dadi", "nani", "didi", "chachi", "mami", "kaki", "bhabhi", "maa", "mom",
+      "girl", "woman", "aunty", "rani", "queen", "princess", "emma", "sarah", "anna",
+    ]);
+    let mIdx = 0;
+    let fIdx = 0;
     for (const c of storyCharacters) {
       const key = c.name.trim().toUpperCase();
       if (!key) continue;
-      if (c.voiceId && c.voiceId.trim()) {
+      if (
+        c.voiceId &&
+        c.voiceId.trim() &&
+        (poolBase.length === 0 || poolBase.some((v) => v.id === c.voiceId?.trim()))
+      ) {
         map[key] = c.voiceId.trim();
+        continue;
+      }
+      const tokens = key.toLowerCase().replace(/[^a-z\s]/g, " ").split(/\s+/);
+      const isFemale = tokens.some((t) => femaleHint.has(t));
+      if (isFemale && femalePool.length > 0) {
+        map[key] = femalePool[fIdx % femalePool.length] ?? narratorVoiceId;
+        fIdx += 1;
       } else {
-        map[key] = filteredPool[idx % filteredPool.length] ?? narratorVoiceId;
-        idx += 1;
+        map[key] = fallbackPool[mIdx % fallbackPool.length] ?? narratorVoiceId;
+        mIdx += 1;
       }
     }
     return map;
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [storyCharacters, narratorVoiceId]);
+  }, [storyCharacters, narratorVoiceId, matchingVoices, voices]);
   const getVoiceForSpeaker = (speaker: string) => {
     if (audioMode === "narrator") return narratorVoiceId;
     const key = speaker.trim().toUpperCase();
@@ -685,9 +762,11 @@ function ProductionStudioInner({
       return narratorVoiceId;
     }
     if (speakerVoiceMap[key]) return speakerVoiceMap[key];
-    const filteredPool = voicePool.filter((v) => v !== narratorVoiceId);
+    const poolBase = matchingVoices.length > 0 ? matchingVoices : voices;
+    const malePool = poolBase.filter((v) => v.gender === "male").map((v) => v.id);
+    const pool = malePool.length > 0 ? malePool : poolBase.map((v) => v.id);
     const hash = Array.from(key).reduce((acc, ch) => acc + ch.charCodeAt(0), 0);
-    return filteredPool[hash % filteredPool.length] ?? narratorVoiceId;
+    return pool[hash % Math.max(1, pool.length)] ?? narratorVoiceId;
   };
   const visibleScriptEpisodes = useMemo(() => {
     const scripted = activeProject.episodes.filter((ep) => ep.scenes.length > 0);
@@ -703,6 +782,7 @@ function ProductionStudioInner({
         voice: selectedVoice || undefined,
         mode: audioMode,
         include_sfx: includeSfx,
+        dialogue_only: dialogueOnly,
       });
       await refreshBackendProject(activeProject.backendId);
       const sfxSummary =
@@ -736,6 +816,7 @@ function ProductionStudioInner({
           voice: selectedVoice || undefined,
           mode: audioMode,
           include_sfx: includeSfx,
+          dialogue_only: dialogueOnly,
         },
       );
       await refreshBackendProject(activeProject.backendId);
@@ -967,14 +1048,38 @@ function ProductionStudioInner({
             </div>
             <div className="p-4 flex-1 flex flex-col justify-between gap-3">
               <div>
-                <p className="sv-mono-label text-[10px] text-sv-accent">
-                  Story Thumbnail
-                </p>
+                <div className="flex items-center justify-between gap-2">
+                  <p className="sv-mono-label text-[10px] text-sv-accent">
+                    Story Thumbnail
+                  </p>
+                  {activeProject.thumbnailUrl && (
+                    <span
+                      className={`font-mono text-[9.5px] uppercase tracking-[0.05em] px-2 py-0.5 rounded-full border ${
+                        activeProject.thumbnailApproved
+                          ? "bg-emerald-50 border-emerald-200 text-emerald-700"
+                          : "bg-amber-50 border-amber-200 text-amber-800"
+                      }`}
+                    >
+                      {activeProject.thumbnailApproved ? "Approved" : "Draft cover"}
+                    </span>
+                  )}
+                </div>
                 <p className="text-[12.5px] text-sv-text-secondary mt-1">
-                  16:9 cover image generated via Cloudflare Workers AI (Gemini-ready).
+                  16:9 cover image synced across Home, Projects, Profile, and Release once approved.
                 </p>
               </div>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                {activeProject.thumbnailUrl && !activeProject.thumbnailApproved && (
+                  <button
+                    type="button"
+                    onClick={() => void handleApproveThumbnail()}
+                    disabled={approvingThumb}
+                    className="sv-btn-accent py-2 px-3 text-xs flex-1 justify-center"
+                  >
+                    <IconCheckCircle className="size-3.5" />
+                    <span>{approvingThumb ? "Approving…" : "Approve cover"}</span>
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={handleGenerateThumbnail}
@@ -996,6 +1101,7 @@ function ProductionStudioInner({
                     target="_blank"
                     rel="noreferrer"
                     className="sv-btn-secondary py-2 px-3 text-xs"
+                    title="Open thumbnail image"
                   >
                     <IconDownload className="size-3.5" />
                   </a>
@@ -1105,6 +1211,25 @@ function ProductionStudioInner({
                 >
                   {voices.length === 0 ? (
                     <option value="">Default voice</option>
+                  ) : matchingVoices.length > 0 ? (
+                    <>
+                      <optgroup label={`${activeProject.language} (${projectLangCode})`}>
+                        {matchingVoices.map((v) => (
+                          <option key={v.id} value={v.id}>
+                            {v.label} ({v.gender})
+                          </option>
+                        ))}
+                      </optgroup>
+                      {otherVoices.length > 0 && (
+                        <optgroup label="Other languages">
+                          {otherVoices.map((v) => (
+                            <option key={v.id} value={v.id}>
+                              {v.label} ({v.gender})
+                            </option>
+                          ))}
+                        </optgroup>
+                      )}
+                    </>
                   ) : (
                     voices.map((v) => (
                       <option key={v.id} value={v.id}>
@@ -1126,15 +1251,26 @@ function ProductionStudioInner({
                 </select>
               </div>
 
-              <label className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg border border-sv-border bg-sv-surface-subtle cursor-pointer text-[11.5px] text-sv-text-secondary">
-                <span>Action sound effects</span>
-                <input
-                  type="checkbox"
-                  checked={includeSfx}
-                  onChange={(e) => setIncludeSfx(e.target.checked)}
-                  className="accent-sv-accent size-3.5 cursor-pointer"
-                />
-              </label>
+              <div className="space-y-1.5">
+                <label className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg border border-sv-border bg-sv-surface-subtle cursor-pointer text-[11.5px] text-sv-text-secondary">
+                  <span>Dialogue only (skip narration & backgrounds)</span>
+                  <input
+                    type="checkbox"
+                    checked={dialogueOnly}
+                    onChange={(e) => setDialogueOnly(e.target.checked)}
+                    className="accent-sv-accent size-3.5 cursor-pointer"
+                  />
+                </label>
+                <label className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg border border-sv-border bg-sv-surface-subtle cursor-pointer text-[11.5px] text-sv-text-secondary">
+                  <span>Action sound effects</span>
+                  <input
+                    type="checkbox"
+                    checked={includeSfx}
+                    onChange={(e) => setIncludeSfx(e.target.checked)}
+                    className="accent-sv-accent size-3.5 cursor-pointer"
+                  />
+                </label>
+              </div>
 
               {activeProject.audioUrl ? (
                 <audio
@@ -1144,7 +1280,7 @@ function ProductionStudioInner({
                 />
               ) : (
                 <p className="text-[12px] text-sv-text-secondary">
-                  Synthesizes all episodes (or outline fallback) into one MP3 via Deepgram Aura-2.
+                  Synthesizes native {activeProject.language} ({projectLangCode}) neural voices via Edge TTS ($0) with strict gender matching.
                 </p>
               )}
             </div>
@@ -1304,7 +1440,7 @@ function ProductionStudioInner({
                           )}
                         </div>
 
-                        {scene.actionOpening && (
+                        {!dialogueOnly && scene.actionOpening && (
                           <div className="text-[13px] leading-relaxed text-sv-text-secondary">
                             <span className="inline-flex items-center gap-1 mr-2 px-1.5 py-0.5 rounded bg-sv-surface-subtle font-mono text-[10px] uppercase text-sv-text-muted">
                               Narrator · {formatVoiceLabel(narratorVoiceId)}
@@ -1314,7 +1450,14 @@ function ProductionStudioInner({
                           </div>
                         )}
 
-                        {scene.dialogue.map((dl, dIdx) => {
+                        {scene.dialogue
+                          .map((dl, origIdx) => ({ dl, origIdx }))
+                          .filter(({ dl }) => {
+                            if (!dialogueOnly) return true;
+                            const sp = dl.speaker.trim().toUpperCase();
+                            return sp && !["NARRATOR", "VOICEOVER", "VO", "V.O."].includes(sp);
+                          })
+                          .map(({ dl, origIdx }) => {
                           const vId = getVoiceForSpeaker(dl.speaker);
                           return (
                             <div
@@ -1330,12 +1473,12 @@ function ProductionStudioInner({
                                 </span>
                               </div>
                               <p>{dl.line}</p>
-                              {renderSfxBadges(`dialogue:${dIdx}`)}
+                              {renderSfxBadges(`dialogue:${origIdx}`)}
                             </div>
                           );
                         })}
 
-                        {scene.actionClosing && (
+                        {!dialogueOnly && scene.actionClosing && (
                           <div className="text-[13px] leading-relaxed text-sv-text-secondary">
                             <span className="inline-flex items-center gap-1 mr-2 px-1.5 py-0.5 rounded bg-sv-surface-subtle font-mono text-[10px] uppercase text-sv-text-muted">
                               Narrator · {formatVoiceLabel(narratorVoiceId)}
@@ -1784,6 +1927,7 @@ function ProductionStudioInner({
 
                 {videoReelPlan ? (
                   <VideoReelPlayer
+                    storyId={activeProject.backendId}
                     plan={videoReelPlan}
                     audioUrl={
                       (videoReelPlan.episode_number

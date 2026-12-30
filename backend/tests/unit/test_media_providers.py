@@ -179,6 +179,14 @@ class TestAudioProviders(unittest.IsolatedAsyncioTestCase):
 
     def test_audio_factory_and_storage_vercel_guard(self) -> None:
         self.assertEqual(
+            get_audio_provider(Settings(_env_file=None, audio_provider="edge")).provider_name,
+            "edge",
+        )
+        self.assertEqual(
+            get_audio_provider(Settings(_env_file=None, audio_provider="auto")).provider_name,
+            "edge",
+        )
+        self.assertEqual(
             get_audio_provider(Settings(_env_file=None, audio_provider="deepgram")).provider_name,
             "deepgram",
         )
@@ -196,6 +204,35 @@ class TestAudioProviders(unittest.IsolatedAsyncioTestCase):
                         supabase_service_role_key="",
                     )
                 )
+
+    def test_edge_voice_pools_and_spec_parser(self) -> None:
+        from storyverse.integrations.audio.edge import (
+            EdgeAudioProvider,
+            get_edge_voice_pools,
+            infer_edge_voice_gender,
+            parse_edge_voice_spec,
+        )
+
+        en_m, en_f = get_edge_voice_pools("English")
+        hi_m, hi_f = get_edge_voice_pools("Hindi")
+        gu_m, gu_f = get_edge_voice_pools("Gujarati")
+        self.assertTrue(all(v.startswith("en-IN-") for v in (*en_m, *en_f)))
+        self.assertTrue(all(v.startswith("hi-IN-") for v in (*hi_m, *hi_f)))
+        self.assertTrue(all(v.startswith("gu-IN-") for v in (*gu_m, *gu_f)))
+        self.assertTrue(all(infer_edge_voice_gender(v) == "male" for v in (*en_m, *hi_m, *gu_m)))
+        self.assertTrue(all(infer_edge_voice_gender(v) == "female" for v in (*en_f, *hi_f, *gu_f)))
+
+        self.assertEqual(
+            parse_edge_voice_spec("hi-IN-MadhurNeural|pitch=-18Hz,rate=-4%"),
+            ("hi-IN-MadhurNeural", "-18Hz", "-4%"),
+        )
+        self.assertEqual(
+            parse_edge_voice_spec("gu-IN-DhwaniNeural"),
+            ("gu-IN-DhwaniNeural", "+0Hz", "+0%"),
+        )
+        voices = EdgeAudioProvider(Settings(_env_file=None)).list_voices()
+        langs = {v.language for v in voices}
+        self.assertEqual(langs, {"en-IN", "hi-IN", "gu-IN"})
 
 
 class TestMediaPrompts(unittest.TestCase):
@@ -245,9 +282,77 @@ class TestMediaPrompts(unittest.TestCase):
             [char],
             narrator_voice="aura-2-thalia-en",
             multi_voice=True,
+            include_title=False,
+            dialogue_only=True,
         )
         self.assertTrue(any(s.voice == "aura-2-apollo-en" and "There it is!" in s.text for s in segments))
-        self.assertTrue(any(s.voice == "aura-2-thalia-en" for s in segments))
+        self.assertFalse(any("Wind sweeps" in s.text for s in segments))
+        self.assertFalse(any("steps onto the trail" in s.text for s in segments))
+
+    def test_indian_gender_detection_and_dialogue_only_voice_override(self) -> None:
+        from storyverse.integrations.audio.edge import infer_edge_voice_gender
+        from storyverse.modules.media.prompts import build_episode_speech_segments, infer_character_gender
+
+        for male_name in ("Rohan", "Chacha Ji", "Jignesh Bhai", "Aarav", "Kaka"):
+            self.assertEqual(infer_character_gender(male_name), "male", male_name)
+        for female_name in ("Priya", "Baa", "Foram", "Dadi", "Meera"):
+            self.assertEqual(infer_character_gender(female_name), "female", female_name)
+        # Explicit gender overrides ambiguous or mismatched names.
+        self.assertEqual(infer_character_gender("Kiran", explicit_gender="male"), "male")
+        self.assertEqual(infer_character_gender("Kiran", explicit_gender="female"), "female")
+
+        rohan_wrong_voice = Character(
+            name="Rohan",
+            source=CharacterSource.AI_GENERATED,
+            description="cheerful Indian chai stall boy",
+            voice_id="hi-IN-SwaraNeural",  # Wrong female voice saved earlier!
+            attributes={"gender": "male"},
+        )
+        priya = Character(
+            name="Priya",
+            source=CharacterSource.AI_GENERATED,
+            description="smart college girl",
+            attributes={"gender": "female"},
+        )
+        ep = Episode(
+            episode_number=1,
+            title="Chai Chaos",
+            target_duration_seconds=60,
+            script_scenes=[
+                {
+                    "scene_number": 1,
+                    "title": "Tapri",
+                    "slugline": "EXT. CHAI STALL - MORNING",
+                    "action_opening": "Sun rises over Mumbai street.",
+                    "narration": "It is a bright morning near the tea stall.",
+                    "dialogue": [
+                        {"speaker": "NARRATOR", "line": "Hero walks to the stall."},
+                        {"speaker": "Rohan", "line": "अरे दीदी, एक कटिंग चाय लाऊं?", "gender": "male"},
+                        {"speaker": "Priya", "line": "हाँ भाई, अदरक ज़्यादा डालना!", "gender": "female"},
+                    ],
+                    "action_closing": "Steam rises from the kettle.",
+                }
+            ],
+        )
+        segs = build_episode_speech_segments(
+            ep,
+            characters=[rohan_wrong_voice, priya],
+            narrator_voice="hi-IN-MadhurNeural",
+            multi_voice=True,
+            include_title=True,
+            dialogue_only=True,
+            language="Hindi",
+        )
+        self.assertEqual(len(segs), 2)
+        self.assertEqual(segs[0].speaker, "Rohan")
+        self.assertEqual(infer_edge_voice_gender(segs[0].voice), "male")
+        self.assertTrue(segs[0].voice.startswith("hi-IN-"))
+        self.assertEqual(segs[1].speaker, "Priya")
+        self.assertEqual(infer_edge_voice_gender(segs[1].voice), "female")
+        self.assertTrue(segs[1].voice.startswith("hi-IN-"))
+        joined = " ".join(s.text for s in segs)
+        for leaked in ("Chai Chaos", "bright morning", "Hero walks", "Sun rises", "Steam rises"):
+            self.assertNotIn(leaked, joined)
 
 
 if __name__ == "__main__":

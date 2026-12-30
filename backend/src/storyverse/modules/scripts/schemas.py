@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, computed_field
 
@@ -19,6 +19,8 @@ from storyverse.modules.stories.models import StoryStatus
 class CharacterArc(BaseModel):
     name: str = Field(min_length=1, max_length=120)
     arc: str = Field(min_length=5, max_length=1000)
+    # Explicit gender locks voice casting so male characters never get female voices.
+    gender: Literal["male", "female"] | None = None
     # Concrete repeatable visual look (age/species, hair/face, exact outfit & colors, 1 prop).
     visual_description: str | None = Field(default=None, max_length=600)
 
@@ -76,6 +78,7 @@ class OutlineResponse(BaseModel):
 class DialogueLine(BaseModel):
     speaker: str = Field(min_length=1, max_length=80)
     line: str = Field(min_length=1, max_length=1500)
+    gender: Literal["male", "female"] | None = None
     direction: str | None = Field(default=None, max_length=240)
 
 

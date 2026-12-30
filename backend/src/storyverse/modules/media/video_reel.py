@@ -43,18 +43,18 @@ _RENDER_DIMS: dict[str, tuple[int, int]] = {
 
 _STYLE_DESC: dict[str, str] = {
     "comic_explainer": (
-        "flat 2D minimalist vector explainer cartoon animation on a clean pure-white background, "
-        "simple charming round pale-cream heads, tiny black dot eyes, simple curved eyebrows and mouths, "
-        "thin black stick-figure arms and legs, flat solid-color clothing (vest, coat, turban, kurta) "
-        "with uniform crisp dark ink outlines, soft muted pastel background props (terracotta, sage green, "
-        "warm beige, light grey sketchy details) with plenty of clean white space, playful comic motion "
-        "(little dust puffs, subtle sparkle stars, simple swooshes), NOT anime, NOT manga, NOT 3D, "
-        "NOT photorealistic, NO big shiny eyes, NO glossy shading, NO text, NO letters, NO speech bubbles, NO watermarks"
+        "clean bright flat 2D vector cartoon animation, cute expressive Indian characters with rounded "
+        "heads, bold uniform dark ink outlines, simple bright solid-color clothing (kurta, shirt, turban, "
+        "dupatta, waistcoat), cheerful uncluttered Indian street/chai-stall/home background with soft flat "
+        "pastel shapes, centered balanced framing showing full subject cleanly inside the frame, "
+        "NO half-cropped edge characters, NO text, NO letters, NO numbers, NO signage, NO painted logos "
+        "on stalls or shirts, NO speech bubbles, NO watermarks, NOT anime, NOT 3D, NOT photorealistic"
     ),
     "2d_cartoon": (
-        "clean flat 2D western cartoon explainer animation, crisp uniform dark ink outlines, "
-        "simple rounded expressive faces with dot eyes, flat solid-color outfits, soft muted pastel "
-        "uncluttered background, NOT anime, NOT manga, NOT 3D, NO text, NO subtitles, NO speech bubbles, NO watermarks"
+        "clean bright flat 2D animated series frame, crisp uniform dark ink outlines, cute expressive "
+        "rounded faces, flat solid-color Indian outfits, uncluttered pastel background, centered clean "
+        "framing, NO cropped edge characters, NO text, NO logos, NO signage, NO speech bubbles, NO watermarks, "
+        "NOT anime, NOT 3D"
     ),
     "2d_anime": "clean stylized 2D animation film frame, clear line art, smooth cel-shaded colors, uncluttered atmospheric background, NO text, NO subtitles, NO comic borders, NO speech bubbles, NO watermarks",
     "3d_animation": "clean stylized 3D animated short frame, smooth simplified surfaces, soft even lighting, solid readable outfit colors, uncluttered background, NO text, NO subtitles, NO comic borders, NO speech bubbles, NO watermarks",
@@ -90,8 +90,16 @@ def build_fallback_timeline(
     for ep in sorted(episodes, key=lambda e: e.episode_number):
         for idx, sc in enumerate(ep.script_scenes or []):
             sc_num = int(sc.get("scene_number") or idx + 1)
-            for anchor, speaker, spoken in extract_spoken_beats_from_scene(sc):
+            for anchor, speaker, spoken in extract_spoken_beats_from_scene(sc, dialogue_only=True):
                 raw_beats.append((ep.episode_number, sc_num, anchor, speaker, spoken))
+
+    # Legacy episodes with narration-only scenes (zero dialogue lines) still sync cleanly.
+    if not raw_beats:
+        for ep in sorted(episodes, key=lambda e: e.episode_number):
+            for idx, sc in enumerate(ep.script_scenes or []):
+                sc_num = int(sc.get("scene_number") or idx + 1)
+                for anchor, speaker, spoken in extract_spoken_beats_from_scene(sc, dialogue_only=False):
+                    raw_beats.append((ep.episode_number, sc_num, anchor, speaker, spoken))
 
     if not raw_beats:
         text = (story.synopsis or story.enhanced_prompt or story.user_prompt or story.title).strip()
@@ -128,7 +136,7 @@ def build_fallback_timeline(
     return timeline
 
 
-FREE_PLAN_MAX_VIDEO_SECONDS = 300.0
+FREE_PLAN_MAX_VIDEO_SECONDS = 3600.0
 FREE_PLAN_MAX_SHOTS = 60
 
 
@@ -138,7 +146,7 @@ def filter_timeline_for_free_plan(
     max_duration_seconds: float = FREE_PLAN_MAX_VIDEO_SECONDS,
     episode_number: int | None = None,
 ) -> tuple[list[dict[str, Any]], float, bool]:
-    """Slice exact timeline to one episode and/or the Free Plan 3-minute (180s) cap.
+    """Slice exact timeline to one episode (no artificial Free Plan time cap by default).
 
     Returns `(sliced_timeline, total_duration_seconds, was_capped)`.
     """

@@ -23,12 +23,13 @@ def build_idea_generation_messages(
         else "a single self-contained story"
     )
     system = (
-        "You are a senior short-form video story producer for StoryFlow. "
-        "Design clear, gripping, visually filmable story premises built for AI-generated video "
-        "(Agnes, ZSky, Wan). Every story needs: ONE clear protagonist, ONE tangible goal, "
-        "ONE escalating obstacle, simple recognizable settings (max 2-3 locations per episode), "
-        "and an immediate 3-second visual hook. Avoid abstract lore dumps, dream sequences, "
-        "rambling prophecies, or hard-to-film crowd chaos. Write strictly in the requested language."
+        "You are a hit Bollywood short-form writer creating punchy, super-engaging Indian stories "
+        "for YouTube Shorts / Instagram Reels (2–3 min dialogue-driven animated videos). "
+        "Think classic Bollywood heart, humor, swagger, family warmth, chai-tapri/bazaar energy, "
+        "sharp rivalry, clever street-smart twists, and memorable characters talking like real Indians. "
+        "Keep every story grounded, relatable, fun, and easy to follow — NO weird abstract plots, "
+        "NO stiff Western textbook tone, NO confusing sci-fi lore dumps. "
+        "Write all output strictly in the requested language."
     )
     user = (
         f"Seed keyword: {keyword}\n"
@@ -63,11 +64,12 @@ def build_prompt_enhancement_messages(
         else ""
     )
     system = (
-        "You are an expert story editor sharpening a premise for short-form AI video. "
-        "Faithfully preserve the user's exact idea, tone, and characters while making the story "
-        "tight, logical, emotionally clear, and easy to show visually on screen. Keep locations "
-        "and cast focused (2-4 main characters max), replace vague abstract phrasing with concrete "
-        "actions and stakes, and never inject generic fantasy/sci-fi clichés. Write strictly in the requested language."
+        "You are a Bollywood dialogue doctor sharpening a premise for a snappy, dialogue-driven "
+        "animated Indian short video. Preserve the user's exact core idea while adding real Indian "
+        "flavor, relatable stakes, witty banter, emotional punch, and a satisfying twist or payoff. "
+        "Keep cast compact (2–4 characters max) and locations simple (1–2 lively Indian settings like "
+        "a chai stall, market shop, home courtyard, college canteen, or street corner). "
+        "Avoid weird clichés or bloated prose. Write strictly in the requested language."
     )
     user = (
         f"Original prompt:\n{prompt}\n\n"

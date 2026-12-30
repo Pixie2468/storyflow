@@ -40,19 +40,25 @@ DEEPGRAM_VOICES: tuple[VoiceOption, ...] = (
 
 _ALLOWED_VOICE_IDS = {v.id for v in DEEPGRAM_VOICES}
 
-# Ordered cast voice pool for assigning distinct voices to story characters automatically.
-CHARACTER_VOICE_POOL: tuple[str, ...] = (
+# Separate pools so male speakers never get female voices on Deepgram either.
+DEEPGRAM_MALE_VOICES: tuple[str, ...] = (
     "aura-2-apollo-en",
-    "aura-2-asteria-en",
     "aura-2-orpheus-en",
-    "aura-2-hera-en",
     "aura-2-arcas-en",
-    "aura-2-luna-en",
     "aura-2-zeus-en",
-    "aura-2-athena-en",
     "aura-2-hermes-en",
     "aura-2-orion-en",
 )
+DEEPGRAM_FEMALE_VOICES: tuple[str, ...] = (
+    "aura-2-asteria-en",
+    "aura-2-hera-en",
+    "aura-2-luna-en",
+    "aura-2-athena-en",
+    "aura-2-thalia-en",
+)
+
+# Ordered cast voice pool for assigning distinct voices to story characters automatically.
+CHARACTER_VOICE_POOL: tuple[str, ...] = DEEPGRAM_MALE_VOICES + DEEPGRAM_FEMALE_VOICES
 
 
 class DeepgramAudioProvider(AudioProvider):

@@ -46,7 +46,7 @@ class TestVideoReel(unittest.IsolatedAsyncioTestCase):
         for a, b in zip(shots, shots[1:], strict=False):
             self.assertEqual(a["end_sec"], b["start_sec"])
 
-    def test_free_plan_caps_long_11_min_story_to_3_min(self) -> None:
+    def test_free_plan_has_no_artificial_short_cap_by_default(self) -> None:
         long_tl = [
             {
                 "beat_index": i,
@@ -60,10 +60,18 @@ class TestVideoReel(unittest.IsolatedAsyncioTestCase):
             }
             for i in range(132)  # 660s = 11 minutes
         ]
-        sliced, dur, capped = filter_timeline_for_free_plan(long_tl)
+        # Default: no 3-5 min cap on Free Plan!
+        sliced_full, dur_full, capped_full = filter_timeline_for_free_plan(long_tl)
+        self.assertFalse(capped_full)
+        self.assertEqual(dur_full, 660.0)
+        self.assertEqual(len(sliced_full), 132)
+        self.assertLessEqual(dur_full, FREE_PLAN_MAX_VIDEO_SECONDS)
+
+        # Explicit max_duration_seconds still slices cleanly when requested.
+        sliced, dur, capped = filter_timeline_for_free_plan(long_tl, max_duration_seconds=180.0)
         self.assertTrue(capped)
-        self.assertLessEqual(dur, FREE_PLAN_MAX_VIDEO_SECONDS)
-        self.assertEqual(sliced[-1]["end_sec"], FREE_PLAN_MAX_VIDEO_SECONDS)
+        self.assertEqual(dur, 180.0)
+        self.assertEqual(sliced[-1]["end_sec"], 180.0)
 
     def test_build_ass_subtitles_and_fallback_timeline(self) -> None:
         story = Story(

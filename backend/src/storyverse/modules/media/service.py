@@ -163,7 +163,9 @@ def get_media_config_summary(
         else False
     )
     audio_configured = (
-        bool(settings.deepgram_api_key.strip())
+        True
+        if aud_name == "edge"
+        else bool(settings.deepgram_api_key.strip())
         if aud_name == "deepgram"
         else False
     )
@@ -249,6 +251,10 @@ async def generate_story_thumbnail(
 
     story.thumbnail_url = public_url
     story.thumbnail_prompt = prompt
+    existing_plan = dict(story.video_reel_plan or {})
+    if "thumbnail_approved_url" in existing_plan:
+        existing_plan["thumbnail_approved_url"] = None
+        story.video_reel_plan = existing_plan
     await db.flush()
 
     await jobs_service.complete_job(
@@ -268,6 +274,35 @@ async def generate_story_thumbnail(
         provider=image.provider,
         model=image.model,
     )
+
+
+async def approve_story_thumbnail(
+    db: AsyncSession,
+    *,
+    story_id: uuid.UUID,
+    owner_id: str,
+) -> dict[str, Any]:
+    """Approve the current story thumbnail and sync it across production records."""
+    from storyverse.modules.productions.models import Production
+
+    story = await stories_service.get_story(db, story_id, owner_id=owner_id)
+    if not story.thumbnail_url:
+        raise DomainValidationError("Generate a thumbnail first before approving it.")
+
+    plan = dict(story.video_reel_plan or {})
+    plan["thumbnail_approved_url"] = story.thumbnail_url
+    story.video_reel_plan = plan
+
+    prod_res = await db.execute(select(Production).where(Production.story_id == story.id))
+    for prod in prod_res.scalars().all():
+        prod.thumbnail_url = story.thumbnail_url
+
+    await db.flush()
+    return {
+        "story_id": story.id,
+        "thumbnail_url": story.thumbnail_url,
+        "approved": True,
+    }
 
 
 async def _sync_characters_from_outline(
@@ -298,12 +333,20 @@ async def _sync_characters_from_outline(
         # so image/video models receive repeatable look/outfit cues instead of story exposition!
         visual_desc = str(arc.get("visual_description") or "").strip()
         fallback_arc = str(arc.get("arc") or "").strip()
+        raw_gender = str(arc.get("gender") or "").strip().lower()
+        arc_gender = raw_gender if raw_gender in {"male", "female"} else None
         description = (visual_desc or fallback_arc) or None
         if key in by_name:
             existing_char = by_name[key]
             if visual_desc and (not existing_char.description or not existing_char.description.strip()):
                 existing_char.description = visual_desc
                 created_any = True
+            if arc_gender:
+                attrs = dict(existing_char.attributes or {})
+                if attrs.get("gender") != arc_gender:
+                    attrs["gender"] = arc_gender
+                    existing_char.attributes = attrs
+                    created_any = True
             continue
         char = Character(
             owner_id=owner_id,
@@ -312,6 +355,7 @@ async def _sync_characters_from_outline(
             name=name[:120],
             source=CharacterSource.AI_GENERATED,
             description=description,
+            attributes={"gender": arc_gender} if arc_gender else None,
         )
         db.add(char)
         existing.append(char)
@@ -602,12 +646,15 @@ async def generate_story_audio(
     scripted_episodes = [ep for ep in sorted(episodes, key=lambda e: e.episode_number) if ep.script_scenes]
     use_sfx = bool(payload.include_sfx and sfx_provider is not None and scripted_episodes)
 
+    dialogue_only = payload.dialogue_only
     segments = build_story_speech_segments(
         story,
         episodes,
         characters,
         narrator_voice=narrator_voice,
         multi_voice=(mode == "multi_voice"),
+        include_title=(not dialogue_only),
+        dialogue_only=dialogue_only,
     )
     if not segments:
         raise DomainValidationError(
@@ -641,7 +688,9 @@ async def generate_story_audio(
                 llm=llm,
                 narrator_voice=narrator_voice,
                 multi_voice=(mode == "multi_voice"),
-                include_title=(len(scripted_episodes) > 1),
+                include_title=(len(scripted_episodes) > 1 and not dialogue_only),
+                dialogue_only=dialogue_only,
+                language=story.language,
             )
             audio_bytes = mixed.data
             content_type = mixed.content_type
@@ -751,11 +800,15 @@ async def generate_episode_audio(
     mode: Literal["multi_voice", "narrator"] = payload.mode
     use_sfx = bool(payload.include_sfx and sfx_provider is not None and episode.script_scenes)
 
+    dialogue_only = payload.dialogue_only
     segments = build_episode_speech_segments(
         episode,
         characters=characters,
         narrator_voice=narrator_voice,
         multi_voice=(mode == "multi_voice"),
+        include_title=False,
+        dialogue_only=dialogue_only,
+        language=story.language,
     )
     if not segments:
         raise DomainValidationError(
@@ -791,6 +844,8 @@ async def generate_episode_audio(
                 narrator_voice=narrator_voice,
                 multi_voice=(mode == "multi_voice"),
                 include_title=False,
+                dialogue_only=dialogue_only,
+                language=story.language,
             )
             audio_bytes = mixed.data
             content_type = mixed.content_type
@@ -1548,6 +1603,12 @@ async def render_story_video_mp4(
                 "No local ffmpeg binary found (Vercel serverless) and headless Kaggle stitching is not configured. "
                 "Set KAGGLE_USERNAME, KAGGLE_KEY, KAGGLE_KERNEL_SLUG, and GPU_WORKER_SECRET."
             )
+        is_partial = len(ready_shots) < len(shots)
+        stitch_label = (
+            f"Queued partial MP4 stitch ({len(ready_shots)}/{len(shots)} clips) on headless Kaggle worker (~20s)."
+            if is_partial
+            else "Queued final MP4 stitch on headless Kaggle worker (runs ffmpeg in ~20s — safe to close tab)."
+        )
         new_plan = {
             **plan,
             "stitch_status": "pending",
@@ -1555,7 +1616,7 @@ async def render_story_video_mp4(
             "stitch_include_subtitles": payload.include_subtitles,
             "stitch_retries": 0,
             "pipeline_status": "stitching",
-            "status_message": "Queued final MP4 stitch on headless Kaggle worker (runs ffmpeg in ~20s — safe to close tab).",
+            "status_message": stitch_label,
         }
         story.video_reel_plan = new_plan
         await db.flush()
@@ -3729,6 +3790,42 @@ async def claim_next_worker_shot(db: AsyncSession) -> WorkerClaimResponse:
     return WorkerClaimResponse(job=claimed_job, pending_count=max(0, pending_total - (1 if claimed_job else 0)))
 
 
+async def get_story_video_download(
+    db: AsyncSession,
+    *,
+    story_id: uuid.UUID,
+    owner_id: str,
+    shot_number: int | None = None,
+) -> tuple[bytes, str, str]:
+    """Read final/partial MP4 (or a single ready shot clip) bytes for attachment download."""
+    import re
+
+    story = await stories_service.get_story(db, story_id, owner_id=owner_id)
+    slug = re.sub(r"[^a-z0-9]+", "-", (story.title or "storyflow").lower()).strip("-") or "storyflow"
+
+    if shot_number is not None:
+        shots = list((story.video_reel_plan or {}).get("shots") or [])
+        target = next((s for s in shots if int(s.get("shot_number") or 0) == shot_number), None)
+        if not target:
+            raise DomainValidationError(f"Shot {shot_number} not found.")
+        clip_url = target.get("clip_url")
+        gif_url = target.get("gif_url")
+        if clip_url:
+            data = await _read_media_bytes(str(clip_url))
+            return data, "video/mp4", f"{slug}-shot-{shot_number:02d}.mp4"
+        if gif_url:
+            data = await _read_media_bytes(str(gif_url))
+            return data, "image/gif", f"{slug}-shot-{shot_number:02d}.gif"
+        raise DomainValidationError(f"Shot {shot_number} does not have a finished clip yet.")
+
+    if not story.video_url:
+        raise DomainValidationError(
+            "No rendered MP4 yet. Click 'Render .MP4' (works even with partial clips) or download any finished shot."
+        )
+    data = await _read_media_bytes(story.video_url)
+    return data, "video/mp4", f"{slug}.mp4"
+
+
 async def complete_worker_stitch(
     db: AsyncSession,
     *,
@@ -3736,7 +3833,7 @@ async def complete_worker_stitch(
     story_id: uuid.UUID,
     mp4_bytes: bytes,
 ) -> dict[str, Any]:
-    """Save the remotely stitched final H.264/AAC MP4 uploaded by Kaggle."""
+    """Save the remotely stitched final/partial H.264/AAC MP4 uploaded by Kaggle."""
     if not mp4_bytes:
         raise DomainValidationError("Uploaded stitched MP4 file is empty.")
     stmt = select(Story).where(Story.id == story_id)
@@ -3752,12 +3849,19 @@ async def complete_worker_stitch(
         )
     )
     plan = dict(story.video_reel_plan or {})
+    shots = list(plan.get("shots") or [])
+    ready_count = sum(1 for s in shots if s.get("clip_url") or s.get("gif_url"))
+    all_done = bool(shots) and ready_count >= len(shots)
     story.video_url = public_url
     story.video_reel_plan = {
         **plan,
         "stitch_status": "completed",
-        "pipeline_status": "completed",
-        "status_message": "Final H.264 .MP4 stitched on Kaggle and ready to download!",
+        "pipeline_status": "completed" if all_done else "running",
+        "status_message": (
+            "Final H.264 .MP4 stitched on Kaggle and ready to download!"
+            if all_done
+            else f"Partial .MP4 ready ({ready_count}/{len(shots)} clips)! Remaining clips are still generating."
+        ),
     }
     await db.flush()
     return {"status": "completed", "story_id": str(story.id), "video_url": public_url}

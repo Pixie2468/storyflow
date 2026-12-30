@@ -28,13 +28,11 @@ import {
   parseCustomDurationSeconds,
 } from "~/utils/api";
 
-const EPISODE_COUNTS = [2, 4, 6, 8, 10];
+const EPISODE_COUNTS = [1, 2, 3, 4, 5];
 const DURATIONS: EpisodeDuration[] = [
-  "1-3 min",
-  "3-5 min",
-  "5-10 min",
-  "10-12 min",
-  "Custom",
+  "0-1 min",
+  "1-2 min",
+  "2-3 min",
 ];
 
 const LANGUAGES: { id: StoryLanguage; label: string; native?: string }[] = [
@@ -68,8 +66,8 @@ export default function StoryCreation() {
   const [format, setFormat] = useState<StoryFormat>("episodic");
   const [mediaMode, setMediaMode] = useState<StoryMediaMode>("voice");
   const [episodeCount, setEpisodeCount] = useState<number>(2);
-  const [duration, setDuration] = useState<EpisodeDuration>("1-3 min");
-  const [customDuration, setCustomDuration] = useState("15 min");
+  const [duration, setDuration] = useState<EpisodeDuration>("1-2 min");
+  const [customDuration, setCustomDuration] = useState("3 min");
   const [language, setLanguage] = useState<StoryLanguage>("English");
   const [enhancing, setEnhancing] = useState(false);
   const [generatingIdea, setGeneratingIdea] = useState(false);
@@ -93,7 +91,14 @@ export default function StoryCreation() {
   }, [prompt]);
 
   const estimatedTotalRuntime = useMemo(() => {
-    const secs = parseCustomDurationSeconds(duration, customDuration) ?? 180;
+    const secs =
+      duration === "0-1 min"
+        ? 60
+        : duration === "1-2 min"
+          ? 120
+          : duration === "2-3 min"
+            ? 180
+            : (parseCustomDurationSeconds(duration, customDuration) ?? 180);
     const totalMins = Math.round(((format === "single" ? 1 : episodeCount) * secs) / 60);
     return totalMins <= 1 ? "~1 min" : `~${totalMins} min`;
   }, [customDuration, duration, episodeCount, format]);
@@ -508,67 +513,51 @@ export default function StoryCreation() {
           </div>
 
           <div className="grid sm:grid-cols-2 gap-6">
-            {format === "episodic" && (
-              <div>
-                <h2 className="sv-mono-label mb-3">Episode count</h2>
-                <div className="flex items-center gap-1.5">
-                  {EPISODE_COUNTS.map((num) => {
-                    const active = episodeCount === num;
-                    return (
-                      <button
-                        key={num}
-                        type="button"
-                        onClick={() => setEpisodeCount(num)}
-                        className={`size-10 rounded-full text-[13px] font-mono font-medium border transition-colors cursor-pointer tabular-nums ${
-                          active
-                            ? "bg-sv-ink border-sv-ink text-white"
-                            : "bg-sv-surface border-sv-border text-sv-text-secondary hover:border-sv-border-strong hover:text-sv-text"
-                        }`}
-                      >
-                        {num}
-                      </button>
-                    );
-                  })}
-                </div>
+            <div>
+              <h2 className="sv-mono-label mb-3">Episode count (1–5)</h2>
+              <div className="flex items-center gap-1.5">
+                {EPISODE_COUNTS.map((num) => {
+                  const active = (format === "single" ? 1 : episodeCount) === num;
+                  return (
+                    <button
+                      key={num}
+                      type="button"
+                      onClick={() => {
+                        setEpisodeCount(num);
+                        setFormat(num === 1 ? "single" : "episodic");
+                      }}
+                      className={`size-10 rounded-full text-[13px] font-mono font-medium border transition-colors cursor-pointer tabular-nums ${
+                        active
+                          ? "bg-sv-ink border-sv-ink text-white"
+                          : "bg-sv-surface border-sv-border text-sv-text-secondary hover:border-sv-border-strong hover:text-sv-text"
+                      }`}
+                    >
+                      {num}
+                    </button>
+                  );
+                })}
               </div>
-            )}
+            </div>
 
-            <div className={format === "single" ? "sm:col-span-2" : ""}>
+            <div>
               <div className="flex flex-wrap items-baseline justify-between gap-2 mb-3">
-                <h2 className="sv-mono-label">Target duration</h2>
-                <span className="font-mono text-[10.5px] text-sv-accent">
-                  Free Plan: 1–3 min continuous GIF video · longer requires Creator Studio
-                </span>
+                <h2 className="sv-mono-label">Target duration (max 3 min)</h2>
               </div>
               <div className="flex flex-wrap gap-1.5">
                 {DURATIONS.map((item) => {
                   const active = duration === item;
-                  const isFreeAllowed = item === "1-3 min";
                   return (
                     <button
                       key={item}
                       type="button"
-                      disabled={!isFreeAllowed}
-                      title={
-                        isFreeAllowed
-                          ? "Included in Free Plan ($0) with continuous non-repeating GIF flow"
-                          : "Available in Creator Studio (paid API keys)"
-                      }
                       onClick={() => setDuration(item)}
-                      className={`px-3.5 h-10 rounded-full text-[12.5px] font-medium border transition-colors tabular-nums inline-flex items-center gap-1.5 ${
+                      className={`px-3.5 h-10 rounded-full text-[12.5px] font-medium border transition-colors tabular-nums inline-flex items-center gap-1.5 cursor-pointer ${
                         active
-                          ? "bg-sv-ink border-sv-ink text-white cursor-pointer"
-                          : isFreeAllowed
-                            ? "bg-sv-surface border-sv-border text-sv-text-secondary hover:border-sv-border-strong hover:text-sv-text cursor-pointer"
-                            : "bg-sv-surface-subtle border-sv-border text-sv-text-muted/60 cursor-not-allowed"
+                          ? "bg-sv-ink border-sv-ink text-white"
+                          : "bg-sv-surface border-sv-border text-sv-text-secondary hover:border-sv-border-strong hover:text-sv-text"
                       }`}
                     >
                       <span>{item}</span>
-                      {!isFreeAllowed && (
-                        <span className="font-mono text-[9px] uppercase tracking-[0.04em] px-1.5 py-0.5 rounded bg-sv-surface border border-sv-border">
-                          Pro
-                        </span>
-                      )}
                     </button>
                   );
                 })}

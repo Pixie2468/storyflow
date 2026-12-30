@@ -12,8 +12,10 @@ import type {
   AudioTimelineBeat,
   VideoReelPlan,
 } from "~/data/seed";
+import { downloadStoryVideoApi } from "~/utils/api";
 
 interface VideoReelPlayerProps {
+  storyId?: string;
   plan: VideoReelPlan;
   audioUrl?: string;
   renderedVideoUrl?: string;
@@ -36,6 +38,7 @@ function fmtSec(sec: number): string {
 }
 
 export function VideoReelPlayer({
+  storyId,
   plan,
   audioUrl,
   renderedVideoUrl,
@@ -55,6 +58,62 @@ export function VideoReelPlayer({
 
   const [isPlaying, setIsPlaying] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
+  const [downloadingMp4, setDownloadingMp4] = useState(false);
+  const [downloadingShot, setDownloadingShot] = useState<number | null>(null);
+  const [downloadErr, setDownloadErr] = useState<string | null>(null);
+
+  const safeSlug = useMemo(
+    () => title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "storyflow",
+    [title],
+  );
+
+  const handleDownloadFullMp4 = async () => {
+    setDownloadErr(null);
+    if (!renderedVideoUrl) return;
+    setDownloadingMp4(true);
+    try {
+      if (storyId) {
+        await downloadStoryVideoApi(storyId, `${safeSlug}.mp4`);
+      } else {
+        const res = await fetch(renderedVideoUrl);
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const blob = await res.blob();
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = `${safeSlug}.mp4`;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        window.setTimeout(() => URL.revokeObjectURL(url), 1500);
+      }
+    } catch (err) {
+      setDownloadErr(
+        err instanceof Error ? err.message : "Download failed — opening link in new tab.",
+      );
+      window.open(renderedVideoUrl, "_blank", "noopener,noreferrer");
+    } finally {
+      setDownloadingMp4(false);
+    }
+  };
+
+  const handleDownloadShot = async (shotNumber: number, isClip: boolean) => {
+    if (!storyId) return;
+    setDownloadErr(null);
+    setDownloadingShot(shotNumber);
+    try {
+      const ext = isClip ? "mp4" : "gif";
+      await downloadStoryVideoApi(
+        storyId,
+        `${safeSlug}-shot-${String(shotNumber).padStart(2, "0")}.${ext}`,
+        shotNumber,
+      );
+    } catch (err) {
+      setDownloadErr(err instanceof Error ? err.message : "Shot download failed.");
+    } finally {
+      setDownloadingShot(null);
+    }
+  };
 
   const shots = useMemo(() => plan.shots ?? [], [plan.shots]);
   const timeline: AudioTimelineBeat[] = useMemo(
@@ -230,7 +289,6 @@ export function VideoReelPlayer({
             <span>
               {plan.aspect_ratio} · {readyCount}/{shots.length} clips ready
               {pendingCount > 0 ? ` · ${pendingCount} rendering…` : ""}
-              {plan.capped_to_free_limit ? " · capped 5:00 Free" : ""}
             </span>
           </div>
           {activeShot && (
@@ -355,30 +413,54 @@ export function VideoReelPlayer({
             >
               <IconFilm className="size-3.5" />
               <span>
-                {renderingMp4 ? "Rendering H.264 .MP4…" : "Render final .MP4 video"}
+                {renderingMp4
+                  ? "Rendering H.264 .MP4…"
+                  : readyCount < shots.length && readyCount > 0
+                    ? `Render partial .MP4 (${readyCount}/${shots.length} clips)`
+                    : "Render final .MP4 video"}
               </span>
             </button>
           </div>
         </div>
       </div>
 
-      {/* Rendered Final H.264 / AAC MP4 Player */}
+      {/* Rendered Final / Partial H.264 / AAC MP4 Player */}
       {renderedVideoUrl && (
         <div className="rounded-xl border border-sv-success-border bg-sv-surface p-5 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-2 text-[13.5px] font-medium text-sv-success">
               <IconCheckCircle className="size-4 shrink-0" />
-              <span>Final synced .MP4 video ready!</span>
+              <span>
+                {readyCount < shots.length
+                  ? `Partial .MP4 ready (${readyCount}/${shots.length} clips) — download anytime!`
+                  : "Final synced .MP4 video ready!"}
+              </span>
             </div>
-            <a
-              href={renderedVideoUrl}
-              download={`${title.toLowerCase().replace(/[^a-z0-9]+/g, "-") || "storyflow"}.mp4`}
-              className="sv-btn-primary py-2 px-4 text-xs"
-            >
-              <IconDownload className="size-3.5" />
-              <span>Download .MP4</span>
-            </a>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                disabled={downloadingMp4}
+                onClick={() => void handleDownloadFullMp4()}
+                className="sv-btn-primary py-2 px-4 text-xs"
+              >
+                <IconDownload className="size-3.5" />
+                <span>{downloadingMp4 ? "Downloading…" : "Download .MP4"}</span>
+              </button>
+              <a
+                href={renderedVideoUrl}
+                target="_blank"
+                rel="noreferrer"
+                className="sv-btn-secondary py-2 px-3 text-xs"
+              >
+                Open
+              </a>
+            </div>
           </div>
+          {downloadErr && (
+            <p className="text-[11.5px] text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-1.5">
+              {downloadErr}
+            </p>
+          )}
           <div className="flex justify-center bg-black rounded-lg overflow-hidden">
             <video
               controls
@@ -452,21 +534,36 @@ export function VideoReelPlayer({
                     {shot.caption}
                   </p>
                 </div>
-                <button
-                  type="button"
-                  disabled={regeneratingShot === shot.shot_number}
-                  onClick={() => onRegenerateShot(shot.shot_number)}
-                  className="sv-btn-secondary py-1 px-2.5 text-[11px] w-full justify-center"
-                >
-                  <IconSparkles className="size-3" />
-                  <span>
-                    {regeneratingShot === shot.shot_number
-                      ? "Submitting…"
-                      : shot.clip_url
-                        ? "Regenerate clip"
-                        : "Regenerate shot"}
-                  </span>
-                </button>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    disabled={regeneratingShot === shot.shot_number}
+                    onClick={() => onRegenerateShot(shot.shot_number)}
+                    className="sv-btn-secondary py-1 px-2 text-[11px] flex-1 justify-center"
+                  >
+                    <IconSparkles className="size-3" />
+                    <span>
+                      {regeneratingShot === shot.shot_number
+                        ? "Submitting…"
+                        : shot.clip_url
+                          ? "Redraw"
+                          : "Regenerate"}
+                    </span>
+                  </button>
+                  {storyId && (shot.clip_url || shot.gif_url) && (
+                    <button
+                      type="button"
+                      disabled={downloadingShot === shot.shot_number}
+                      onClick={() =>
+                        void handleDownloadShot(shot.shot_number, Boolean(shot.clip_url))
+                      }
+                      title={`Download shot #${shot.shot_number}`}
+                      className="sv-btn-secondary py-1 px-2 text-[11px]"
+                    >
+                      <IconDownload className="size-3" />
+                    </button>
+                  )}
+                </div>
               </div>
             </div>
           );

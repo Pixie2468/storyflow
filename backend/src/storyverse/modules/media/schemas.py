@@ -47,6 +47,12 @@ class ThumbnailGenerateResponse(BaseModel):
     model: str
 
 
+class ThumbnailApproveResponse(BaseModel):
+    story_id: uuid.UUID
+    thumbnail_url: str
+    approved: bool = True
+
+
 class CharacterImageGenerateRequest(BaseModel):
     prompt: str | None = Field(default=None, max_length=2000)
     style: str = Field(default="2d_animation", max_length=64)
@@ -88,6 +94,7 @@ class StoryAudioGenerateRequest(BaseModel):
     voice: str | None = Field(default=None, max_length=128)
     mode: Literal["multi_voice", "narrator"] = "multi_voice"
     include_sfx: bool = True
+    dialogue_only: bool = True
 
 
 class StoryAudioGenerateResponse(BaseModel):
@@ -110,6 +117,7 @@ class EpisodeAudioGenerateRequest(BaseModel):
     voice: str | None = Field(default=None, max_length=128)
     mode: Literal["multi_voice", "narrator"] = "multi_voice"
     include_sfx: bool = True
+    dialogue_only: bool = True
 
 
 class EpisodeAudioGenerateResponse(BaseModel):
@@ -317,7 +325,8 @@ class WorkerClaimedJob(BaseModel):
     prompt: str
     negative_prompt: str = (
         "anime, manga, big shiny eyes, 3d render, cgi, photorealistic, realistic skin, glossy shading, "
-        "cluttered background, worst quality, blurry, jittery, distorted, deformed, text, letters, "
+        "cluttered background, cropped character, cut-off person, logos, signage, painted letters, "
+        "worst quality, blurry, jittery, distorted, deformed, text, letters, "
         "subtitles, speech bubbles, watermark, logo"
     )
     width: int = 384

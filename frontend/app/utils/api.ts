@@ -711,13 +711,16 @@ export function parseCustomDurationSeconds(
 }
 
 export function formatDurationPreset(preset: string | null): EpisodeDuration {
-  if (!preset) return "3-5 min";
+  if (!preset) return "1-2 min";
   const key = preset.toLowerCase();
-  if (key.startsWith("1-3")) return "1-3 min";
-  if (key.startsWith("3-5")) return "3-5 min";
-  if (key.startsWith("5-10")) return "5-10 min";
-  if (key.startsWith("10-12")) return "10-12 min";
-  return "Custom";
+  if (key.startsWith("0-1")) return "0-1 min";
+  if (key.startsWith("1-2")) return "1-2 min";
+  if (key.startsWith("2-3")) return "2-3 min";
+  if (key.startsWith("1-3")) return "1-2 min";
+  if (key.startsWith("3-5")) return "2-3 min";
+  if (key.startsWith("5-10")) return "2-3 min";
+  if (key.startsWith("10-12")) return "2-3 min";
+  return "2-3 min";
 }
 
 function formatDurationSeconds(seconds: number): string {
@@ -923,6 +926,11 @@ export function mapBackendStoryToProject(
     progress: stage.progress,
     progressColor: stage.progressColor,
     thumbnailUrl: story.thumbnail_url ?? undefined,
+    thumbnailApproved: Boolean(
+      story.thumbnail_url &&
+        story.video_reel_plan?.thumbnail_approved_url &&
+        story.video_reel_plan.thumbnail_approved_url === story.thumbnail_url,
+    ),
     audioUrl: story.audio_url ?? undefined,
     audioDurationSeconds: story.audio_duration_seconds ?? undefined,
     audioVoice: story.audio_voice ?? undefined,
@@ -1148,6 +1156,51 @@ export function generateStoryThumbnailApi(
   );
 }
 
+export function approveStoryThumbnailApi(storyId: string) {
+  return apiFetch<{ story_id: string; thumbnail_url: string; approved: boolean }>(
+    `/stories/${encodeURIComponent(storyId)}/thumbnail/approve`,
+    {
+      method: "POST",
+    },
+  );
+}
+
+export async function downloadStoryVideoApi(
+  storyId: string,
+  filename: string,
+  shotNumber?: number,
+): Promise<void> {
+  const query = shotNumber !== undefined ? `?shot_number=${shotNumber}` : "";
+  const response = await fetch(
+    `${API_V1}/stories/${encodeURIComponent(storyId)}/video/download${query}`,
+    {
+      method: "GET",
+      headers: {
+        ...getAuthHeaders(),
+      },
+    },
+  );
+  if (!response.ok) {
+    let msg = `Download failed (${response.status}).`;
+    try {
+      const body = await response.json();
+      msg = body?.error?.message || body?.detail || msg;
+    } catch {
+      // ignore non-json error body
+    }
+    throw new ApiError(msg, response.status, "video_download_failed");
+  }
+  const blob = await response.blob();
+  const objectUrl = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = objectUrl;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1500);
+}
+
 export function generateCharacterImageApi(
   characterId: string,
   payload?: { prompt?: string; style?: string; steps?: number },
@@ -1191,6 +1244,7 @@ export function generateStoryAudioApi(
     voice?: string;
     mode?: "multi_voice" | "narrator";
     include_sfx?: boolean;
+    dialogue_only?: boolean;
   },
 ) {
   return apiFetch<BackendStoryAudioGenerateResponse>(
@@ -1209,6 +1263,7 @@ export function generateEpisodeAudioApi(
     voice?: string;
     mode?: "multi_voice" | "narrator";
     include_sfx?: boolean;
+    dialogue_only?: boolean;
   },
 ) {
   return apiFetch<BackendEpisodeAudioGenerateResponse>(

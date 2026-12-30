@@ -471,18 +471,32 @@ class TestVideoProviders(unittest.IsolatedAsyncioTestCase):
             "slugline": "EXT. MARKET — DAY",
             "action_opening": "Wide camera pan over dusty stalls and background crowd.",
             "narration": "Mara had one coin left to save her shop.",
-            "dialogue": [{"speaker": "MARA", "line": "(quietly) Stay close. [footsteps]", "direction": "nervous"}],
+            "dialogue": [
+                {"speaker": "NARRATOR", "line": "The sky turns dark over the bazaar."},
+                {"speaker": "MARA", "line": "(quietly) Stay close. [footsteps]", "direction": "nervous"},
+            ],
             "action_closing": "Camera zooms out as heavy pillar cracks in background.",
         }
-        beats = extract_spoken_beats_from_scene(scene)
-        combined = " ".join(text for _a, _sp, text in beats)
-        self.assertIn("Mara had one coin left", combined)
-        self.assertIn("Stay close.", combined)
-        self.assertNotIn("Wide camera pan", combined)
-        self.assertNotIn("dusty stalls", combined)
-        self.assertNotIn("pillar cracks", combined)
-        self.assertNotIn("footsteps", combined)
-        self.assertNotIn("quietly", combined)
+        # Default dialogue_only=True drops narration, action_opening, action_closing, and NARRATOR lines.
+        dialogue_beats = extract_spoken_beats_from_scene(scene)
+        dialogue_text = " ".join(text for _a, _sp, text in dialogue_beats)
+        self.assertEqual(dialogue_text, "Stay close.")
+        self.assertNotIn("Mara had one coin left", dialogue_text)
+        self.assertNotIn("sky turns dark", dialogue_text)
+        self.assertNotIn("Wide camera pan", dialogue_text)
+        self.assertNotIn("dusty stalls", dialogue_text)
+        self.assertNotIn("pillar cracks", dialogue_text)
+        self.assertNotIn("footsteps", dialogue_text)
+        self.assertNotIn("quietly", dialogue_text)
+
+        # dialogue_only=False keeps narration + dialogue, still skips action/backgrounds.
+        with_narration = extract_spoken_beats_from_scene(scene, dialogue_only=False)
+        nar_text = " ".join(text for _a, _sp, text in with_narration)
+        self.assertIn("Mara had one coin left", nar_text)
+        self.assertIn("Stay close.", nar_text)
+        self.assertNotIn("Wide camera pan", nar_text)
+        self.assertNotIn("dusty stalls", nar_text)
+        self.assertNotIn("pillar cracks", nar_text)
 
     async def test_first_wins_race_cancels_losers_and_ignores_late_gpu_upload(self) -> None:
         import uuid

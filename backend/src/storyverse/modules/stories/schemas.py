@@ -13,6 +13,10 @@ from storyverse.modules.stories.models import Genre, MediaMode, StoryFormat, Sto
 
 
 class DurationPreset(StrEnum):
+    ZERO_TO_ONE = "0-1 min"
+    ONE_TO_TWO = "1-2 min"
+    TWO_TO_THREE = "2-3 min"
+    # Legacy presets kept for backward compatibility with existing DB rows & tests.
     ONE_TO_THREE = "1-3 mins"
     THREE_TO_FIVE = "3-5 mins"
     FIVE_TO_TEN = "5-10 mins"
@@ -21,6 +25,9 @@ class DurationPreset(StrEnum):
 
 
 PRESET_DURATION_SECONDS: dict[DurationPreset, int] = {
+    DurationPreset.ZERO_TO_ONE: 60,
+    DurationPreset.ONE_TO_TWO: 120,
+    DurationPreset.TWO_TO_THREE: 180,
     DurationPreset.ONE_TO_THREE: 120,
     DurationPreset.THREE_TO_FIVE: 240,
     DurationPreset.FIVE_TO_TEN: 450,
@@ -28,6 +35,12 @@ PRESET_DURATION_SECONDS: dict[DurationPreset, int] = {
 }
 
 _PRESET_ALIASES: dict[str, DurationPreset] = {
+    "0-1 min": DurationPreset.ZERO_TO_ONE,
+    "0-1 mins": DurationPreset.ZERO_TO_ONE,
+    "1-2 min": DurationPreset.ONE_TO_TWO,
+    "1-2 mins": DurationPreset.ONE_TO_TWO,
+    "2-3 min": DurationPreset.TWO_TO_THREE,
+    "2-3 mins": DurationPreset.TWO_TO_THREE,
     "1-3 min": DurationPreset.ONE_TO_THREE,
     "1-3 mins": DurationPreset.ONE_TO_THREE,
     "3-5 min": DurationPreset.THREE_TO_FIVE,
@@ -153,7 +166,7 @@ class StoryCreate(BaseModel):
     genre: Genre
     format: StoryFormat = StoryFormat.SINGLE
     media_mode: MediaMode = MediaMode.VOICE
-    episode_count: int = Field(default=1, ge=1, le=50)
+    episode_count: int = Field(default=1, ge=1, le=5)
     duration_preset: DurationPreset | None = None
     target_duration_seconds: int | None = Field(default=None, gt=0, le=3600)
     language: str = Field(default="English", min_length=2, max_length=32)
