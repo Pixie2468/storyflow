@@ -58,6 +58,7 @@ export function VideoReelPlayer({
 
   const [isPlaying, setIsPlaying] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
+  const [useNativeClipAudio, setUseNativeClipAudio] = useState(true);
   const [downloadingMp4, setDownloadingMp4] = useState(false);
   const [downloadingShot, setDownloadingShot] = useState<number | null>(null);
   const [downloadErr, setDownloadErr] = useState<string | null>(null);
@@ -149,9 +150,15 @@ export function VideoReelPlayer({
       rafRef.current = null;
     }
     audioRef.current?.pause();
+    activeVideoRef.current?.pause();
   }, []);
 
   useEffect(() => () => stop(), [stop]);
+
+  const activeShotHasClip = Boolean(activeShot?.clip_url);
+  // Play native MiniMax H3 stereo clip audio unmuted by default when clips exist;
+  // only play separate edge-tts <audio> when user switches to overlay or shot has no MP4 clip.
+  const shouldPlaySeparateAudio = Boolean(audioUrl) && (!useNativeClipAudio || !activeShotHasClip);
 
   const togglePlay = () => {
     if (isPlaying) {
@@ -162,7 +169,7 @@ export function VideoReelPlayer({
     const audioEl = audioRef.current;
     setIsPlaying(true);
 
-    if (audioEl && audioUrl) {
+    if (audioEl && shouldPlaySeparateAudio) {
       audioEl.currentTime = startAt;
       void audioEl.play().catch(() => {});
       const tick = () => {
@@ -209,12 +216,20 @@ export function VideoReelPlayer({
   useEffect(() => {
     const vid = activeVideoRef.current;
     if (!vid || !activeShot?.clip_url) return;
+    vid.muted = !useNativeClipAudio;
     if (isPlaying) {
       void vid.play().catch(() => {});
     } else {
       vid.pause();
     }
-  }, [isPlaying, activeShot?.clip_url]);
+  }, [isPlaying, activeShot?.clip_url, useNativeClipAudio]);
+
+  useEffect(() => {
+    if (!audioRef.current) return;
+    if (!shouldPlaySeparateAudio) {
+      audioRef.current.pause();
+    }
+  }, [shouldPlaySeparateAudio]);
 
   return (
     <div className="space-y-5">
@@ -309,7 +324,8 @@ export function VideoReelPlayer({
               key={activeShot.clip_url}
               src={activeShot.clip_url}
               loop
-              muted
+              muted={!useNativeClipAudio}
+              controls
               playsInline
               autoPlay={isPlaying}
               className="w-full h-full object-cover"
@@ -395,15 +411,26 @@ export function VideoReelPlayer({
           </div>
 
           <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-white/10">
-            <label className="inline-flex items-center gap-2 text-xs text-white/75 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={includeSubtitles}
-                onChange={(e) => onToggleSubtitles(e.target.checked)}
-                className="accent-sv-accent size-3.5 cursor-pointer"
-              />
-              <span>Burn movie subtitles into .MP4</span>
-            </label>
+            <div className="flex flex-wrap items-center gap-4">
+              <label className="inline-flex items-center gap-2 text-xs text-white/75 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={includeSubtitles}
+                  onChange={(e) => onToggleSubtitles(e.target.checked)}
+                  className="accent-sv-accent size-3.5 cursor-pointer"
+                />
+                <span>Burn movie subtitles into .MP4</span>
+              </label>
+              {activeShotHasClip && (
+                <button
+                  type="button"
+                  onClick={() => setUseNativeClipAudio((v) => !v)}
+                  className="px-2.5 py-1 rounded-full border border-white/20 bg-white/10 text-[11px] font-mono text-white/90 hover:bg-white/15 cursor-pointer"
+                >
+                  Audio: {useNativeClipAudio ? "Clip Native (H3)" : "Voiceover MP3"}
+                </button>
+              )}
+            </div>
 
             <button
               type="button"

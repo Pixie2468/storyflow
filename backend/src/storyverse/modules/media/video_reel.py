@@ -43,30 +43,48 @@ _RENDER_DIMS: dict[str, tuple[int, int]] = {
 
 _STYLE_DESC: dict[str, str] = {
     "comic_explainer": (
-        "clean bright flat 2D vector cartoon animation, Bollywood Indian comedy-drama warmth, cute expressive "
-        "Indian characters with rounded heads, bold uniform dark ink outlines, simple bright solid-color Indian "
-        "clothing (kurta, shirt, turban, dupatta, waistcoat), lively expressive hand gestures and warm smiles, "
-        "cheerful uncluttered Indian street/chai-stall/home background with soft pastel shapes, centered balanced "
-        "framing showing full subject cleanly inside the frame, NO half-cropped edge characters, NO text, "
-        "NO letters, NO numbers, NO signage, NO painted logos on stalls or shirts, NO speech bubbles, NO watermarks, "
-        "NOT anime, NOT 3D, NOT photorealistic"
+        "STRICTLY FLAT 2D VECTOR CARTOON ANIMATION (hand-drawn Bollywood 2D Flash/cartoon look). "
+        "Cute rounded Indian characters, bold uniform black ink outlines, 100% flat solid-color fills — "
+        "ZERO 3D rendering, ZERO CGI, ZERO soft shading, ZERO gradients, ZERO glossy skin, ZERO depth-of-field blur, "
+        "ZERO anime, ZERO photorealism. Simple solid-color Indian clothing, uncluttered flat pastel Indian "
+        "setting, centered framing, NO half-cropped edge characters, NO text, NO logos, NO signage, NO subtitles"
     ),
     "2d_cartoon": (
-        "clean bright flat 2D Bollywood animated series frame, crisp uniform dark ink outlines, cute expressive "
-        "rounded Indian faces, lively theatrical gestures, flat solid-color Indian outfits, uncluttered warm pastel "
-        "Indian background, centered clean framing, NO cropped edge characters, NO text, NO logos, NO signage, "
-        "NO speech bubbles, NO watermarks, NOT anime, NOT 3D"
+        "STRICTLY FLAT 2D BOLLYWOOD CARTOON ANIMATION with bold uniform black ink outlines, 100% flat solid-color "
+        "fills, ZERO 3D shading, ZERO CGI, ZERO gradients, ZERO anime, ZERO photorealism. Cute expressive Indian "
+        "characters, uncluttered flat pastel Indian background, centered framing, NO cropped edge characters, "
+        "NO text, NO logos, NO signage"
     ),
-    "2d_anime": "clean stylized 2D animation film frame, clear line art, smooth cel-shaded colors, uncluttered atmospheric background, NO text, NO subtitles, NO comic borders, NO speech bubbles, NO watermarks",
+    "2d_anime": (
+        "Clean 2D cel-shaded anime film frame, crisp ink line art, flat 2D colors, uncluttered background, "
+        "NO 3D CGI, NO photorealism, NO text, NO subtitles, NO watermarks"
+    ),
     "3d_animation": (
-        "clean bright stylized 3D animated Bollywood short film frame (warm Pixar-inspired look), expressive "
-        "Indian characters with animated hand gestures, smooth simplified surfaces, warm golden cinematic lighting, "
-        "vibrant solid-color Indian outfits (kurta, sari, dupatta, shirt), uncluttered Indian chai-stall/home/street "
-        "background, centered balanced framing, NO cropped edge characters, NO text, NO logos, NO signage, "
-        "NO subtitles, NO comic borders, NO watermarks"
+        "WARM STYLIZED 3D ANIMATED BOLLYWOOD SHORT (Pixar-inspired soft 3D cartoon). Expressive rounded Indian "
+        "characters, smooth matte 3D surfaces, warm golden lighting, vibrant solid-color Indian outfits, "
+        "uncluttered Indian chai-stall/home/street setting, centered balanced framing, NO flat 2D outlines, "
+        "NO cropped edge characters, NO text, NO logos, NO signage, NO subtitles"
     ),
-    "real_person": "clean natural live-action TV frame, soft even daylight, uncluttered background, clear framing, authentic colors, NO text, NO subtitles, NO borders, NO watermarks",
+    "real_person": (
+        "Natural live-action Indian TV frame, soft even daylight, uncluttered background, authentic colors, "
+        "NO cartoon, NO 3D CGI, NO text, NO subtitles, NO watermarks"
+    ),
 }
+
+
+def get_style_lead_tag(visual_style: str) -> str:
+    """Short unambiguous style prefix placed at token #1 so NO truncation ever removes the style."""
+    style = (visual_style or "comic_explainer").strip().lower()
+    if style == "3d_animation":
+        return "Stylized 3D animated Bollywood short film (smooth 3D Pixar-like cartoon, warm lighting)."
+    if style == "real_person":
+        return "Natural live-action Indian TV footage (real people, soft daylight)."
+    if style == "2d_anime":
+        return "Clean 2D cel-shaded anime animation (flat 2D line art, NOT 3D)."
+    return (
+        "STRICTLY 2D flat vector cartoon animation (bold black outlines, flat solid colors, "
+        "hand-drawn Indian Bollywood cartoon — NO 3D, NO CGI, NO photorealism, NO gradients, NO blur)."
+    )
 
 
 class _LLMShotMotion(BaseModel):
@@ -358,26 +376,34 @@ async def plan_shot_motion_prompts(
             if vis_parts:
                 visual_by_scene[(ep.episode_number, sc_num)] = " ".join(vis_parts)[:360]
 
-    # Default heuristic pose/motion prompts (always populated as reliable fallback)
+    # Default heuristic pose/motion prompts (STYLE FIRST so truncation NEVER drops 2D/3D!)
+    lead_tag = get_style_lead_tag(visual_style)
+    short_char_hint = ", ".join(
+        f"{c.name} ({(c.description or '').strip()[:70]})" if c.description else c.name
+        for c in characters[:3]
+    )
     for shot in shots:
         ep_num = int(shot.get("episode_number") or 1)
         sc_num = int(shot.get("scene_number") or 1)
         vis_ctx = visual_by_scene.get((ep_num, sc_num), "")
-        spoken = str(shot["caption"]).strip()
-        scene_desc = f"{vis_ctx} Beat: {spoken[:160]}" if vis_ctx else spoken[:260]
-        char_clause = f" Recurring cast (exact appearance): {char_hint}." if char_hint else ""
-        shot["visual_context"] = vis_ctx
-        shot["base_prompt"] = (
-            f"Single clean shot for '{story.title}' ({story.genre.value}): {scene_desc.strip()}."
-            f"{char_clause} Style: {style_desc}."
+        speaker = str(shot.get("speaker") or "").strip()
+        spoken = str(shot.get("caption") or "").strip()
+        who = f"{speaker} " if speaker and speaker.upper() not in {"NARRATOR", "VOICEOVER", "VO"} else ""
+        scene_desc = (
+            f"{vis_ctx[:200]} {who}reacts naturally while speaking.".strip()
+            if vis_ctx
+            else f"{who}expresses: {spoken[:160]}".strip()
         )
+        char_clause = f" Cast: {short_char_hint[:180]}." if short_char_hint else ""
+        shot["visual_context"] = vis_ctx
+        shot["base_prompt"] = f"{lead_tag} {scene_desc}{char_clause}"
         edit2 = (
-            "Keep the exact same character, clothes, colors, background, and art style. "
-            "ONE simple smooth motion: gentle natural gesture, expression shift, subtle camera push-in."
+            "Same exact character, outfit, colors, background, and art style. "
+            "ONE simple smooth motion: natural hand gesture and facial expression shift."
         )
         edit3 = (
-            "Keep the exact same character, clothes, colors, background, and art style. "
-            "Show the clear emotional reaction with steady framing."
+            "Same exact character, outfit, colors, background, and art style. "
+            "Steady framing showing a clear warm emotional reaction."
         )
         shot["pose_edits"] = [edit2] if poses_per_shot <= 2 else [edit2, edit3]
 
@@ -386,24 +412,29 @@ async def plan_shot_motion_prompts(
 
     shot_listing = "\n".join(
         f"Shot {s['shot_number']} ({s['duration_sec']:.1f}s, speaker={s['speaker']}): "
-        f"SPOKEN=\"{s['caption']}\" | VISUAL_CONTEXT=\"{str(s.get('visual_context') or '')[:220]}\""
+        f"SPOKEN=\"{s['caption']}\" | VISUAL_CONTEXT=\"{str(s.get('visual_context') or '')[:200]}\""
         for s in shots
+    )
+    is_2d = visual_style in {"comic_explainer", "2d_cartoon", "2d_anime"}
+    forbidden_words = (
+        "cinematic, photorealistic, realistic, depth of field, 3D, CGI, glossy, volumetric, Pixar, Unreal"
+        if is_2d
+        else "flat 2D, stick figure, ink outline, sketch, comic panel"
     )
     messages = [
         LLMMessage(
             role="system",
             content=(
-                "You are a Bollywood-style Indian AI video director converting story scenes into clean, engaging video shot prompts "
-                "for MiniMax H3 / Agnes / ZSky / Wan2.1. Follow these rules strictly:\n"
-                f"- Selected visual style (MUST match every shot): {style_desc}.\n"
-                "- Write `base_prompt` showing WHAT THE VIEWER SEES (who is in frame, exact clothing/colors from the cast sheet, "
-                "warm uncluttered Indian setting, ONE clear expressive Bollywood-style action & facial reaction matching VISUAL_CONTEXT and SPOKEN). "
-                "Never describe abstract thoughts, NEVER include text/subtitles/logos/borders/watermarks, and never overload with 4+ actions.\n"
-                "- Write `pose_edit_2` beginning with 'Keep the exact same character, outfit, background, and art style. ' "
-                "with ONE smooth simple camera or character motion (e.g. 'Slow push-in as she steps forward and looks up.').\n"
-                "- Write `pose_edit_3` beginning with 'Keep the exact same character, outfit, background, and art style. ' "
-                "with a steady reaction beat.\n"
-                f"Locked cast appearance sheet (repeat faithfully whenever a character appears): {char_hint or story.title}."
+                "You are a Bollywood-style Indian animation shot director. Write SHORT, CRYSTAL-CLEAR, CONCRETE "
+                "visual prompts (max 35 words per `base_prompt`) that video models execute accurately.\n"
+                f"- Mandatory visual style: {lead_tag}\n"
+                f"- NEVER use these words in ANY prompt: {forbidden_words}.\n"
+                "- Each `base_prompt` MUST name: (1) who is in the center of frame + their solid outfit color, "
+                "(2) the simple Indian setting (e.g. bright chai stall, home living room, sunny street), "
+                "(3) ONE clear physical pose & facial expression matching SPOKEN.\n"
+                "- NEVER write abstract thoughts, dialogue quotes inside visual prompt, text, logos, signs, or cropped edge people.\n"
+                "- Keep `pose_edit_2` under 20 words starting with 'Same exact character, outfit, and style. ' with ONE simple motion.\n"
+                f"- Locked cast sheet: {short_char_hint or story.title}."
             ),
         ),
         LLMMessage(
@@ -416,15 +447,20 @@ async def plan_shot_motion_prompts(
         plan = await llm.generate_structured(
             messages,
             response_model=_LLMShotMotionPlan,
-            temperature=0.45,
+            temperature=0.35,
         )
         by_num = {item.shot_number: item for item in plan.shots}
         for shot in shots:
             m = by_num.get(int(shot["shot_number"]))
             if m is None:
                 continue
-            char_clause = f" Consistent cast: {char_hint}." if char_hint else ""
-            shot["base_prompt"] = f"{m.base_prompt.strip().rstrip('.')}.{char_clause} Style: {style_desc}."
+            action_text = m.base_prompt.strip().rstrip(".")
+            # Strip stray "cinematic" / "photorealistic" words when user locked 2D!
+            if is_2d:
+                for bad in ("cinematic", "photorealistic", "hyperrealistic", "3d render", "3D", "CGI", "depth of field"):
+                    action_text = action_text.replace(bad, "").replace(bad.lower(), "")
+                action_text = " ".join(action_text.split())
+            shot["base_prompt"] = f"{lead_tag} {action_text}."
             edits = [m.pose_edit_2.strip()]
             if poses_per_shot >= 3 and m.pose_edit_3.strip():
                 edits.append(m.pose_edit_3.strip())

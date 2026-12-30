@@ -301,8 +301,9 @@ class TestVideoProviders(unittest.IsolatedAsyncioTestCase):
                 image_url="https://proj.supabase.co/storage/v1/object/public/storyverse-media/arin.jpg",
             ),
         ]
-        urls, prefix = _build_agnes_reference_context(chars)
+        urls, prefix, names = _build_agnes_reference_context(chars)
         self.assertEqual(len(urls), 2)
+        self.assertEqual(names, ("Lulu", "Arin"))
         self.assertIn("<Picture 1> is Lulu", prefix)
         self.assertIn("<Picture 2> is Arin", prefix)
         self.assertNotIn("LocalSkip", prefix)
@@ -750,8 +751,18 @@ class TestVideoProviders(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(claim.job.voice_sample_url, "https://cdn.example/chai.mp3")
         self.assertAlmostEqual(claim.job.voice_start_sec, 6.5)
         self.assertIn("Bollywood", claim.job.sound_hint)
-        self.assertIn("Bollywood", claim.job.music_hint)
+        self.assertIn("Indian acoustic flute", claim.job.music_hint)
         self.assertEqual(claim.job.reference_image_urls, ["https://cdn.example/rohan.jpg"])
+        self.assertTrue(claim.job.prompt.startswith("Stylized 3D animated Bollywood"))
+
+        # 2D style stays at token #1 and strips cinematic/3D drift words!
+        p2d = media_service._compose_clean_video_prompt(
+            "A cinematic boy stands at a chai stall.",
+            "comic_explainer",
+            "Smooth cinematic pan.",
+        )
+        self.assertTrue(p2d.startswith("STRICTLY 2D flat vector cartoon"))
+        self.assertNotIn("cinematic", p2d.lower())
 
 
 if __name__ == "__main__":

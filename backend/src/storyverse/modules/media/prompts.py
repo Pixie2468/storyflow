@@ -24,38 +24,43 @@ from storyverse.modules.stories.models import Story
 # zero garbled stall logos/letters, and zero half-cropped edge characters).
 _STYLE_GUIDES: dict[str, str] = {
     "2d_cartoon": (
-        "clean bright flat 2D vector cartoon frame, cute expressive Indian characters with rounded "
-        "heads, bold uniform dark ink outlines, bright flat solid-color Indian clothing (kurta, shirt, "
-        "turban, dupatta, sari, waistcoat), uncluttered pastel Indian street/chai-stall/home backdrop, "
-        "centered balanced composition, NO half-cropped edge characters, NO text, NO logos, NO signage"
+        "STRICTLY FLAT 2D VECTOR CARTOON ILLUSTRATION (MS Paint / Flash / clean modern Indian 2D explainer style). "
+        "Cute expressive Indian characters with rounded heads, big dark oval eyes, bold uniform black ink outlines, "
+        "100% flat solid-color fills (NO 3D shading, NO soft gradients, NO specular highlights, NO volumetric light, "
+        "NO depth-of-field blur, NO photorealism, NO anime). Simple solid-color Indian clothing (kurta, shirt, turban, "
+        "dupatta, waistcoat). Uncluttered flat pastel Indian chai-stall/street/home background. Centered balanced framing, "
+        "NO half-cropped edge characters, NO text, NO letters, NO numbers, NO logos, NO signage"
     ),
     "2d_animation": (
-        "clean bright flat 2D animation frame, clear dark ink outlines, smooth cel-shaded colors, "
-        "expressive Indian silhouette, uncluttered simple background, NO text, NO logos, NO signage"
+        "STRICTLY FLAT 2D ANIMATED SERIES FRAME with bold uniform black ink outlines, flat solid cel colors, "
+        "NO 3D shading, NO realistic lighting, NO anime, NO blur. Cute expressive Indian characters, uncluttered "
+        "pastel background, centered framing, NO text, NO logos, NO signage"
     ),
     "comic_explainer": (
-        "clean bright flat 2D vector cartoon illustration, cute expressive Indian characters with "
-        "rounded heads, bold dark ink outlines, simple bright solid-color outfits, uncluttered pastel "
-        "Indian setting (chai stall, bazaar, home), centered composition, NO half-cropped edge characters, "
-        "NO text, NO letters, NO numbers, NO logos, NO signage"
+        "STRICTLY FLAT 2D VECTOR CARTOON ILLUSTRATION. Cute expressive Indian characters with rounded heads, "
+        "bold uniform black ink outlines, 100% flat solid-color fills (NO 3D render, NO CGI, NO soft gradients, "
+        "NO glossy shading, NO depth-of-field, NO photorealism, NO anime). Simple bright solid-color Indian outfits "
+        "(kurta, shirt, turban, dupatta, sari, waistcoat). Uncluttered flat pastel Indian setting (chai stall, "
+        "bazaar, home). Centered full-subject framing, NO half-cropped edge characters, NO text, NO letters, "
+        "NO numbers, NO logos, NO signage"
     ),
     "storybook_2d": (
-        "clean flat 2D illustrated Indian storybook frame, clear dark ink outlines, warm cheerful "
-        "pastel palette, simplified uncluttered shapes, expressive characters, NO text, NO logos"
+        "STRICTLY FLAT 2D ILLUSTRATED INDIAN STORYBOOK FRAME, bold uniform ink outlines, flat warm pastel fills, "
+        "NO 3D render, NO photorealism, simplified uncluttered shapes, NO text, NO logos"
     ),
     "3d_animation": (
-        "clean bright stylized 3D animated Indian short film frame (warm Pixar-inspired Bollywood style), "
-        "expressive rounded characters, smooth simplified surfaces, soft warm golden lighting, vibrant solid "
-        "Indian outfit colors (kurta, sari, dupatta, shirt, waistcoat), uncluttered Indian setting, centered "
-        "balanced framing, NO half-cropped edge characters, NO text, NO letters, NO logos, NO signage"
+        "WARM STYLIZED 3D ANIMATED BOLLYWOOD SHORT FILM FRAME (Pixar/Disney-inspired soft stylized 3D). "
+        "Expressive rounded Indian characters, smooth matte clay-like 3D surfaces, warm golden lighting, "
+        "vibrant solid-color Indian outfits (kurta, sari, dupatta, shirt, waistcoat), clean uncluttered Indian "
+        "setting, centered balanced framing, NO 2D flat outlines, NO half-cropped edge characters, NO text, NO logos"
     ),
     "real_person": (
-        "clean natural live-action Indian TV frame, soft even daylight, simple uncluttered background, "
-        "authentic natural colors, NO text, NO logos"
+        "Natural live-action Indian TV frame, soft even daylight, clean uncluttered background, authentic skin "
+        "and fabrics, centered framing, NO cartoon, NO 3D CGI, NO text, NO logos"
     ),
     "cinematic": (
-        "clean animated Indian film frame, simple readable composition, soft lighting, "
-        "clear foreground subject, uncluttered background, NO text, NO logos"
+        "Clean animated Indian film frame, clear foreground subject, uncluttered background, soft even light, "
+        "NO text, NO logos"
     ),
 }
 
@@ -180,10 +185,10 @@ def build_thumbnail_prompt(
             lead_characters = f" Featuring {', '.join(char_snippets)}."
 
     return (
-        f"Clean 16:9 cartoon frame thumbnail for '{story.title}' ({story.genre.value}): "
+        f"Style: {style_desc}. "
+        f"16:9 cover frame for '{story.title}' ({story.genre.value}): "
         f"{premise_snippet}{lead_characters} "
-        f"Style: {style_desc}. Centered balanced framing, bold clear composition, "
-        "no text, no letters, no watermark, no logos, no hyperrealism, no visual clutter."
+        "Centered balanced composition, clean readable silhouette, no text, no letters, no logos, no watermark."
     )
 
 
@@ -204,10 +209,10 @@ def build_character_portrait_prompt(
         desc = f"Distinctive Indian {story.genre.value if story else 'comedy'} character with a simple memorable solid-color outfit."
 
     return (
-        f"Clean centered character reference portrait of {character.name}: {desc}. "
-        f"Style: {style_desc}. Upper-body to three-quarter framing facing slightly forward, "
-        "clear visible face and solid outfit colors, plain soft solid neutral background (no busy scenery), "
-        "even clean lighting, no text, no watermark, no split screen, no half-cropped edge characters."
+        f"Style: {style_desc}. "
+        f"Centered character reference portrait of {character.name}: {desc}. "
+        "Upper-body to three-quarter framing facing slightly forward, clear visible face and solid outfit colors, "
+        "plain soft solid neutral background (no busy scenery), no text, no watermark, no split screen, no half-cropped edge characters."
     )
 
 

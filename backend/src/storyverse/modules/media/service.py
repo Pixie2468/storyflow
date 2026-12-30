@@ -49,6 +49,7 @@ from storyverse.modules.media.video_reel import (
     get_generation_dims,
     get_negative_prompt_for_style,
     get_render_dims,
+    get_style_lead_tag,
     group_timeline_into_shots,
     plan_shot_motion_prompts,
     render_full_mp4,
@@ -1966,10 +1967,11 @@ def _to_video_plan_response(
 def _build_agnes_reference_context(
     characters: list[Character],
     limit: int = 5,
-) -> tuple[tuple[str, ...], str]:
-    """Build public portrait URLs + Agnes `<Picture N>` mapping prefix for cast consistency."""
+) -> tuple[tuple[str, ...], str, tuple[str, ...]]:
+    """Build public portrait URLs, `<Picture N>` mapping prefix, and clean names for cast consistency."""
     urls: list[str] = []
     labels: list[str] = []
+    names: list[str] = []
     for char in characters:
         url = (char.image_url or "").strip()
         if not url.startswith(("http://", "https://")):
@@ -1978,6 +1980,7 @@ def _build_agnes_reference_context(
             continue
         idx = len(urls) + 1
         urls.append(url)
+        names.append(char.name.strip() or f"Character {idx}")
         short_desc = (char.description or "").strip()[:60]
         if short_desc:
             labels.append(f"<Picture {idx}> is {char.name} ({short_desc})")
@@ -1986,22 +1989,48 @@ def _build_agnes_reference_context(
         if len(urls) >= limit:
             break
     if not labels:
-        return (), ""
+        return (), "", ()
     prefix = (
         "Reference cast: "
         + "; ".join(labels)
         + ". Keep each character's exact face, outfit, colors, and style consistent."
     )
-    return tuple(urls), prefix
+    return tuple(urls), prefix, tuple(names)
+
+
+def _compose_clean_video_prompt(
+    base_prompt: str,
+    visual_style: str,
+    motion_hint: str = "",
+    *,
+    max_len: int = 900,
+) -> str:
+    """Guarantee style lock sits at token #1 and never uses 'cinematic' on 2D cartoons."""
+    style = (visual_style or "comic_explainer").strip().lower()
+    is_2d = style in {"comic_explainer", "2d_cartoon", "2d_anime", "storybook_2d"}
+    lead = get_style_lead_tag(style)
+    body = (base_prompt or "").strip()
+    if body.lower().startswith(lead[:24].lower()):
+        body = body[len(lead):].strip() if body.startswith(lead) else body
+    if is_2d:
+        for bad in ("Smooth natural cinematic video motion.", "cinematic", "photorealistic", "3D render", "CGI"):
+            body = body.replace(bad, "").replace(bad.lower(), "")
+    motion = (motion_hint or "").strip()
+    if is_2d and motion:
+        motion = motion.replace("cinematic", "smooth 2D animated").replace("Cinematic", "Smooth 2D animated")
+    default_motion = "Smooth hand-drawn 2D character animation." if is_2d else "Smooth natural motion."
+    combined = f"{lead} {body} {motion or default_motion}".strip()
+    return " ".join(combined.split())[:max_len]
 
 
 def _format_agnes_shot_prompt(
     base_prompt: str,
     motion_hint: str,
     ref_prefix: str,
+    visual_style: str = "comic_explainer",
 ) -> str:
-    """Combine `<Picture N>` cast tags with scene description and motion hint."""
-    parts = [p.strip() for p in (ref_prefix, base_prompt, "Smooth natural cinematic video motion.", motion_hint) if p and p.strip()]
+    """Combine `<Picture N>` cast tags with style-first scene description and motion hint."""
+    parts = [p.strip() for p in (ref_prefix, _compose_clean_video_prompt(base_prompt, visual_style, motion_hint, max_len=1050)) if p and p.strip()]
     return " ".join(parts)[:1150]
 
 
@@ -2783,7 +2812,7 @@ async def submit_ai_video_shots(
 
     width, height = _clip_dims(payload.aspect_ratio)
     gen_w, gen_h = get_generation_dims(payload.aspect_ratio)
-    ref_urls, ref_prefix = _build_agnes_reference_context(characters, limit=5)
+    ref_urls, ref_prefix, ref_names_tuple = _build_agnes_reference_context(characters, limit=5)
 
     job = await jobs_service.create_running_job(
         db,
@@ -3043,9 +3072,7 @@ async def submit_ai_video_shots(
                         shot["keyframe_url"] = kf_url
 
                 motion_hint = (shot.get("pose_edits") or [""])[0]
-                full_prompt = (
-                    f"{shot['base_prompt']} Smooth natural cinematic video motion. {motion_hint}".strip()[:650]
-                )
+                full_prompt = _compose_clean_video_prompt(str(shot["base_prompt"]), payload.visual_style, motion_hint)
                 try:
                     sub = await gpu_prov.submit_clip(
                         VideoClipRequest(
@@ -3097,6 +3124,7 @@ async def submit_ai_video_shots(
         "agnes_fallback_reason": agnes_fallback_reason,
         "use_keyframe_i2v": payload.use_keyframe_i2v,
         "reference_image_urls": list(ref_urls),
+        "reference_character_names": list(ref_names_tuple),
         "reference_cast_prefix": ref_prefix,
         "worker_priority_at": priority_now,
     }
@@ -3495,10 +3523,15 @@ async def poll_ai_video_shots(
                         else None
                     )
                     motion_hint = (shot.get("pose_edits") or [""])[0]
-                    full_prompt = f"{shot.get('base_prompt', '')} Smooth natural cinematic video motion. {motion_hint}".strip()[:650]
+                    full_prompt = _compose_clean_video_prompt(
+                        str(shot.get("base_prompt", "")),
+                        str(plan.get("visual_style") or "comic_explainer"),
+                        motion_hint,
+                    )
                     sub = await gpu_prov.submit_clip(
                         VideoClipRequest(
                             prompt=full_prompt,
+                            negative_prompt=get_negative_prompt_for_style(str(plan.get("visual_style") or "comic_explainer")),
                             width=width,
                             height=height,
                             duration_seconds=min(4.5, max(2.5, float(shot.get("duration_sec") or 4.0))),
@@ -3595,10 +3628,15 @@ async def resume_ai_video_shots(
                 else None
             )
             motion_hint = (shot.get("pose_edits") or [""])[0]
-            full_prompt = f"{shot.get('base_prompt', '')} Smooth natural cinematic video motion. {motion_hint}".strip()[:650]
+            full_prompt = _compose_clean_video_prompt(
+                str(shot.get("base_prompt", "")),
+                str(plan.get("visual_style") or "comic_explainer"),
+                motion_hint,
+            )
             sub = await gpu_prov.submit_clip(
                 VideoClipRequest(
                     prompt=full_prompt,
+                    negative_prompt=get_negative_prompt_for_style(str(plan.get("visual_style") or "comic_explainer")),
                     width=width,
                     height=height,
                     duration_seconds=min(4.5, max(2.5, float(shot.get("duration_sec") or 4.0))),
@@ -3643,19 +3681,35 @@ async def regenerate_ai_video_shot(
         raise DomainValidationError(f"Shot {shot_number} not found.")
 
     locked = str(plan.get("locked_provider") or plan.get("provider") or "selfhost_gpu")
+    shot_style = str(plan.get("visual_style") or "comic_explainer")
     target["retry_count"] = 0
     target["error"] = None
     target["clip_url"] = None
+    target["gif_url"] = None
     target["external_job_id"] = None
 
-    if locked in {"agnes", "zsky"}:
+    if plan.get("race_mode") or locked == "race":
+        racers = list(plan.get("racers") or _get_available_racers(settings))
+        now_iso = datetime.now(UTC).isoformat()
+        target["status"] = "pending"
+        target["winner_provider"] = None
+        target["attempts"] = {r: {"status": "pending", "external_job_id": None, "error": None} for r in racers}
+        plan["agnes_next_submit_at"] = now_iso
+        plan["zsky_next_submit_at"] = now_iso
+        plan["worker_priority_at"] = now_iso
+        if "selfhost_gpu" in racers and not _is_headless_worker_recent() and is_kaggle_auto_start_configured(settings):
+            await trigger_kaggle_kernel(settings)
+            plan["kaggle_last_triggered_at"] = now_iso
+    elif locked in {"agnes", "zsky"}:
         target["status"] = "pending"
         plan["next_submit_at"] = datetime.now(UTC).isoformat()
     elif locked == "selfhost_gpu" and plan.get("headless_kaggle"):
+        now_iso = datetime.now(UTC).isoformat()
         target["status"] = "pending"
+        plan["worker_priority_at"] = now_iso
         if not _is_headless_worker_recent() and is_kaggle_auto_start_configured(settings):
             await trigger_kaggle_kernel(settings)
-            plan["kaggle_last_triggered_at"] = datetime.now(UTC).isoformat()
+            plan["kaggle_last_triggered_at"] = now_iso
     else:
         gpu_prov = (
             video_provider
@@ -3665,10 +3719,11 @@ async def regenerate_ai_video_shot(
         width, height = _clip_dims(str(plan.get("aspect_ratio") or "16:9"))
         keyframe_bytes = await _read_media_bytes(str(target["keyframe_url"])) if target.get("keyframe_url") else None
         motion_hint = (target.get("pose_edits") or [""])[0]
-        full_prompt = f"{target.get('base_prompt', '')} Smooth natural cinematic video motion. {motion_hint}".strip()[:650]
+        full_prompt = _compose_clean_video_prompt(str(target.get("base_prompt", "")), shot_style, motion_hint)
         sub = await gpu_prov.submit_clip(
             VideoClipRequest(
                 prompt=full_prompt,
+                negative_prompt=get_negative_prompt_for_style(shot_style),
                 width=width,
                 height=height,
                 duration_seconds=min(4.5, max(2.5, float(target.get("duration_sec") or 4.0))),
@@ -3839,10 +3894,9 @@ async def claim_next_worker_shot(db: AsyncSession) -> WorkerClaimResponse:
             pending_total += 1
             if claimed_job is None:
                 width, height = _clip_dims(str(plan.get("aspect_ratio") or "16:9"))
+                shot_style = str(plan.get("visual_style") or "comic_explainer")
                 motion_hint = (shot.get("pose_edits") or [""])[0]
-                full_prompt = (
-                    f"{shot.get('base_prompt', '')} Smooth natural cinematic video motion. {motion_hint}".strip()[:650]
-                )
+                full_prompt = _compose_clean_video_prompt(str(shot.get("base_prompt", "")), shot_style, motion_hint)
                 now_iso = datetime.now(UTC).isoformat()
                 if is_race_with_gpu:
                     attempts = dict(shot.get("attempts") or {})
@@ -3898,31 +3952,27 @@ async def claim_next_worker_shot(db: AsyncSession) -> WorkerClaimResponse:
                         voice_sample_url = story.audio_url
                 if is_hindi:
                     sound_hint = (
-                        "Warm expressive Bollywood Hindi voice acting, lively natural Indian cadence, crisp clean speech, subtle Indian street/room ambience"
+                        "Clear loud Bollywood Hindi voice acting with expressive Indian intonation, natural room tone, minimal background noise"
                         if dialogue_text
-                        else "Lively warm Indian ambient soundscape"
+                        else "Light warm Indian ambient soundscape"
                     )
                 elif is_gujarati:
                     sound_hint = "Light warm Indian ambient soundscape, no speech"
                 else:
                     sound_hint = (
-                        "Natural Indian-accent English voice acting, warm expressive Bollywood storytelling cadence, clear dialogue, subtle Indian ambience"
+                        "Clear loud Indian-accent English voice acting (authentic Indian English accent, warm expressive Bollywood cadence), clean crisp dialogue"
                         if dialogue_text
                         else "Light warm Indian ambient soundscape"
                     )
-                music_hint = "Very soft warm Bollywood acoustic flute and light tabla underscore, low volume under dialogue"
-                style_tag = (
-                    "Warm stylized 3D Bollywood animated short."
-                    if shot_style == "3d_animation"
-                    else "Clean bright flat 2D Bollywood Indian vector cartoon animation."
-                    if shot_style in {"comic_explainer", "2d_cartoon"}
-                    else ""
+                music_hint = "Very soft warm Indian acoustic flute underline, low volume so dialogue stays loud and clear"
+                ref_char_names = ", ".join(
+                    str(n).strip() for n in (plan.get("reference_character_names") or [])[:3] if str(n).strip()
                 )
-                h3_prompt = f"{style_tag} {full_prompt}".strip()[:700]
+                speaker_clean = str(shot.get("speaker") or "").strip()
                 claimed_job = WorkerClaimedJob(
                     story_id=story.id,
                     shot_number=int(shot["shot_number"]),
-                    prompt=h3_prompt,
+                    prompt=full_prompt,
                     negative_prompt=get_negative_prompt_for_style(shot_style),
                     width=width,
                     height=height,
@@ -3935,6 +3985,8 @@ async def claim_next_worker_shot(db: AsyncSession) -> WorkerClaimResponse:
                     dialogue="" if is_gujarati else dialogue_text,
                     language=story_lang,
                     reference_image_urls=ref_urls,
+                    ref_names=ref_char_names,
+                    speaker=speaker_clean,
                     sound_hint=sound_hint,
                     music_hint=music_hint,
                     voice_sample_url=voice_sample_url,

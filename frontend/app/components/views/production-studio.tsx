@@ -407,10 +407,15 @@ function ProductionStudioInner({
     if (!activeProject.backendId) return;
     setRegeneratingShot(shotNumber);
     try {
+      const locked = videoReelPlan?.locked_provider || videoReelPlan?.provider;
+      const targetShot = videoReelPlan?.shots.find((s) => s.shot_number === shotNumber);
       const isGpuShot = Boolean(
-        videoReelPlan?.provider === "selfhost_gpu" ||
-          videoReelPlan?.shots.find((s) => s.shot_number === shotNumber)
-            ?.external_job_id,
+        locked === "selfhost_gpu" ||
+          locked === "race" ||
+          locked === "agnes" ||
+          locked === "zsky" ||
+          targetShot?.external_job_id ||
+          targetShot?.clip_url,
       );
       const res = isGpuShot
         ? await regenerateAiVideoShotApi(activeProject.backendId, shotNumber)

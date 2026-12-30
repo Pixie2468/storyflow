@@ -341,6 +341,8 @@ class WorkerClaimedJob(BaseModel):
     dialogue: str = ""
     language: str = "English"
     reference_image_urls: list[str] = Field(default_factory=list)
+    ref_names: str = ""
+    speaker: str = ""
     sound_hint: str = ""
     music_hint: str = ""
     voice_sample_url: str | None = None
