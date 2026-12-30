@@ -623,6 +623,76 @@ class TestVideoProviders(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(sent["extra_body"]["image"], ["data:image/png;base64,AAAA"])
         self.assertEqual(res.provider, "agnes")
 
+    async def test_supersede_other_gpu_queues_and_priority_order(self) -> None:
+        import uuid
+        from datetime import UTC, datetime
+        from storyverse.modules.media import service as media_service
+        from storyverse.modules.stories.models import Genre, Story, StoryFormat
+
+        old_story = Story(
+            owner_id="user_1",
+            title="Old Story",
+            genre=Genre.COMEDY,
+            format=StoryFormat.SINGLE,
+            episode_count=1,
+            target_duration_seconds=60,
+            updated_at=datetime(2026, 12, 30, 12, 0, 0, tzinfo=UTC),
+            video_reel_plan={
+                "locked_provider": "selfhost_gpu",
+                "headless_kaggle": True,
+                "stitch_status": "pending",
+                "worker_priority_at": "2026-12-30T10:00:00+00:00",
+                "shots": [
+                    {"shot_number": 1, "status": "completed", "clip_url": "https://cdn/done.mp4", "base_prompt": "Kept"},
+                    {"shot_number": 2, "status": "pending", "clip_url": None, "base_prompt": "Old pending"},
+                ],
+            },
+        )
+        old_story.id = uuid.uuid4()
+
+        new_story = Story(
+            owner_id="user_1",
+            title="New Story",
+            genre=Genre.COMEDY,
+            format=StoryFormat.SINGLE,
+            episode_count=1,
+            target_duration_seconds=60,
+            updated_at=datetime(2026, 12, 30, 10, 0, 0, tzinfo=UTC),  # older updated_at!
+            video_reel_plan={
+                "locked_provider": "selfhost_gpu",
+                "headless_kaggle": True,
+                "worker_priority_at": "2026-12-30T12:00:00+00:00",  # newer explicit priority!
+                "shots": [
+                    {"shot_number": 1, "status": "pending", "clip_url": None, "base_prompt": "New shot 1"},
+                ],
+            },
+        )
+        new_story.id = uuid.uuid4()
+
+        db = AsyncMock()
+        mock_res_sup = MagicMock()
+        mock_res_sup.scalars.return_value.all.return_value = [old_story]
+        mock_res_claim = MagicMock()
+        mock_res_claim.scalars.return_value.all.return_value = [old_story, new_story]
+        db.execute = AsyncMock(side_effect=[mock_res_sup, mock_res_claim])
+
+        sup_count = await media_service._supersede_other_gpu_queues(
+            db,
+            owner_id="user_1",
+            active_story_id=new_story.id,
+            reason="Switched to New Story",
+        )
+        self.assertEqual(sup_count, 1)
+        self.assertEqual(old_story.video_reel_plan["stitch_status"], "cancelled")
+        self.assertEqual(old_story.video_reel_plan["shots"][0]["clip_url"], "https://cdn/done.mp4")
+        self.assertEqual(old_story.video_reel_plan["shots"][1]["status"], "failed")
+
+        claim = await media_service.claim_next_worker_shot(db)
+        self.assertIsNotNone(claim.job)
+        assert claim.job is not None
+        self.assertEqual(claim.job.story_id, new_story.id)
+        self.assertEqual(claim.job.shot_number, 1)
+
 
 if __name__ == "__main__":
     unittest.main()

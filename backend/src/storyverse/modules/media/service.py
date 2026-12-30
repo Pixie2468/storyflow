@@ -1615,6 +1615,7 @@ async def render_story_video_mp4(
             "stitch_aspect_ratio": aspect_ratio,
             "stitch_include_subtitles": payload.include_subtitles,
             "stitch_retries": 0,
+            "worker_priority_at": datetime.now(UTC).isoformat(),
             "pipeline_status": "stitching",
             "status_message": stitch_label,
         }
@@ -3067,6 +3068,7 @@ async def submit_ai_video_shots(
         await asyncio.gather(*[_submit_one(s) for s in shots])
 
     total_dur = round(float(capped_duration or shots[-1]["end_sec"]), 2)
+    priority_now = datetime.now(UTC).isoformat()
     plan: dict[str, Any] = {
         "aspect_ratio": payload.aspect_ratio,
         "visual_style": payload.visual_style,
@@ -3095,7 +3097,14 @@ async def submit_ai_video_shots(
         "use_keyframe_i2v": payload.use_keyframe_i2v,
         "reference_image_urls": list(ref_urls),
         "reference_cast_prefix": ref_prefix,
+        "worker_priority_at": priority_now,
     }
+    await _supersede_other_gpu_queues(
+        db,
+        owner_id=owner_id,
+        active_story_id=story.id,
+        reason=f"Paused — GPU worker switched to newer story '{story.title}'.",
+    )
     story.video_reel_plan = plan
     story.video_url = None
     await db.flush()
@@ -3599,7 +3608,18 @@ async def resume_ai_video_shots(
             shot["external_job_id"] = sub.external_job_id
             shot["status"] = sub.status
 
-    new_plan = {**plan, "shots": shots, "pipeline_status": "running"}
+    await _supersede_other_gpu_queues(
+        db,
+        owner_id=owner_id,
+        active_story_id=story.id,
+        reason=f"Paused — GPU worker resumed story '{story.title}'.",
+    )
+    new_plan = {
+        **plan,
+        "shots": shots,
+        "pipeline_status": "running",
+        "worker_priority_at": datetime.now(UTC).isoformat(),
+    }
     story.video_reel_plan = new_plan
     await db.flush()
     return _to_video_plan_response(story, new_plan)
@@ -3670,10 +3690,72 @@ async def regenerate_ai_video_shot(
 # ---------------------------------------------------------------------------
 
 
+async def _supersede_other_gpu_queues(
+    db: AsyncSession,
+    *,
+    owner_id: str,
+    active_story_id: uuid.UUID,
+    reason: str,
+) -> int:
+    """Pause/cancel unfinished GPU & stitch queues on a user's older stories.
+
+    Preserves all already-completed clips and MP4s; clicking Resume on an older story
+    later will re-queue its remaining shots cleanly.
+    """
+    stmt = select(Story).where(
+        Story.owner_id == owner_id,
+        Story.id != active_story_id,
+        Story.video_reel_plan.isnot(None),
+    )
+    others = list((await db.execute(stmt)).scalars().all())
+    superseded_count = 0
+    for old in others:
+        old_plan = dict(old.video_reel_plan or {})
+        old_shots = [dict(s) for s in (old_plan.get("shots") or [])]
+        dirty = False
+        if old_plan.get("stitch_status") == "pending":
+            old_plan["stitch_status"] = "cancelled"
+            dirty = True
+        for s in old_shots:
+            if s.get("clip_url") or s.get("gif_url"):
+                continue
+            attempts = dict(s.get("attempts") or {})
+            if isinstance(attempts.get("selfhost_gpu"), dict):
+                gpu_att = dict(attempts["selfhost_gpu"])
+                if gpu_att.get("status") in {"pending", "queued", "running"}:
+                    gpu_att["status"] = "cancelled"
+                    gpu_att["error"] = reason
+                    attempts["selfhost_gpu"] = gpu_att
+                    s["attempts"] = attempts
+                    dirty = True
+            if (s.get("status") or "pending") in {"pending", "queued", "running"}:
+                s["status"] = "failed"
+                s["error"] = reason
+                dirty = True
+        if dirty:
+            old_plan["shots"] = old_shots
+            old_plan["pipeline_status"] = "paused"
+            old_plan["status_message"] = reason
+            old.video_reel_plan = old_plan
+            superseded_count += 1
+    if superseded_count:
+        await db.flush()
+    return superseded_count
+
+
 async def claim_next_worker_shot(db: AsyncSession) -> WorkerClaimResponse:
-    """Claim the next pending work item: prioritizes newest story first + stitch jobs first."""
+    """Claim the next pending work item strictly honoring newest explicit submission priority."""
     stmt = select(Story).where(Story.video_reel_plan.isnot(None)).order_by(Story.updated_at.desc())
     stories = list((await db.execute(stmt)).scalars().all())
+    # Sort by explicit `worker_priority_at` (set on Generate/Resume/Render) so polling or
+    # editing an older story NEVER bumps it ahead of the newest story!
+    stories.sort(
+        key=lambda s: str(
+            (s.video_reel_plan or {}).get("worker_priority_at")
+            or (s.updated_at.isoformat() if s.updated_at else "")
+        ),
+        reverse=True,
+    )
     pending_total = 0
 
     # 1. Prioritize fast ffmpeg stitch jobs (~20s) so finished stories deliver immediately!
@@ -3776,6 +3858,17 @@ async def claim_next_worker_shot(db: AsyncSession) -> WorkerClaimResponse:
                 story.video_reel_plan = {**plan, "shots": shots}
                 await db.flush()
                 job_model = settings.gpu_worker_model if is_race_with_gpu else str(plan.get("locked_model") or settings.gpu_worker_model)
+                raw_speaker = str(shot.get("speaker") or "").strip().upper()
+                dialogue_text = (
+                    str(shot.get("caption") or "").strip()
+                    if raw_speaker and raw_speaker not in {"NARRATOR", "VOICEOVER", "VO", "V.O."}
+                    else ""
+                )
+                ref_urls = [
+                    str(u)
+                    for u in (plan.get("reference_image_urls") or [])
+                    if isinstance(u, str) and u.startswith(("http://", "https://"))
+                ][:3]
                 claimed_job = WorkerClaimedJob(
                     story_id=story.id,
                     shot_number=int(shot["shot_number"]),
@@ -3786,6 +3879,11 @@ async def claim_next_worker_shot(db: AsyncSession) -> WorkerClaimResponse:
                     fps=16 if "wan" in job_model.lower() else 24,
                     keyframe_url=shot.get("keyframe_url"),
                     model=job_model,
+                    aspect_ratio=str(plan.get("aspect_ratio") or "9:16"),
+                    dialogue=dialogue_text,
+                    language=str(story.language or "English"),
+                    reference_image_urls=ref_urls,
+                    sound_hint="Clean expressive speech, natural room tone" if dialogue_text else "Light ambient atmosphere",
                 )
     return WorkerClaimResponse(job=claimed_job, pending_count=max(0, pending_total - (1 if claimed_job else 0)))
 

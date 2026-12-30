@@ -335,6 +335,12 @@ class WorkerClaimedJob(BaseModel):
     fps: int = 16
     keyframe_url: str | None = None
     model: str = "wan-1.3b-causvid"
+    # Optional fields used by MiniMax H3 Turbo (ignored safely by older Wan2.1 notebooks)
+    aspect_ratio: str = "9:16"
+    dialogue: str = ""
+    language: str = "English"
+    reference_image_urls: list[str] = Field(default_factory=list)
+    sound_hint: str = ""
 
 
 class WorkerStitchClip(BaseModel):
