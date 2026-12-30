@@ -43,21 +43,28 @@ _RENDER_DIMS: dict[str, tuple[int, int]] = {
 
 _STYLE_DESC: dict[str, str] = {
     "comic_explainer": (
-        "clean bright flat 2D vector cartoon animation, cute expressive Indian characters with rounded "
-        "heads, bold uniform dark ink outlines, simple bright solid-color clothing (kurta, shirt, turban, "
-        "dupatta, waistcoat), cheerful uncluttered Indian street/chai-stall/home background with soft flat "
-        "pastel shapes, centered balanced framing showing full subject cleanly inside the frame, "
-        "NO half-cropped edge characters, NO text, NO letters, NO numbers, NO signage, NO painted logos "
-        "on stalls or shirts, NO speech bubbles, NO watermarks, NOT anime, NOT 3D, NOT photorealistic"
+        "clean bright flat 2D vector cartoon animation, Bollywood Indian comedy-drama warmth, cute expressive "
+        "Indian characters with rounded heads, bold uniform dark ink outlines, simple bright solid-color Indian "
+        "clothing (kurta, shirt, turban, dupatta, waistcoat), lively expressive hand gestures and warm smiles, "
+        "cheerful uncluttered Indian street/chai-stall/home background with soft pastel shapes, centered balanced "
+        "framing showing full subject cleanly inside the frame, NO half-cropped edge characters, NO text, "
+        "NO letters, NO numbers, NO signage, NO painted logos on stalls or shirts, NO speech bubbles, NO watermarks, "
+        "NOT anime, NOT 3D, NOT photorealistic"
     ),
     "2d_cartoon": (
-        "clean bright flat 2D animated series frame, crisp uniform dark ink outlines, cute expressive "
-        "rounded faces, flat solid-color Indian outfits, uncluttered pastel background, centered clean "
-        "framing, NO cropped edge characters, NO text, NO logos, NO signage, NO speech bubbles, NO watermarks, "
-        "NOT anime, NOT 3D"
+        "clean bright flat 2D Bollywood animated series frame, crisp uniform dark ink outlines, cute expressive "
+        "rounded Indian faces, lively theatrical gestures, flat solid-color Indian outfits, uncluttered warm pastel "
+        "Indian background, centered clean framing, NO cropped edge characters, NO text, NO logos, NO signage, "
+        "NO speech bubbles, NO watermarks, NOT anime, NOT 3D"
     ),
     "2d_anime": "clean stylized 2D animation film frame, clear line art, smooth cel-shaded colors, uncluttered atmospheric background, NO text, NO subtitles, NO comic borders, NO speech bubbles, NO watermarks",
-    "3d_animation": "clean stylized 3D animated short frame, smooth simplified surfaces, soft even lighting, solid readable outfit colors, uncluttered background, NO text, NO subtitles, NO comic borders, NO speech bubbles, NO watermarks",
+    "3d_animation": (
+        "clean bright stylized 3D animated Bollywood short film frame (warm Pixar-inspired look), expressive "
+        "Indian characters with animated hand gestures, smooth simplified surfaces, warm golden cinematic lighting, "
+        "vibrant solid-color Indian outfits (kurta, sari, dupatta, shirt), uncluttered Indian chai-stall/home/street "
+        "background, centered balanced framing, NO cropped edge characters, NO text, NO logos, NO signage, "
+        "NO subtitles, NO comic borders, NO watermarks"
+    ),
     "real_person": "clean natural live-action TV frame, soft even daylight, uncluttered background, clear framing, authentic colors, NO text, NO subtitles, NO borders, NO watermarks",
 }
 
@@ -71,6 +78,22 @@ class _LLMShotMotion(BaseModel):
 
 class _LLMShotMotionPlan(BaseModel):
     shots: list[_LLMShotMotion] = Field(min_length=1, max_length=60)
+
+
+def get_negative_prompt_for_style(visual_style: str) -> str:
+    """Return style-accurate negative prompt so 3D mode is never blocked by 2D exclusions."""
+    style = (visual_style or "comic_explainer").strip().lower()
+    common = (
+        "cluttered background, cropped character, cut-off person, logos, signage, painted letters, "
+        "worst quality, blurry, jittery, distorted, deformed, text, letters, subtitles, speech bubbles, watermark, logo"
+    )
+    if style == "3d_animation":
+        return f"flat 2d, stick figure, line drawing, anime, manga, photorealistic real photo, {common}"
+    if style == "real_person":
+        return f"cartoon, 2d drawing, anime, manga, cgi, plastic skin, {common}"
+    if style == "2d_anime":
+        return f"3d render, cgi, photorealistic, stick figure, {common}"
+    return f"anime, manga, big shiny eyes, 3d render, cgi, photorealistic, realistic skin, glossy shading, {common}"
 
 
 def get_generation_dims(aspect_ratio: str) -> tuple[int, int]:
@@ -370,11 +393,12 @@ async def plan_shot_motion_prompts(
         LLMMessage(
             role="system",
             content=(
-                "You are an AI video director converting story scenes into clean, consistent video shot prompts "
-                "for Agnes / ZSky / Wan2.1. Follow these rules strictly:\n"
+                "You are a Bollywood-style Indian AI video director converting story scenes into clean, engaging video shot prompts "
+                "for MiniMax H3 / Agnes / ZSky / Wan2.1. Follow these rules strictly:\n"
+                f"- Selected visual style (MUST match every shot): {style_desc}.\n"
                 "- Write `base_prompt` showing WHAT THE VIEWER SEES (who is in frame, exact clothing/colors from the cast sheet, "
-                "simple uncluttered setting, ONE clear action matching VISUAL_CONTEXT and SPOKEN). "
-                "Never describe abstract thoughts, NEVER include text/subtitles/borders/watermarks, and never overload with 4+ actions.\n"
+                "warm uncluttered Indian setting, ONE clear expressive Bollywood-style action & facial reaction matching VISUAL_CONTEXT and SPOKEN). "
+                "Never describe abstract thoughts, NEVER include text/subtitles/logos/borders/watermarks, and never overload with 4+ actions.\n"
                 "- Write `pose_edit_2` beginning with 'Keep the exact same character, outfit, background, and art style. ' "
                 "with ONE smooth simple camera or character motion (e.g. 'Slow push-in as she steps forward and looks up.').\n"
                 "- Write `pose_edit_3` beginning with 'Keep the exact same character, outfit, background, and art style. ' "

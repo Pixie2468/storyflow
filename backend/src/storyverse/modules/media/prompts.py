@@ -44,8 +44,10 @@ _STYLE_GUIDES: dict[str, str] = {
         "pastel palette, simplified uncluttered shapes, expressive characters, NO text, NO logos"
     ),
     "3d_animation": (
-        "clean stylized 3D animated short frame, smooth simplified surfaces, soft even lighting, "
-        "readable shapes and solid outfit colors, uncluttered background, NO text, NO logos"
+        "clean bright stylized 3D animated Indian short film frame (warm Pixar-inspired Bollywood style), "
+        "expressive rounded characters, smooth simplified surfaces, soft warm golden lighting, vibrant solid "
+        "Indian outfit colors (kurta, sari, dupatta, shirt, waistcoat), uncluttered Indian setting, centered "
+        "balanced framing, NO half-cropped edge characters, NO text, NO letters, NO logos, NO signage"
     ),
     "real_person": (
         "clean natural live-action Indian TV frame, soft even daylight, simple uncluttered background, "

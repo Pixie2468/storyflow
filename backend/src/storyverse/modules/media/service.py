@@ -47,6 +47,7 @@ from storyverse.modules.media.video_reel import (
     build_fallback_timeline,
     filter_timeline_for_free_plan,
     get_generation_dims,
+    get_negative_prompt_for_style,
     get_render_dims,
     group_timeline_into_shots,
     plan_shot_motion_prompts,
@@ -3858,6 +3859,7 @@ async def claim_next_worker_shot(db: AsyncSession) -> WorkerClaimResponse:
                 story.video_reel_plan = {**plan, "shots": shots}
                 await db.flush()
                 job_model = settings.gpu_worker_model if is_race_with_gpu else str(plan.get("locked_model") or settings.gpu_worker_model)
+                shot_style = str(plan.get("visual_style") or "comic_explainer")
                 raw_speaker = str(shot.get("speaker") or "").strip().upper()
                 dialogue_text = (
                     str(shot.get("caption") or "").strip()
@@ -3869,10 +3871,59 @@ async def claim_next_worker_shot(db: AsyncSession) -> WorkerClaimResponse:
                     for u in (plan.get("reference_image_urls") or [])
                     if isinstance(u, str) and u.startswith(("http://", "https://"))
                 ][:3]
+                story_lang = str(story.language or "English")
+                lang_low = story_lang.lower()
+                is_hindi = lang_low.startswith("hi")
+                is_gujarati = lang_low.startswith("gu")
+                # Resolve exact edge-tts audio URL + shot slice so MiniMax H3 clones THAT character's Indian voice!
+                voice_sample_url: str | None = None
+                voice_start = float(shot.get("start_sec") or 0.0)
+                voice_dur = max(0.0, float(shot.get("end_sec") or voice_start + 5.0) - voice_start)
+                if not is_gujarati and dialogue_text:
+                    ep_num = plan.get("episode_number")
+                    if ep_num is not None:
+                        episodes = await scripts_service.list_episodes(db, story.id)
+                        target_ep = next((e for e in episodes if e.episode_number == int(ep_num)), None)
+                        if target_ep and target_ep.audio_url:
+                            voice_sample_url = target_ep.audio_url
+                        elif story.audio_url:
+                            voice_sample_url = story.audio_url
+                            match_beat = next(
+                                (b for b in (story.audio_timeline or []) if int(b.get("episode_number") or 1) == int(ep_num)),
+                                None,
+                            )
+                            if match_beat:
+                                voice_start += float(match_beat.get("start_sec") or 0.0)
+                    elif story.audio_url:
+                        voice_sample_url = story.audio_url
+                if is_hindi:
+                    sound_hint = (
+                        "Warm expressive Bollywood Hindi voice acting, lively natural Indian cadence, crisp clean speech, subtle Indian street/room ambience"
+                        if dialogue_text
+                        else "Lively warm Indian ambient soundscape"
+                    )
+                elif is_gujarati:
+                    sound_hint = "Light warm Indian ambient soundscape, no speech"
+                else:
+                    sound_hint = (
+                        "Natural Indian-accent English voice acting, warm expressive Bollywood storytelling cadence, clear dialogue, subtle Indian ambience"
+                        if dialogue_text
+                        else "Light warm Indian ambient soundscape"
+                    )
+                music_hint = "Very soft warm Bollywood acoustic flute and light tabla underscore, low volume under dialogue"
+                style_tag = (
+                    "Warm stylized 3D Bollywood animated short."
+                    if shot_style == "3d_animation"
+                    else "Clean bright flat 2D Bollywood Indian vector cartoon animation."
+                    if shot_style in {"comic_explainer", "2d_cartoon"}
+                    else ""
+                )
+                h3_prompt = f"{style_tag} {full_prompt}".strip()[:700]
                 claimed_job = WorkerClaimedJob(
                     story_id=story.id,
                     shot_number=int(shot["shot_number"]),
-                    prompt=full_prompt,
+                    prompt=h3_prompt,
+                    negative_prompt=get_negative_prompt_for_style(shot_style),
                     width=width,
                     height=height,
                     duration_seconds=min(5.0, max(3.0, float(shot.get("duration_sec") or 4.5))),
@@ -3880,10 +3931,15 @@ async def claim_next_worker_shot(db: AsyncSession) -> WorkerClaimResponse:
                     keyframe_url=shot.get("keyframe_url"),
                     model=job_model,
                     aspect_ratio=str(plan.get("aspect_ratio") or "9:16"),
-                    dialogue=dialogue_text,
-                    language=str(story.language or "English"),
+                    visual_style=shot_style,
+                    dialogue="" if is_gujarati else dialogue_text,
+                    language=story_lang,
                     reference_image_urls=ref_urls,
-                    sound_hint="Clean expressive speech, natural room tone" if dialogue_text else "Light ambient atmosphere",
+                    sound_hint=sound_hint,
+                    music_hint=music_hint,
+                    voice_sample_url=voice_sample_url,
+                    voice_start_sec=round(voice_start, 3),
+                    voice_duration_sec=round(voice_dur, 3),
                 )
     return WorkerClaimResponse(job=claimed_job, pending_count=max(0, pending_total - (1 if claimed_job else 0)))
 

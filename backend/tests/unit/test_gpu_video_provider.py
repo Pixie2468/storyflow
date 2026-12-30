@@ -693,6 +693,66 @@ class TestVideoProviders(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(claim.job.story_id, new_story.id)
         self.assertEqual(claim.job.shot_number, 1)
 
+    async def test_style_negative_prompt_and_bollywood_h3_voice_clone_fields(self) -> None:
+        import uuid
+        from storyverse.modules.media import service as media_service
+        from storyverse.modules.media.video_reel import get_negative_prompt_for_style
+        from storyverse.modules.stories.models import Genre, Story, StoryFormat
+
+        neg_2d = get_negative_prompt_for_style("comic_explainer")
+        neg_3d = get_negative_prompt_for_style("3d_animation")
+        self.assertIn("3d render", neg_2d)
+        self.assertNotIn("3d render", neg_3d)
+        self.assertIn("flat 2d", neg_3d)
+
+        hi_story = Story(
+            owner_id="user_1",
+            title="Chai Dost",
+            genre=Genre.COMEDY,
+            format=StoryFormat.SINGLE,
+            episode_count=1,
+            target_duration_seconds=60,
+            language="Hindi",
+            audio_url="https://cdn.example/chai.mp3",
+            video_reel_plan={
+                "locked_provider": "selfhost_gpu",
+                "headless_kaggle": True,
+                "visual_style": "3d_animation",
+                "aspect_ratio": "9:16",
+                "reference_image_urls": ["https://cdn.example/rohan.jpg"],
+                "worker_priority_at": "2026-12-30T15:00:00+00:00",
+                "shots": [
+                    {
+                        "shot_number": 1,
+                        "status": "pending",
+                        "speaker": "ROHAN",
+                        "caption": "अरे भाई, आज तो कमाल हो गया!",
+                        "start_sec": 6.5,
+                        "end_sec": 11.5,
+                        "duration_sec": 5.0,
+                        "base_prompt": "Rohan smiles at the chai stall.",
+                    }
+                ],
+            },
+        )
+        hi_story.id = uuid.uuid4()
+        db = AsyncMock()
+        mock_res = MagicMock()
+        mock_res.scalars.return_value.all.return_value = [hi_story]
+        db.execute = AsyncMock(return_value=mock_res)
+
+        claim = await media_service.claim_next_worker_shot(db)
+        assert claim.job is not None
+        self.assertEqual(claim.job.visual_style, "3d_animation")
+        self.assertNotIn("3d render", claim.job.negative_prompt)
+        self.assertEqual(claim.job.language, "Hindi")
+        self.assertEqual(claim.job.dialogue, "अरे भाई, आज तो कमाल हो गया!")
+        self.assertEqual(claim.job.voice_sample_url, "https://cdn.example/chai.mp3")
+        self.assertAlmostEqual(claim.job.voice_start_sec, 6.5)
+        self.assertIn("Bollywood", claim.job.sound_hint)
+        self.assertIn("Bollywood", claim.job.music_hint)
+        self.assertEqual(claim.job.reference_image_urls, ["https://cdn.example/rohan.jpg"])
+
 
 if __name__ == "__main__":
     unittest.main()

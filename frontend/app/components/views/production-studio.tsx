@@ -202,9 +202,18 @@ function ProductionStudioInner({
   const [vidAspect, setVidAspect] = useState<AspectRatio>(
     activeProject.videoReelPlan?.aspect_ratio ?? "9:16",
   );
-  const [vidStyle, setVidStyle] = useState<VideoReelVisualStyle>(
-    activeProject.videoReelPlan?.visual_style ?? "comic_explainer",
-  );
+  const [vidStyle, setVidStyle] = useState<VideoReelVisualStyle>(() => {
+    if (activeProject.videoReelPlan?.visual_style) {
+      return activeProject.videoReelPlan.visual_style;
+    }
+    if (typeof window !== "undefined" && activeProject.backendId) {
+      const saved = window.localStorage.getItem(`sv-style-${activeProject.backendId}`);
+      if (saved === "3d_animation" || saved === "comic_explainer" || saved === "2d_cartoon") {
+        return saved;
+      }
+    }
+    return "comic_explainer";
+  });
   const [vidShotSeconds, setVidShotSeconds] = useState<number>(
     activeProject.videoReelPlan?.target_shot_seconds ?? 4.5,
   );
@@ -355,8 +364,13 @@ function ProductionStudioInner({
       setVidStyle(activeProject.videoReelPlan.visual_style);
       setVidShotSeconds(activeProject.videoReelPlan.target_shot_seconds ?? 4.5);
       setVidEpisodeNum(activeProject.videoReelPlan.episode_number ?? null);
+    } else if (typeof window !== "undefined" && activeProject.backendId) {
+      const saved = window.localStorage.getItem(`sv-style-${activeProject.backendId}`);
+      if (saved === "3d_animation" || saved === "comic_explainer" || saved === "2d_cartoon") {
+        setVidStyle(saved);
+      }
     }
-  }, [activeProject.id, activeProject.videoReelPlan, activeProject.videoUrl]);
+  }, [activeProject.id, activeProject.backendId, activeProject.videoReelPlan, activeProject.videoUrl]);
 
   const handleGenerateVideoReel = async () => {
     if (!activeProject.backendId) return;
@@ -582,20 +596,30 @@ function ProductionStudioInner({
     [storyCharacters],
   );
 
+  const handleSelectVisualStyle = (next: VideoReelVisualStyle) => {
+    setVidStyle(next);
+    if (typeof window !== "undefined" && activeProject.backendId) {
+      window.localStorage.setItem(`sv-style-${activeProject.backendId}`, next);
+    }
+    updateProduction(activeProject.id, {
+      visualStyle:
+        next === "3d_animation"
+          ? "3D animation"
+          : next === "real_person"
+            ? "Real person"
+            : "2D animation",
+    });
+  };
+
   const handleGenerateThumbnail = async () => {
     if (!activeProject.backendId) return;
     setGenThumbBusy(true);
     try {
       await generateStoryThumbnailApi(activeProject.backendId, {
-        style:
-          prod.visualStyle === "2D animation"
-            ? "2d_animation"
-            : prod.visualStyle === "Real person"
-              ? "real_person"
-              : "3d_animation",
+        style: vidStyle,
       });
       await refreshBackendProject(activeProject.backendId);
-      notify("Story thumbnail generated!", "success");
+      notify(`Story thumbnail generated (${vidStyle === "3d_animation" ? "3D" : "2D"})!`, "success");
     } catch (err) {
       notify(
         err instanceof Error ? err.message : "Thumbnail generation failed.",
@@ -632,12 +656,7 @@ function ProductionStudioInner({
         {
           sync_from_outline: true,
           overwrite,
-          style:
-            prod.visualStyle === "2D animation"
-              ? "2d_animation"
-              : prod.visualStyle === "Real person"
-                ? "real_person"
-                : "3d_animation",
+          style: vidStyle,
         },
       );
       if (res.generated_count > 0) {
@@ -958,6 +977,32 @@ function ProductionStudioInner({
         </div>
 
         <div className="flex flex-wrap items-center gap-2 shrink-0">
+          {/* 2D vs 3D Visual Style Switcher (applies to Thumbnail, Cast & Video) */}
+          <div className="inline-flex items-center p-1 rounded-full bg-sv-surface-subtle border border-sv-border">
+            <button
+              type="button"
+              onClick={() => handleSelectVisualStyle("comic_explainer")}
+              className={`px-3 py-1.5 rounded-full text-[11.5px] font-medium transition-colors cursor-pointer ${
+                vidStyle !== "3d_animation" && vidStyle !== "real_person"
+                  ? "bg-sv-ink text-white shadow-xs"
+                  : "text-sv-text-secondary hover:text-sv-text"
+              }`}
+            >
+              2D Style
+            </button>
+            <button
+              type="button"
+              onClick={() => handleSelectVisualStyle("3d_animation")}
+              className={`px-3 py-1.5 rounded-full text-[11.5px] font-medium transition-colors cursor-pointer ${
+                vidStyle === "3d_animation"
+                  ? "bg-sv-ink text-white shadow-xs"
+                  : "text-sv-text-secondary hover:text-sv-text"
+              }`}
+            >
+              3D Style
+            </button>
+          </div>
+
           {/* Voice Story / Video Story Switcher */}
           <div className="inline-flex items-center p-1 rounded-full bg-sv-surface-subtle border border-sv-border">
             <button
@@ -1674,7 +1719,7 @@ function ProductionStudioInner({
                 <div className="grid sm:grid-cols-2 lg:grid-cols-5 gap-3">
                   <div>
                     <label className="sv-mono-label text-[10px] block mb-1.5">
-                      Episode Scope (max 5:00)
+                      Episode Scope
                     </label>
                     <select
                       value={vidEpisodeNum === null ? "all" : String(vidEpisodeNum)}
@@ -1690,7 +1735,7 @@ function ProductionStudioInner({
                           EP {String(ep.number).padStart(2, "0")} · {ep.title.slice(0, 18)}
                         </option>
                       ))}
-                      <option value="all">Full story (first 5:00)</option>
+                      <option value="all">Full story</option>
                     </select>
                   </div>
                   <div>
@@ -1714,14 +1759,14 @@ function ProductionStudioInner({
                     <select
                       value={vidStyle}
                       onChange={(e) =>
-                        setVidStyle(e.target.value as VideoReelVisualStyle)
+                        handleSelectVisualStyle(e.target.value as VideoReelVisualStyle)
                       }
                       className="sv-input px-3 py-2 text-xs"
                     >
-                      <option value="comic_explainer">2D Comic Explainer (Clean Stick-Figure · No Anime)</option>
-                      <option value="2d_cartoon">2D Cartoon Series (Flat Clean)</option>
+                      <option value="comic_explainer">2D Indian Cartoon (Bollywood Flat 2D)</option>
+                      <option value="2d_cartoon">2D Cartoon Series (Clean Vector)</option>
+                      <option value="3d_animation">3D Bollywood Animation (Stylized 3D)</option>
                       <option value="2d_anime">2D Anime Film</option>
-                      <option value="3d_animation">3D Animated Film</option>
                       <option value="real_person">Live-Action Movie</option>
                     </select>
                   </div>
@@ -1850,10 +1895,10 @@ function ProductionStudioInner({
                             }
                             className="sv-input px-2.5 py-1 text-[11px] bg-sv-surface"
                           >
-                            <option value="auto">Auto race (Agnes + ZSky + Wan 1.3B CausVid)</option>
+                            <option value="auto">Auto race (Agnes + ZSky + Kaggle MiniMax H3 / Wan)</option>
                             <option value="agnes">Agnes AI (720p · 12s · async)</option>
                             <option value="zsky">ZSky AI (720p · 5s · synced audio)</option>
-                            <option value="selfhost_gpu">Kaggle / Colab Wan 1.3B CausVid (fast 8-step)</option>
+                            <option value="selfhost_gpu">Kaggle T4×2 · MiniMax H3 Turbo INT8 (Bollywood + lip-sync)</option>
                             <option value="flux_motion">FLUX Motion Clips ($0 instant)</option>
                           </select>
                         </div>

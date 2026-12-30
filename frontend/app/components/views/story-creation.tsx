@@ -65,6 +65,7 @@ export default function StoryCreation() {
   const [genre, setGenre] = useState<Genre>("Fantasy");
   const [format, setFormat] = useState<StoryFormat>("episodic");
   const [mediaMode, setMediaMode] = useState<StoryMediaMode>("voice");
+  const [visualStylePref, setVisualStylePref] = useState<"2d" | "3d">("2d");
   const [episodeCount, setEpisodeCount] = useState<number>(2);
   const [duration, setDuration] = useState<EpisodeDuration>("1-2 min");
   const [customDuration, setCustomDuration] = useState("3 min");
@@ -222,6 +223,12 @@ export default function StoryCreation() {
         episodes,
       );
       upsertProject(merged, true);
+      if (typeof window !== "undefined") {
+        window.localStorage.setItem(
+          `sv-style-${created.id}`,
+          visualStylePref === "3d" ? "3d_animation" : "comic_explainer",
+        );
+      }
       notify(`Created "${merged.title}" & generated outline draft`);
       router.push("/script-studio");
     } catch (err) {
@@ -409,14 +416,14 @@ export default function StoryCreation() {
                   {
                     id: "voice" as StoryMediaMode,
                     title: "Voice Story",
-                    badge: "Ready now",
-                    desc: "Thumbnail + cast portraits + full-story MP3 narration (multi-voice or single narrator).",
+                    badge: "edge-tts / Deepgram",
+                    desc: "Thumbnail + cast portraits + multi-voice MP3 (Indian English, Hindi, Gujarati via free edge-tts; Deepgram optional).",
                   },
                   {
                     id: "video" as StoryMediaMode,
                     title: "Video Story",
-                    badge: "Voice + Board",
-                    desc: "Uses the same voice track & cast portraits, plus storyboard frames & video render studio.",
+                    badge: "MiniMax H3 · Bollywood",
+                    desc: "Bollywood 2D or 3D video with character refs, Indian-accent English / Hindi lip-sync & native audio on Kaggle T4×2.",
                   },
                 ]
               ).map((opt) => {
@@ -448,6 +455,68 @@ export default function StoryCreation() {
                     </div>
                     <p
                       className={`text-[12.5px] leading-relaxed mt-1.5 ${
+                        active ? "text-white/75" : "text-sv-text-secondary"
+                      }`}
+                    >
+                      {opt.desc}
+                    </p>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* 2D vs 3D Visual Style Selector */}
+          <div>
+            <div className="flex items-baseline justify-between mb-3">
+              <h2 className="sv-mono-label">Visual style</h2>
+              <span className="text-[11.5px] text-sv-text-muted">
+                Applied to thumbnail, cast portraits, and video
+              </span>
+            </div>
+            <div className="grid sm:grid-cols-2 gap-3">
+              {(
+                [
+                  {
+                    id: "2d" as const,
+                    title: "2D Indian Cartoon",
+                    badge: "Flat bold-ink · Recommended",
+                    desc: "Clean flat 2D Bollywood vector look, centered framing, zero anime or stall text.",
+                  },
+                  {
+                    id: "3d" as const,
+                    title: "3D Bollywood Animation",
+                    badge: "Stylized 3D",
+                    desc: "Warm Pixar-inspired stylized 3D animated short look with golden lighting.",
+                  },
+                ]
+              ).map((opt) => {
+                const active = visualStylePref === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => setVisualStylePref(opt.id)}
+                    className={`p-3.5 rounded-xl border text-left transition-colors cursor-pointer ${
+                      active
+                        ? "bg-sv-ink border-sv-ink text-white"
+                        : "bg-sv-surface border-sv-border text-sv-text hover:border-sv-border-strong"
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-medium text-[13.5px]">{opt.title}</span>
+                      <span
+                        className={`font-mono text-[9.5px] uppercase tracking-[0.05em] px-2 py-0.5 rounded-full ${
+                          active
+                            ? "bg-white/15 text-white"
+                            : "bg-sv-surface-subtle text-sv-text-muted"
+                        }`}
+                      >
+                        {opt.badge}
+                      </span>
+                    </div>
+                    <p
+                      className={`text-[12px] leading-relaxed mt-1 ${
                         active ? "text-white/75" : "text-sv-text-secondary"
                       }`}
                     >
@@ -509,6 +578,68 @@ export default function StoryCreation() {
                   );
                 })}
               </div>
+            </div>
+          </div>
+
+          {/* 2D vs 3D Visual Style Selector */}
+          <div>
+            <div className="flex items-baseline justify-between mb-3">
+              <h2 className="sv-mono-label">Visual style</h2>
+              <span className="text-[11.5px] text-sv-text-muted">
+                Applied to thumbnail, cast portraits, and video
+              </span>
+            </div>
+            <div className="grid sm:grid-cols-2 gap-3">
+              {(
+                [
+                  {
+                    id: "2d" as const,
+                    title: "2D Indian Cartoon",
+                    badge: "Flat bold-ink · Recommended",
+                    desc: "Clean flat 2D Bollywood vector look, centered framing, zero anime or stall text.",
+                  },
+                  {
+                    id: "3d" as const,
+                    title: "3D Bollywood Animation",
+                    badge: "Stylized 3D",
+                    desc: "Warm Pixar-inspired stylized 3D animated short look with golden lighting.",
+                  },
+                ]
+              ).map((opt) => {
+                const active = visualStylePref === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => setVisualStylePref(opt.id)}
+                    className={`p-3.5 rounded-xl border text-left transition-colors cursor-pointer ${
+                      active
+                        ? "bg-sv-ink border-sv-ink text-white"
+                        : "bg-sv-surface border-sv-border text-sv-text hover:border-sv-border-strong"
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-medium text-[13.5px]">{opt.title}</span>
+                      <span
+                        className={`font-mono text-[9.5px] uppercase tracking-[0.05em] px-2 py-0.5 rounded-full ${
+                          active
+                            ? "bg-white/15 text-white"
+                            : "bg-sv-surface-subtle text-sv-text-muted"
+                        }`}
+                      >
+                        {opt.badge}
+                      </span>
+                    </div>
+                    <p
+                      className={`text-[12px] leading-relaxed mt-1 ${
+                        active ? "text-white/75" : "text-sv-text-secondary"
+                      }`}
+                    >
+                      {opt.desc}
+                    </p>
+                  </button>
+                );
+              })}
             </div>
           </div>
 

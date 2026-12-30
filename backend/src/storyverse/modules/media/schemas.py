@@ -337,10 +337,15 @@ class WorkerClaimedJob(BaseModel):
     model: str = "wan-1.3b-causvid"
     # Optional fields used by MiniMax H3 Turbo (ignored safely by older Wan2.1 notebooks)
     aspect_ratio: str = "9:16"
+    visual_style: str = "comic_explainer"
     dialogue: str = ""
     language: str = "English"
     reference_image_urls: list[str] = Field(default_factory=list)
     sound_hint: str = ""
+    music_hint: str = ""
+    voice_sample_url: str | None = None
+    voice_start_sec: float = 0.0
+    voice_duration_sec: float = 0.0
 
 
 class WorkerStitchClip(BaseModel):
