@@ -200,6 +200,8 @@ class ZSkyVideoProvider(VideoProvider):
     def __init__(self, app_settings: Settings = settings) -> None:
         self._api_key = app_settings.zsky_api_key.strip()
         self._mcp_token = app_settings.zsky_mcp_token.strip()
+        self._refresh_token = app_settings.zsky_refresh_token.strip()
+        self._oauth_client_id = app_settings.zsky_oauth_client_id.strip()
         self._api_base = (
             app_settings.zsky_api_base_url.strip().rstrip("/") or "https://zsky.ai/api"
         )
@@ -251,6 +253,40 @@ class ZSkyVideoProvider(VideoProvider):
             "User-Agent": "StoryVerse/1.0",
         }
 
+    async def _try_refresh_mcp_token(self) -> bool:
+        """Silently exchange `ZSKY_REFRESH_TOKEN` for a fresh access token when 401 happens."""
+        if not (self._refresh_token and self._oauth_client_id):
+            return False
+        token_url = "https://mcp.zsky.ai/token"
+        try:
+            async with httpx.AsyncClient(timeout=15.0) as client:
+                resp = await client.post(
+                    token_url,
+                    data={
+                        "grant_type": "refresh_token",
+                        "refresh_token": self._refresh_token,
+                        "client_id": self._oauth_client_id,
+                        "resource": self._mcp_url,
+                    },
+                    headers={"Content-Type": "application/x-www-form-urlencoded"},
+                )
+            if resp.status_code >= 400:
+                logger.warning("ZSky token refresh failed (HTTP %s): %s", resp.status_code, resp.text[:200])
+                return False
+            data = resp.json()
+            new_access = str(data.get("access_token") or "").strip()
+            if not new_access:
+                return False
+            self._mcp_token = new_access
+            new_refresh = str(data.get("refresh_token") or "").strip()
+            if new_refresh:
+                self._refresh_token = new_refresh
+            logger.info("Refreshed ZSky MCP access token successfully.")
+            return True
+        except Exception as exc:
+            logger.warning("ZSky token refresh error: %s", exc)
+            return False
+
     async def _call_mcp_tool(
         self,
         tool_name: str,
@@ -273,6 +309,12 @@ class ZSkyVideoProvider(VideoProvider):
                     headers=self._mcp_headers(),
                     json=payload,
                 )
+                if resp.status_code == 401 and await self._try_refresh_mcp_token():
+                    resp = await client.post(
+                        self._mcp_url,
+                        headers=self._mcp_headers(),
+                        json=payload,
+                    )
         except httpx.RequestError as exc:
             raise MediaGenerationError(
                 f"Cannot reach ZSky MCP ({self._mcp_url}): {exc}",

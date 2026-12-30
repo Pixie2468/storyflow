@@ -112,6 +112,8 @@ class Settings(BaseSettings):
     # ZSky AI (free tier: unlimited 5s 720p clips with synced audio via MCP OAuth, OR paid REST API key)
     zsky_api_key: str = ""
     zsky_mcp_token: str = ""
+    zsky_refresh_token: str = ""
+    zsky_oauth_client_id: str = ""
     zsky_mcp_url: str = "https://zsky.ai/mcp"
     zsky_api_base_url: str = "https://zsky.ai/api"
     zsky_mode: str = "fast"

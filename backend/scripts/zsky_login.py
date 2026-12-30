@@ -229,11 +229,11 @@ def main() -> int:
             return 1
 
         print("\n" + "=" * 64)
-        print("PASTE THIS INTO backend/.env AND VERCEL BACKEND ENV:")
+        print("PASTE THESE INTO backend/.env AND VERCEL BACKEND ENV:")
         print(f"ZSKY_MCP_TOKEN={access_token}")
         if tokens.get("refresh_token"):
-            print(f"# refresh_token={tokens['refresh_token']}")
-            print(f"# client_id={client_id}")
+            print(f"ZSKY_REFRESH_TOKEN={tokens['refresh_token']}")
+            print(f"ZSKY_OAUTH_CLIENT_ID={client_id}")
         if tokens.get("expires_in"):
             print(f"# expires_in={tokens['expires_in']} seconds")
         print("=" * 64)

@@ -2583,7 +2583,10 @@ async def _advance_race_plan(
             agnes_prov=agnes_prov,
             zsky_prov=zsky_prov,
         )
-        plan[key_due] = (now + timedelta(seconds=min_gap if ok else err_gap)).isoformat()
+        # Back off 10 min on auth failure (401/403) so logs don't get spammed every 20s.
+        is_auth_fail = bool(err_msg and ("401" in err_msg or "403" in err_msg or "unauthorized" in err_msg.lower()))
+        wait_sec = min_gap if ok else (600 if is_auth_fail else err_gap)
+        plan[key_due] = (now + timedelta(seconds=wait_sec)).isoformat()
         if err_msg:
             failures.append(err_msg)
         changed = True
@@ -3607,8 +3610,8 @@ async def regenerate_ai_video_shot(
 
 
 async def claim_next_worker_shot(db: AsyncSession) -> WorkerClaimResponse:
-    """Claim the next pending work item: prioritizes remote `stitch_job` first, then AI video shots."""
-    stmt = select(Story).where(Story.video_reel_plan.isnot(None)).order_by(Story.updated_at.asc())
+    """Claim the next pending work item: prioritizes newest story first + stitch jobs first."""
+    stmt = select(Story).where(Story.video_reel_plan.isnot(None)).order_by(Story.updated_at.desc())
     stories = list((await db.execute(stmt)).scalars().all())
     pending_total = 0
 
