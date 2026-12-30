@@ -13,7 +13,7 @@ import logging
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from storyverse.config import settings
+from storyverse.config import Settings, settings
 from storyverse.core.exceptions import DomainValidationError
 from storyverse.integrations.audio.base import AudioProvider, AudioSynthesisRequest
 from storyverse.integrations.image.agnes import AgnesImageProvider, bytes_to_data_uri
@@ -1820,6 +1820,17 @@ def _compute_pipeline_state(plan: dict[str, Any]) -> tuple[str, str, bool]:
         return "ready_to_render", f"All {total} clips ready on {model}! Rendering final MP4…", False
 
     if active > 0 or pending > 0:
+        if plan.get("race_mode") or locked == "race":
+            racers = list(plan.get("racers") or [])
+            label = " + ".join(
+                "Kaggle/Colab " + settings.gpu_worker_model if r == "selfhost_gpu" else r.title()
+                for r in racers
+            )
+            return (
+                "waiting_queue",
+                f"Clip {done}/{total} ready · Racing {label} (first finished wins each shot; others cancelled automatically).",
+                False,
+            )
         if locked == "agnes":
             wait_mins = max(1, int(settings.agnes_max_queue_wait_seconds // 60))
             next_hop = "ZSky AI" if _is_zsky_configured(settings) else f"Kaggle {settings.gpu_worker_model}"
@@ -2343,6 +2354,251 @@ async def _switch_story_to_kaggle(
     return new_plan
 
 
+def _get_available_racers(app_settings: Settings = settings) -> list[str]:
+    """Return configured video racers (Kaggle & Colab stay ONE unified `selfhost_gpu` pool)."""
+    racers: list[str] = []
+    if app_settings.agnes_api_key.strip():
+        racers.append("agnes")
+    if _is_zsky_configured(app_settings):
+        racers.append("zsky")
+    if is_kaggle_auto_start_configured(app_settings) or _is_headless_worker_recent():
+        racers.append("selfhost_gpu")
+    return racers
+
+
+def _win_race_shot(
+    shot: dict[str, Any],
+    *,
+    winner: str,
+    model: str,
+    clip_url: str,
+    output_url: str | None = None,
+) -> None:
+    """Record the winning provider on a shot and mark all competing attempts `cancelled`."""
+    shot["clip_url"] = clip_url
+    shot["status"] = "completed"
+    shot["provider"] = winner
+    shot["winner_provider"] = winner
+    shot["model"] = model
+    if output_url:
+        shot["output_url"] = output_url
+    shot["error"] = None
+    attempts = dict(shot.get("attempts") or {})
+    for key, raw_att in list(attempts.items()):
+        att = dict(raw_att) if isinstance(raw_att, dict) else {}
+        if key == winner:
+            att["status"] = "completed"
+            att["error"] = None
+        elif att.get("status") not in {"completed"}:
+            att["status"] = "cancelled"
+        attempts[key] = att
+    shot["attempts"] = attempts
+
+
+def _pick_next_shot_for_racer(
+    shots: list[dict[str, Any]],
+    racer: str,
+) -> dict[str, Any] | None:
+    """Pick earliest incomplete shot without an active/already-failed attempt for `racer`."""
+    for s in shots:
+        if s.get("clip_url") or s.get("gif_url"):
+            continue
+        att = (s.get("attempts") or {}).get(racer) or {}
+        if att.get("status") in {"queued", "running", "completed", "cancelled", "failed"}:
+            continue
+        return s
+    # If all incomplete shots already failed once on this racer, retry the earliest incomplete shot.
+    for s in shots:
+        if s.get("clip_url") or s.get("gif_url"):
+            continue
+        att = (s.get("attempts") or {}).get(racer) or {}
+        if att.get("status") in {"queued", "running", "completed", "cancelled"}:
+            continue
+        return s
+    return None
+
+
+async def _submit_race_attempt_for_provider(
+    *,
+    shot: dict[str, Any],
+    racer: str,
+    plan: dict[str, Any],
+    agnes_prov: AgnesVideoProvider,
+    zsky_prov: ZSkyVideoProvider,
+) -> tuple[bool, str | None]:
+    """Submit a single non-blocking race attempt on `agnes` or `zsky`."""
+    aspect_ratio = str(plan.get("aspect_ratio") or "16:9")
+    motion_hint = (shot.get("pose_edits") or [""])[0]
+    attempts: dict[str, Any] = dict(shot.get("attempts") or {})
+    att: dict[str, Any] = dict(attempts.get(racer) or {})
+    now_iso = datetime.now(UTC).isoformat()
+
+    try:
+        if racer == "agnes":
+            ref_urls = tuple(str(u) for u in (plan.get("reference_image_urls") or [])[:5])
+            ref_prefix = str(plan.get("reference_cast_prefix") or "")
+            prompt = _format_agnes_shot_prompt(str(shot.get("base_prompt", "")), motion_hint, ref_prefix)
+            sub = await agnes_prov.submit_clip(
+                VideoClipRequest(
+                    prompt=prompt,
+                    width=1280 if aspect_ratio == "16:9" else 720,
+                    height=720 if aspect_ratio == "16:9" else 1280,
+                    duration_seconds=max(4.0, min(12.0, float(shot.get("duration_sec") or 5.0))),
+                    aspect_ratio=aspect_ratio,
+                    reference_image_urls=ref_urls,
+                )
+            )
+        elif racer == "zsky":
+            prompt = f"{shot.get('base_prompt', '')} {motion_hint}".strip()[:1950]
+            sub = await zsky_prov.submit_clip(
+                VideoClipRequest(
+                    prompt=prompt,
+                    duration_seconds=5.0,
+                    aspect_ratio=aspect_ratio,
+                )
+            )
+        else:
+            return False, None
+
+        att.update(
+            {
+                "status": sub.status,
+                "external_job_id": sub.external_job_id,
+                "model": sub.model,
+                "submitted_at": now_iso,
+                "error": None,
+            }
+        )
+        attempts[racer] = att
+        shot["attempts"] = attempts
+        if shot.get("status") == "pending":
+            shot["status"] = "queued"
+        return True, None
+    except Exception as exc:
+        err_msg = str(exc)[:280]
+        att.update({"status": "failed", "error": err_msg, "submitted_at": now_iso})
+        attempts[racer] = att
+        shot["attempts"] = attempts
+        return False, f"{racer} shot {shot.get('shot_number')}: {err_msg}"
+
+
+async def _advance_race_plan(
+    db: AsyncSession,
+    *,
+    story: Story,
+    storage: MediaStorage,
+    agnes_prov: AgnesVideoProvider,
+    zsky_prov: ZSkyVideoProvider,
+) -> tuple[dict[str, Any], bool, list[str]]:
+    """Advance a first-wins multi-provider race across Agnes, ZSky, and Kaggle/Colab `wan-1.3b`."""
+    plan = dict(story.video_reel_plan or {})
+    shots: list[dict[str, Any]] = [dict(s) for s in (plan.get("shots") or [])]
+    racers = list(plan.get("racers") or _get_available_racers(settings))
+    failures: list[str] = []
+    changed = False
+    now = datetime.now(UTC)
+
+    # 1. Poll active Agnes & ZSky attempts across every unfinished shot; first to finish WINS!
+    active_by_racer: dict[str, bool] = {"agnes": False, "zsky": False}
+    for shot in shots:
+        if shot.get("clip_url") or shot.get("gif_url"):
+            continue
+        attempts: dict[str, Any] = dict(shot.get("attempts") or {})
+        won_this_poll = False
+        for racer in ("agnes", "zsky"):
+            if racer not in racers or won_this_poll:
+                continue
+            att = dict(attempts.get(racer) or {})
+            ext_id = att.get("external_job_id")
+            if not ext_id or att.get("status") not in {"queued", "running"}:
+                continue
+            prov = agnes_prov if racer == "agnes" else zsky_prov
+            try:
+                st = await prov.get_status(str(ext_id))
+                if st.status == "completed":
+                    mp4_bytes = await prov.download_clip(str(ext_id), output_url=st.output_url)
+                    clip_path = f"stories/{story.id}/clips/shot-{int(shot['shot_number']):02d}.mp4"
+                    clip_url = _with_cache_bust(
+                        await storage.upload_bytes(path=clip_path, data=mp4_bytes, content_type="video/mp4")
+                    )
+                    _win_race_shot(
+                        shot,
+                        winner=racer,
+                        model=prov.model_name,
+                        clip_url=clip_url,
+                        output_url=st.output_url,
+                    )
+                    won_this_poll = True
+                    changed = True
+                    logger.info(
+                        "Race shot %s on story %s WON by %s (%s) — other attempts cancelled.",
+                        shot.get("shot_number"),
+                        story.id,
+                        racer,
+                        prov.model_name,
+                    )
+                elif st.status == "failed":
+                    att["status"] = "failed"
+                    att["error"] = st.error or f"{racer} failed."
+                    attempts[racer] = att
+                    shot["attempts"] = attempts
+                    changed = True
+                else:
+                    active_by_racer[racer] = True
+                    if st.status != att.get("status"):
+                        att["status"] = st.status
+                        attempts[racer] = att
+                        shot["attempts"] = attempts
+                        changed = True
+            except Exception as exc:
+                active_by_racer[racer] = True
+                failures.append(f"{racer} shot {shot.get('shot_number')} poll notice: {exc}")
+
+    # 2. Keep Agnes & ZSky busy on the earliest remaining incomplete shot when pacing allows.
+    for racer, key_due, min_gap, err_gap in (
+        ("agnes", "agnes_next_submit_at", settings.agnes_min_interval_seconds, 60),
+        ("zsky", "zsky_next_submit_at", settings.zsky_min_interval_seconds, 20),
+    ):
+        if racer not in racers or active_by_racer.get(racer):
+            continue
+        due_raw = plan.get(key_due)
+        can_submit = True
+        if isinstance(due_raw, str) and due_raw:
+            try:
+                due_dt = datetime.fromisoformat(due_raw)
+                if due_dt.tzinfo is None:
+                    due_dt = due_dt.replace(tzinfo=UTC)
+                can_submit = now >= due_dt
+            except ValueError:
+                can_submit = True
+        if not can_submit:
+            continue
+        next_shot = _pick_next_shot_for_racer(shots, racer)
+        if next_shot is None:
+            continue
+        ok, err_msg = await _submit_race_attempt_for_provider(
+            shot=next_shot,
+            racer=racer,
+            plan=plan,
+            agnes_prov=agnes_prov,
+            zsky_prov=zsky_prov,
+        )
+        plan[key_due] = (now + timedelta(seconds=min_gap if ok else err_gap)).isoformat()
+        if err_msg:
+            failures.append(err_msg)
+        changed = True
+
+    if changed:
+        new_plan = {**plan, "shots": shots}
+        story.video_reel_plan = new_plan
+        await db.flush()
+        plan = new_plan
+        if all(s.get("clip_url") or s.get("gif_url") for s in shots) and not story.video_url:
+            await _maybe_auto_render_mp4(db, storage=storage, story=story)
+            plan = dict(story.video_reel_plan or plan)
+    return plan, changed, failures
+
+
 async def submit_ai_video_shots(
     db: AsyncSession,
     *,
@@ -2355,20 +2611,34 @@ async def submit_ai_video_shots(
     owner_id: str,
     owner_email: str | None = None,
 ) -> VideoReelPlanResponse:
-    """Lock ONE video model for the entire story & enqueue all shots (supports up to 5 min / 300s).
+    """Launch video generation — in `auto` mode, RACES all configured providers per shot!
 
-    - `agnes`: 12s clips @ 720p, up to 5 character refs, submits shot #1 immediately and paces
-      remaining shots at >= 62s intervals via `next_submit_at` (survives 60+ min queue waits!).
-    - `selfhost_gpu` (headless Kaggle): marks shots `pending` and auto-starts Kaggle kernel via
-      Kaggle REST API (no ngrok needed!).
-    - `selfhost_gpu` (local ngrok): submits shots directly to the live notebook server, degrading
-      gracefully from I2V -> T2V if Cloudflare returns 429 so shots NEVER fail on keyframe 429!
-    - `flux_motion`: generates unified FLUX animated motion clips for the entire story.
+    - `auto` with 2+ configured providers (Agnes / ZSky / Kaggle+Colab `wan-1.3b`):
+      first provider to finish each shot WINS and cancels all other attempts on that shot.
+      Kaggle and Colab stay ONE unified `selfhost_gpu` pool so notebooks never fight each other.
+    - Explicit provider (`agnes`, `zsky`, `selfhost_gpu`, `flux_motion`): runs single-provider mode.
     """
-    locked_provider, locked_model, use_headless_kaggle = await _select_locked_video_provider(
-        payload.preferred_provider,
-        active_video_provider=video_provider,
-    )
+    choice = payload.preferred_provider.strip().lower() or "auto"
+    auto_racers = _get_available_racers(settings) if choice == "auto" else []
+    use_race_mode = choice == "auto" and len(auto_racers) >= 2
+
+    if not use_race_mode:
+        locked_provider, locked_model, use_headless_kaggle = await _select_locked_video_provider(
+            payload.preferred_provider,
+            active_video_provider=video_provider,
+        )
+    else:
+        locked_provider = "race"
+        model_parts: list[str] = []
+        for r in auto_racers:
+            if r == "agnes":
+                model_parts.append(settings.agnes_video_model)
+            elif r == "zsky":
+                model_parts.append(f"zsky-{settings.zsky_mode}")
+            else:
+                model_parts.append(settings.gpu_worker_model)
+        locked_model = " + ".join(model_parts)
+        use_headless_kaggle = "selfhost_gpu" in auto_racers
 
     if locked_provider == "flux_motion":
         return await generate_video_reel(
@@ -2408,9 +2678,12 @@ async def submit_ai_video_shots(
         max_duration_seconds=FREE_PLAN_MAX_VIDEO_SECONDS,
         episode_number=payload.episode_number,
     )
-    # Match shot pacing cleanly to the locked provider's native clip length.
+    # Match shot pacing cleanly to the active provider(s).
+    # Race mode uses <= 5s shots so Agnes, ZSky (5s max), and Kaggle/Colab wan-1.3b (5s max) match 1:1!
     shot_duration_target = (
-        max(4.0, min(12.0, payload.target_shot_seconds))
+        max(4.0, min(5.0, payload.target_shot_seconds))
+        if use_race_mode
+        else max(4.0, min(12.0, payload.target_shot_seconds))
         if locked_provider == "agnes"
         else 5.0
         if locked_provider == "zsky"
@@ -2466,11 +2739,59 @@ async def submit_ai_video_shots(
     failures: list[str] = []
     auto_started_kaggle = False
     next_submit_at: str | None = None
+    agnes_next_submit_at: str | None = None
+    zsky_next_submit_at: str | None = None
     kaggle_last_triggered_at: str | None = None
     agnes_queue_started_at: str | None = None
     agnes_fallback_reason: str | None = None
 
-    if locked_provider == "agnes":
+    if use_race_mode:
+        # Prepare every shot with independent per-provider attempts; first finished wins each shot!
+        for shot in shots:
+            shot["attempts"] = {r: {"status": "pending", "external_job_id": None, "error": None} for r in auto_racers}
+        now = datetime.now(UTC)
+        temp_plan: dict[str, Any] = {
+            "aspect_ratio": payload.aspect_ratio,
+            "reference_image_urls": list(ref_urls),
+            "reference_cast_prefix": ref_prefix,
+            "racers": auto_racers,
+        }
+        agnes_prov = AgnesVideoProvider(settings)
+        zsky_prov = ZSkyVideoProvider(settings)
+        if "agnes" in auto_racers:
+            ok, err_msg = await _submit_race_attempt_for_provider(
+                shot=shots[0],
+                racer="agnes",
+                plan=temp_plan,
+                agnes_prov=agnes_prov,
+                zsky_prov=zsky_prov,
+            )
+            agnes_next_submit_at = (
+                now + timedelta(seconds=settings.agnes_min_interval_seconds if ok else 60)
+            ).isoformat()
+            if err_msg:
+                failures.append(err_msg)
+        if "zsky" in auto_racers:
+            ok, err_msg = await _submit_race_attempt_for_provider(
+                shot=shots[0],
+                racer="zsky",
+                plan=temp_plan,
+                agnes_prov=agnes_prov,
+                zsky_prov=zsky_prov,
+            )
+            zsky_next_submit_at = (
+                now + timedelta(seconds=settings.zsky_min_interval_seconds if ok else 20)
+            ).isoformat()
+            if err_msg:
+                failures.append(err_msg)
+        if "selfhost_gpu" in auto_racers:
+            if not _is_headless_worker_recent() and is_kaggle_auto_start_configured(settings):
+                ok, msg = await trigger_kaggle_kernel(settings)
+                auto_started_kaggle = ok
+                kaggle_last_triggered_at = now.isoformat()
+                if not ok:
+                    failures.append(f"Kaggle auto-start warning: {msg}")
+    elif locked_provider == "agnes":
         agnes_prov = AgnesVideoProvider(settings)
         agnes_queue_started_at = datetime.now(UTC).isoformat()
         # Submit ONLY shot #1 right away to respect Agnes free-tier ~1 req/min pacing!
@@ -2698,6 +3019,10 @@ async def submit_ai_video_shots(
         "locked_provider": locked_provider,
         "locked_model": locked_model,
         "headless_kaggle": use_headless_kaggle,
+        "race_mode": use_race_mode,
+        "racers": auto_racers if use_race_mode else [locked_provider],
+        "agnes_next_submit_at": agnes_next_submit_at,
+        "zsky_next_submit_at": zsky_next_submit_at,
         "auto_started_kaggle": auto_started_kaggle,
         "kaggle_last_triggered_at": kaggle_last_triggered_at,
         "next_submit_at": next_submit_at,
@@ -3021,6 +3346,16 @@ async def poll_ai_video_shots(
 
     locked = str(plan.get("locked_provider") or plan.get("provider") or video_provider.provider_name)
 
+    if plan.get("race_mode") or locked == "race":
+        plan, _changed, failures = await _advance_race_plan(
+            db,
+            story=story,
+            storage=storage,
+            agnes_prov=AgnesVideoProvider(settings),
+            zsky_prov=ZSkyVideoProvider(settings),
+        )
+        return _to_video_plan_response(story, plan, failures)
+
     if locked == "agnes":
         plan, _changed, failures = await _advance_agnes_plan(
             db,
@@ -3150,7 +3485,20 @@ async def resume_ai_video_shots(
             shot["error"] = None
             requeued += 1
 
-    if locked in {"agnes", "zsky"}:
+    if plan.get("race_mode") or locked == "race":
+        racers = list(plan.get("racers") or _get_available_racers(settings))
+        now_iso = datetime.now(UTC).isoformat()
+        for shot in shots:
+            if shot.get("clip_url") or shot.get("gif_url"):
+                continue
+            shot["attempts"] = {r: {"status": "pending", "external_job_id": None, "error": None} for r in racers}
+        plan["agnes_next_submit_at"] = now_iso
+        plan["zsky_next_submit_at"] = now_iso
+        if "selfhost_gpu" in racers and not _is_headless_worker_recent() and is_kaggle_auto_start_configured(settings):
+            ok, _msg = await trigger_kaggle_kernel(settings)
+            plan["auto_started_kaggle"] = ok
+            plan["kaggle_last_triggered_at"] = now_iso
+    elif locked in {"agnes", "zsky"}:
         plan["next_submit_at"] = datetime.now(UTC).isoformat()
     elif locked == "selfhost_gpu" and plan.get("headless_kaggle"):
         if not _is_headless_worker_recent() and is_kaggle_auto_start_configured(settings):
@@ -3320,40 +3668,61 @@ async def claim_next_worker_shot(db: AsyncSession) -> WorkerClaimResponse:
         )
         return WorkerClaimResponse(stitch_job=stitch_job, pending_count=0)
 
-    # 2. Otherwise claim the next pending headless-Kaggle LTX-Video clip shot.
+    # 2. Otherwise claim the next pending Kaggle/Colab (`selfhost_gpu` — ONE shared pool) clip shot.
     claimed_job: WorkerClaimedJob | None = None
     for story in stories:
         plan = dict(story.video_reel_plan or {})
         locked = str(plan.get("locked_provider") or plan.get("provider") or "")
-        if locked != "selfhost_gpu" or not plan.get("headless_kaggle"):
+        is_race_with_gpu = bool(plan.get("race_mode")) and "selfhost_gpu" in (plan.get("racers") or [])
+        is_locked_gpu = locked == "selfhost_gpu" and bool(plan.get("headless_kaggle"))
+        if not (is_race_with_gpu or is_locked_gpu):
             continue
         shots = [dict(s) for s in (plan.get("shots") or [])]
         for shot in shots:
-            if (shot.get("status") or "pending") == "pending" and not shot.get("clip_url"):
-                pending_total += 1
-                if claimed_job is None:
-                    width, height = _clip_dims(str(plan.get("aspect_ratio") or "16:9"))
-                    motion_hint = (shot.get("pose_edits") or [""])[0]
-                    full_prompt = (
-                        f"{shot.get('base_prompt', '')} Smooth natural cinematic video motion. {motion_hint}".strip()[:650]
-                    )
+            if shot.get("clip_url") or shot.get("gif_url"):
+                continue
+            if is_race_with_gpu:
+                attempts = dict(shot.get("attempts") or {})
+                gpu_att = dict(attempts.get("selfhost_gpu") or {"status": "pending"})
+                if gpu_att.get("status") != "pending":
+                    continue
+            elif (shot.get("status") or "pending") != "pending":
+                continue
+
+            pending_total += 1
+            if claimed_job is None:
+                width, height = _clip_dims(str(plan.get("aspect_ratio") or "16:9"))
+                motion_hint = (shot.get("pose_edits") or [""])[0]
+                full_prompt = (
+                    f"{shot.get('base_prompt', '')} Smooth natural cinematic video motion. {motion_hint}".strip()[:650]
+                )
+                now_iso = datetime.now(UTC).isoformat()
+                if is_race_with_gpu:
+                    attempts = dict(shot.get("attempts") or {})
+                    gpu_att = dict(attempts.get("selfhost_gpu") or {})
+                    gpu_att.update({"status": "running", "claimed_at": now_iso, "error": None})
+                    attempts["selfhost_gpu"] = gpu_att
+                    shot["attempts"] = attempts
+                    if shot.get("status") == "pending":
+                        shot["status"] = "running"
+                else:
                     shot["status"] = "running"
                     shot["error"] = None
-                    shot["claimed_at"] = datetime.now(UTC).isoformat()
-                    story.video_reel_plan = {**plan, "shots": shots}
-                    await db.flush()
-                    job_model = str(plan.get("locked_model") or settings.gpu_worker_model)
-                    claimed_job = WorkerClaimedJob(
-                        story_id=story.id,
-                        shot_number=int(shot["shot_number"]),
-                        prompt=full_prompt,
-                        width=width,
-                        height=height,
-                        duration_seconds=min(4.5, max(2.5, float(shot.get("duration_sec") or 4.0))),
-                        fps=16 if "wan" in job_model.lower() else 24,
-                        keyframe_url=shot.get("keyframe_url"),
-                        model=job_model,
-                    )
+                    shot["claimed_at"] = now_iso
+                story.video_reel_plan = {**plan, "shots": shots}
+                await db.flush()
+                job_model = settings.gpu_worker_model if is_race_with_gpu else str(plan.get("locked_model") or settings.gpu_worker_model)
+                claimed_job = WorkerClaimedJob(
+                    story_id=story.id,
+                    shot_number=int(shot["shot_number"]),
+                    prompt=full_prompt,
+                    width=width,
+                    height=height,
+                    duration_seconds=min(5.0, max(3.0, float(shot.get("duration_sec") or 4.5))),
+                    fps=16 if "wan" in job_model.lower() else 24,
+                    keyframe_url=shot.get("keyframe_url"),
+                    model=job_model,
+                )
     return WorkerClaimResponse(job=claimed_job, pending_count=max(0, pending_total - (1 if claimed_job else 0)))
 
 
@@ -3443,6 +3812,15 @@ async def complete_worker_shot(
     if target is None:
         raise DomainValidationError(f"Shot {shot_number} not found.")
 
+    # Race-safe guard: if Agnes or ZSky already WON this shot while Kaggle/Colab rendered, discard cleanly!
+    if target.get("clip_url") and (plan.get("race_mode") or target.get("winner_provider")):
+        return {
+            "status": "cancelled_already_won",
+            "story_id": str(story.id),
+            "shot_number": shot_number,
+            "winner": target.get("winner_provider") or target.get("provider"),
+        }
+
     clip_url = _with_cache_bust(
         await storage.upload_bytes(
             path=f"stories/{story.id}/clips/shot-{shot_number:02d}.mp4",
@@ -3450,9 +3828,17 @@ async def complete_worker_shot(
             content_type="video/mp4",
         )
     )
-    target["clip_url"] = clip_url
-    target["status"] = "completed"
-    target["error"] = None
+    if plan.get("race_mode"):
+        _win_race_shot(
+            target,
+            winner="selfhost_gpu",
+            model=settings.gpu_worker_model,
+            clip_url=clip_url,
+        )
+    else:
+        target["clip_url"] = clip_url
+        target["status"] = "completed"
+        target["error"] = None
     new_plan = {**plan, "shots": shots}
     story.video_reel_plan = new_plan
     await db.flush()
@@ -3489,6 +3875,23 @@ async def fail_worker_shot(
     target = next((s for s in shots if int(s.get("shot_number") or 0) == shot_number), None)
     if target is None:
         raise DomainValidationError(f"Shot {shot_number} not found.")
+
+    if target.get("clip_url"):
+        return {"status": "ignored_already_won", "winner": target.get("winner_provider") or target.get("provider")}
+
+    if plan.get("race_mode"):
+        attempts = dict(target.get("attempts") or {})
+        gpu_att = dict(attempts.get("selfhost_gpu") or {})
+        retries = int(gpu_att.get("retry_count") or 0)
+        if retries < _MAX_CLIP_RETRIES:
+            gpu_att.update({"status": "pending", "retry_count": retries + 1, "error": error_message[:250]})
+        else:
+            gpu_att.update({"status": "failed", "error": error_message[:400]})
+        attempts["selfhost_gpu"] = gpu_att
+        target["attempts"] = attempts
+        story.video_reel_plan = {**plan, "shots": shots}
+        await db.flush()
+        return {"status": gpu_att["status"], "retry_count": gpu_att.get("retry_count", 0), "error": gpu_att.get("error")}
 
     retries = int(target.get("retry_count") or 0)
     if retries < _MAX_CLIP_RETRIES:
@@ -3532,7 +3935,14 @@ async def advance_all_active_video_plans(
         )
         if not has_unfinished:
             continue
-        if locked == "agnes" and settings.agnes_api_key.strip():
+        if plan.get("race_mode") or locked == "race":
+            _, changed, errs = await _advance_race_plan(
+                db, story=story, storage=storage, agnes_prov=agnes_prov, zsky_prov=zsky_prov
+            )
+            if changed:
+                advanced += 1
+            errors.extend(f"{story.id}: {e}" for e in errs)
+        elif locked == "agnes" and settings.agnes_api_key.strip():
             _, changed, errs = await _advance_agnes_plan(
                 db, story=story, storage=storage, agnes_prov=agnes_prov
             )

@@ -484,6 +484,102 @@ class TestVideoProviders(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("footsteps", combined)
         self.assertNotIn("quietly", combined)
 
+    async def test_first_wins_race_cancels_losers_and_ignores_late_gpu_upload(self) -> None:
+        import uuid
+        from storyverse.integrations.video.base import VideoJobStatus
+        from storyverse.modules.media import service as media_service
+        from storyverse.modules.stories.models import Genre, Story, StoryFormat
+
+        story = Story(
+            title="Race Test",
+            genre=Genre.FANTASY,
+            format=StoryFormat.SINGLE,
+            episode_count=1,
+            target_duration_seconds=10,
+            video_reel_plan={
+                "race_mode": True,
+                "racers": ["agnes", "zsky", "selfhost_gpu"],
+                "locked_provider": "race",
+                "locked_model": "agnes-video-2.5-flash + zsky-fast + wan-1.3b",
+                "aspect_ratio": "16:9",
+                "shots": [
+                    {
+                        "shot_number": 1,
+                        "status": "queued",
+                        "duration_sec": 5.0,
+                        "base_prompt": "Hero leaps over a gap",
+                        "clip_url": None,
+                        "attempts": {
+                            "agnes": {"status": "queued", "external_job_id": "ag_1"},
+                            "zsky": {"status": "running", "external_job_id": "zs_1"},
+                            "selfhost_gpu": {"status": "running"},
+                        },
+                    },
+                    {
+                        "shot_number": 2,
+                        "status": "pending",
+                        "duration_sec": 5.0,
+                        "base_prompt": "Hero lands safely",
+                        "clip_url": None,
+                        "attempts": {
+                            "agnes": {"status": "pending"},
+                            "zsky": {"status": "pending"},
+                            "selfhost_gpu": {"status": "pending"},
+                        },
+                    },
+                ],
+            },
+        )
+        story.id = uuid.uuid4()
+        db = AsyncMock()
+        storage = AsyncMock()
+        storage.upload_bytes = AsyncMock(return_value="https://cdn.example/shot-01.mp4")
+
+        agnes_prov = MagicMock()
+        agnes_prov.model_name = "agnes-video-2.5-flash"
+        agnes_prov.get_status = AsyncMock(return_value=VideoJobStatus(external_job_id="ag_1", status="queued"))
+
+        zsky_prov = MagicMock()
+        zsky_prov.model_name = "zsky-fast"
+        zsky_prov.get_status = AsyncMock(
+            return_value=VideoJobStatus(
+                external_job_id="zs_1",
+                status="completed",
+                output_url="https://cdn.zsky.ai/zs_1.mp4",
+            )
+        )
+        zsky_prov.download_clip = AsyncMock(return_value=b"\x00\x00\x00\x18ftypzsky")
+
+        with patch.object(media_service, "_maybe_auto_render_mp4", new=AsyncMock()):
+            plan, changed, _errs = await media_service._advance_race_plan(
+                db,
+                story=story,
+                storage=storage,
+                agnes_prov=agnes_prov,
+                zsky_prov=zsky_prov,
+            )
+
+        self.assertTrue(changed)
+        shot1 = plan["shots"][0]
+        self.assertEqual(shot1["winner_provider"], "zsky")
+        self.assertEqual(shot1["attempts"]["zsky"]["status"], "completed")
+        self.assertEqual(shot1["attempts"]["agnes"]["status"], "cancelled")
+        self.assertEqual(shot1["attempts"]["selfhost_gpu"]["status"], "cancelled")
+
+        # Late Kaggle/Colab upload for shot #1 is ignored cleanly without overwriting ZSky's clip!
+        mock_res = MagicMock()
+        mock_res.scalar_one_or_none.return_value = story
+        db.execute = AsyncMock(return_value=mock_res)
+        late = await media_service.complete_worker_shot(
+            db,
+            storage=storage,
+            story_id=story.id,
+            shot_number=1,
+            mp4_bytes=b"\x00\x00\x00\x18ftypwan",
+        )
+        self.assertEqual(late["status"], "cancelled_already_won")
+        self.assertEqual(late["winner"], "zsky")
+
     async def test_agnes_image_provider_and_auto_factory(self) -> None:
         from storyverse.integrations.image import AgnesImageProvider, get_image_provider
 

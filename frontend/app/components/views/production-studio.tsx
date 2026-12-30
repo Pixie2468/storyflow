@@ -256,8 +256,9 @@ function ProductionStudioInner({
       );
     if (!hasPending) return;
     const locked = videoReelPlan.locked_provider || videoReelPlan.provider;
+    const isRace = !isStitching && locked === "race";
     const isCloudQueue = !isStitching && (locked === "agnes" || locked === "zsky");
-    const intervalMs = isCloudQueue ? 25_000 : 8_000;
+    const intervalMs = isRace ? 12_000 : isCloudQueue ? 25_000 : 8_000;
     const id = window.setInterval(async () => {
       try {
         const updated = await pollAiVideoShotsApi(activeProject.backendId!);
@@ -292,8 +293,7 @@ function ProductionStudioInner({
     setSubmittingGpu(true);
     try {
       const effectiveShotSec =
-        preferredProvider === "agnes" ||
-        (preferredProvider === "auto" && gpuStatus?.agnes_configured)
+        preferredProvider === "agnes"
           ? Math.max(8, Math.min(12, vidShotSeconds >= 8 ? vidShotSeconds : 10))
           : Math.min(5, vidShotSeconds);
       const res = await submitAiVideoShotsApi(activeProject.backendId, {
@@ -1660,7 +1660,7 @@ function ProductionStudioInner({
                             {gpuStatus?.agnes_configured &&
                             preferredProvider !== "zsky" &&
                             preferredProvider !== "selfhost_gpu"
-                              ? `Agnes 2.5 Flash (≤10m) → ${gpuStatus?.zsky_configured ? "ZSky" : "Kaggle Wan 1.3B"}`
+                              ? `Race: Agnes${gpuStatus?.zsky_configured ? " + ZSky" : ""}${gpuStatus?.kaggle_configured || gpuStatus?.kaggle_headless_online ? " + Wan 1.3B" : ""}`
                               : gpuStatus?.zsky_configured && preferredProvider !== "selfhost_gpu"
                                 ? `ZSky AI · Ready (5s 720p + audio)`
                                 : gpuStatus?.kaggle_headless_online
@@ -1706,7 +1706,7 @@ function ProductionStudioInner({
                             }
                             className="sv-input px-2.5 py-1 text-[11px] bg-sv-surface"
                           >
-                            <option value="auto">Auto (Agnes 10m → ZSky → Kaggle Wan 1.3B)</option>
+                            <option value="auto">Auto race (Agnes + ZSky + Kaggle/Colab Wan 1.3B)</option>
                             <option value="agnes">Agnes AI (720p · 12s · async)</option>
                             <option value="zsky">ZSky AI (720p · 5s · synced audio)</option>
                             <option value="selfhost_gpu">Kaggle / Colab Wan 1.3B</option>
@@ -1738,13 +1738,15 @@ function ProductionStudioInner({
                         <p className="text-[12.5px] text-sv-text-secondary">
                           <strong>Story-Locked Free Video (2–5 min max):</strong> Locks{" "}
                           <strong>ONE model</strong> for all ~{estShots} clips so art style never changes mid-story.{" "}
-                          {isAgnesActive
-                            ? "Tries Agnes first — if wait > 10 min before clip #1, switches the whole story to ZSky AI, then Kaggle Wan 1.3B."
-                            : preferredProvider === "zsky"
-                              ? "ZSky AI generates 5s 720p clips with synced audio (falls back to Kaggle Wan 1.3B if clip #1 fails)."
-                              : isLocalDevEnv
-                                ? "Kaggle Wan 1.3B auto-starts headlessly (or uses local ngrok)."
-                                : "Runs completely in the background and auto-stitches your .MP4 when finished."}
+                          {preferredProvider === "auto"
+                            ? "Races Agnes, ZSky, and Kaggle/Colab Wan 1.3B on each shot — first finished wins and cancels the rest (Kaggle & Colab share one queue)."
+                            : isAgnesActive
+                              ? "Agnes only — free queue can wait longer."
+                              : preferredProvider === "zsky"
+                                ? "ZSky AI generates 5s 720p clips with synced audio."
+                                : isLocalDevEnv
+                                  ? "Kaggle/Colab Wan 1.3B shares one queue across notebooks."
+                                  : "Runs completely in the background and auto-stitches your .MP4 when finished."}
                         </p>
                         <div className="flex flex-wrap items-center gap-2 shrink-0">
                           <button
