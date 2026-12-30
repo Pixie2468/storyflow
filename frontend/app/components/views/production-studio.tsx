@@ -200,7 +200,7 @@ function ProductionStudioInner({
     activeProject.videoReelPlan?.aspect_ratio ?? "9:16",
   );
   const [vidStyle, setVidStyle] = useState<VideoReelVisualStyle>(
-    activeProject.videoReelPlan?.visual_style ?? "2d_anime",
+    activeProject.videoReelPlan?.visual_style ?? "comic_explainer",
   );
   const [vidShotSeconds, setVidShotSeconds] = useState<number>(
     activeProject.videoReelPlan?.target_shot_seconds ?? 4.5,
@@ -1575,8 +1575,9 @@ function ProductionStudioInner({
                       }
                       className="sv-input px-3 py-2 text-xs"
                     >
+                      <option value="comic_explainer">2D Comic Explainer (Clean Stick-Figure · No Anime)</option>
+                      <option value="2d_cartoon">2D Cartoon Series (Flat Clean)</option>
                       <option value="2d_anime">2D Anime Film</option>
-                      <option value="2d_cartoon">2D Cartoon Series</option>
                       <option value="3d_animation">3D Animated Film</option>
                       <option value="real_person">Live-Action Movie</option>
                     </select>

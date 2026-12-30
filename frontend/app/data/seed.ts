@@ -61,8 +61,9 @@ export interface ComicReelPlan {
 }
 
 export type VideoReelVisualStyle =
-  | "2d_anime"
+  | "comic_explainer"
   | "2d_cartoon"
+  | "2d_anime"
   | "3d_animation"
   | "real_person";
 

@@ -20,7 +20,9 @@ class VideoClipRequest:
     fps: int = 24
     aspect_ratio: str = "16:9"
     negative_prompt: str = (
-        "worst quality, blurry, jittery, distorted, static image, watermark, text, subtitles, logo"
+        "anime, manga, big shiny eyes, 3d render, cgi, photorealistic, realistic skin, glossy shading, "
+        "cluttered background, worst quality, blurry, jittery, distorted, static image, watermark, "
+        "text, letters, subtitles, speech bubbles, logo"
     )
     image_bytes: bytes | None = None  # Optional reference frame for Image-to-Video (I2V)
     reference_image_urls: tuple[str, ...] = ()  # Up to 5 character/style ref URLs (Agnes)

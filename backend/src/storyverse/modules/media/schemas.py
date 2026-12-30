@@ -230,7 +230,7 @@ class VideoReelShotResponse(BaseModel):
 class VideoReelPlanResponse(BaseModel):
     story_id: uuid.UUID
     aspect_ratio: Literal["9:16", "16:9", "1:1"] = "9:16"
-    visual_style: Literal["2d_anime", "2d_cartoon", "3d_animation", "real_person"] = "2d_anime"
+    visual_style: Literal["comic_explainer", "2d_anime", "2d_cartoon", "3d_animation", "real_person"] = "comic_explainer"
     poses_per_shot: int = 2
     target_shot_seconds: float = 4.5
     episode_number: int | None = None
@@ -254,7 +254,7 @@ class VideoReelPlanResponse(BaseModel):
 
 class VideoReelGenerateRequest(BaseModel):
     aspect_ratio: Literal["9:16", "16:9", "1:1"] = "9:16"
-    visual_style: Literal["2d_anime", "2d_cartoon", "3d_animation", "real_person"] = "2d_anime"
+    visual_style: Literal["comic_explainer", "2d_anime", "2d_cartoon", "3d_animation", "real_person"] = "comic_explainer"
     target_shot_seconds: float = Field(default=4.5, ge=2.5, le=12.0)
     max_shots: int = Field(default=60, ge=2, le=60)
     poses_per_shot: int = Field(default=2, ge=2, le=3)
@@ -303,7 +303,7 @@ class GPUWorkerStatusResponse(BaseModel):
 
 class AIVideoSubmitRequest(BaseModel):
     aspect_ratio: Literal["9:16", "16:9", "1:1"] = "9:16"
-    visual_style: Literal["2d_anime", "2d_cartoon", "3d_animation", "real_person"] = "2d_cartoon"
+    visual_style: Literal["comic_explainer", "2d_anime", "2d_cartoon", "3d_animation", "real_person"] = "comic_explainer"
     target_shot_seconds: float = Field(default=4.0, ge=3.0, le=12.0)
     max_shots: int = Field(default=60, ge=1, le=60)
     episode_number: int | None = Field(default=None, ge=1)
@@ -316,7 +316,9 @@ class WorkerClaimedJob(BaseModel):
     shot_number: int
     prompt: str
     negative_prompt: str = (
-        "worst quality, inconsistent motion, blurry, jittery, distorted, static image, watermark, text, subtitles, logo"
+        "anime, manga, big shiny eyes, 3d render, cgi, photorealistic, realistic skin, glossy shading, "
+        "cluttered background, worst quality, blurry, jittery, distorted, deformed, text, letters, "
+        "subtitles, speech bubbles, watermark, logo"
     )
     width: int = 384
     height: int = 672

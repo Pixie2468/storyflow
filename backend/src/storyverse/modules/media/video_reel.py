@@ -20,7 +20,13 @@ from storyverse.modules.stories.models import Story
 
 logger = logging.getLogger(__name__)
 
-VideoVisualStyle = Literal["2d_anime", "2d_cartoon", "3d_animation", "real_person"]
+VideoVisualStyle = Literal[
+    "comic_explainer",
+    "2d_cartoon",
+    "2d_anime",
+    "3d_animation",
+    "real_person",
+]
 VideoAspectRatio = Literal["9:16", "16:9", "1:1"]
 
 _GEN_DIMS: dict[str, tuple[int, int]] = {
@@ -36,8 +42,21 @@ _RENDER_DIMS: dict[str, tuple[int, int]] = {
 }
 
 _STYLE_DESC: dict[str, str] = {
+    "comic_explainer": (
+        "flat 2D minimalist vector explainer cartoon animation on a clean pure-white background, "
+        "simple charming round pale-cream heads, tiny black dot eyes, simple curved eyebrows and mouths, "
+        "thin black stick-figure arms and legs, flat solid-color clothing (vest, coat, turban, kurta) "
+        "with uniform crisp dark ink outlines, soft muted pastel background props (terracotta, sage green, "
+        "warm beige, light grey sketchy details) with plenty of clean white space, playful comic motion "
+        "(little dust puffs, subtle sparkle stars, simple swooshes), NOT anime, NOT manga, NOT 3D, "
+        "NOT photorealistic, NO big shiny eyes, NO glossy shading, NO text, NO letters, NO speech bubbles, NO watermarks"
+    ),
+    "2d_cartoon": (
+        "clean flat 2D western cartoon explainer animation, crisp uniform dark ink outlines, "
+        "simple rounded expressive faces with dot eyes, flat solid-color outfits, soft muted pastel "
+        "uncluttered background, NOT anime, NOT manga, NOT 3D, NO text, NO subtitles, NO speech bubbles, NO watermarks"
+    ),
     "2d_anime": "clean stylized 2D animation film frame, clear line art, smooth cel-shaded colors, uncluttered atmospheric background, NO text, NO subtitles, NO comic borders, NO speech bubbles, NO watermarks",
-    "2d_cartoon": "clean modern 2D animated series still, crisp uniform outlines, flat cel shading, bold solid outfit colors, uncluttered background, NO text, NO subtitles, NO comic borders, NO speech bubbles, NO watermarks",
     "3d_animation": "clean stylized 3D animated short frame, smooth simplified surfaces, soft even lighting, solid readable outfit colors, uncluttered background, NO text, NO subtitles, NO comic borders, NO speech bubbles, NO watermarks",
     "real_person": "clean natural live-action TV frame, soft even daylight, uncluttered background, clear framing, authentic colors, NO text, NO subtitles, NO borders, NO watermarks",
 }
@@ -285,7 +304,7 @@ async def plan_shot_motion_prompts(
     episodes: list[Episode] | None = None,
 ) -> list[dict[str, Any]]:
     """Populate `base_prompt` + consistent-character motion prompts synced with scene visuals."""
-    style_desc = _STYLE_DESC.get(visual_style, _STYLE_DESC["2d_anime"])
+    style_desc = _STYLE_DESC.get(visual_style, _STYLE_DESC["comic_explainer"])
     char_hint = ", ".join(
         f"{c.name} ({(c.description or '').strip()[:110]})" if c.description else c.name
         for c in characters[:4]
