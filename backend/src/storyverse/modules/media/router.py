@@ -54,6 +54,7 @@ from storyverse.modules.media.schemas import (
     WorkerClaimResponse,
     WorkerFailRequest,
     WorkerHeartbeatRequest,
+    WorkerStitchCompleteUrlRequest,
 )
 from storyverse.modules.stories import service as stories_service
 
@@ -622,21 +623,24 @@ async def worker_heartbeat_endpoint(
 @router.post("/media/worker/claim", response_model=WorkerClaimResponse)
 async def worker_claim_job_endpoint(
     db: Annotated[AsyncSession, Depends(get_db)],
+    storage: Annotated[MediaStorage, Depends(get_media_storage)],
     _: Annotated[None, Depends(_verify_worker_secret)],
 ) -> WorkerClaimResponse:
     """Atomically claim the next pending headless-Kaggle shot across all stories."""
-    return await service.claim_next_worker_shot(db)
+    return await service.claim_next_worker_shot(db, storage=storage)
 
 
 @router.post("/media/worker/stitch/claim", response_model=WorkerClaimResponse)
 async def worker_claim_stitch_only_endpoint(
     db: Annotated[AsyncSession, Depends(get_db)],
+    storage: Annotated[MediaStorage, Depends(get_media_storage)],
     _: Annotated[None, Depends(_verify_worker_secret)],
     story_id: uuid.UUID | None = None,
 ) -> WorkerClaimResponse:
     """Claim ONLY a pending CPU ffmpeg stitch job (used by GitHub Actions offloader)."""
     return await service.claim_next_worker_shot(
         db,
+        storage=storage,
         stitch_only=True,
         target_story_id=story_id,
     )
@@ -694,6 +698,21 @@ async def worker_complete_stitch_endpoint(
         storage=storage,
         story_id=story_id,
         mp4_bytes=mp4_bytes,
+    )
+
+
+@router.post("/media/worker/stitch/{story_id}/complete-url")
+async def worker_complete_stitch_url_endpoint(
+    story_id: uuid.UUID,
+    payload: WorkerStitchCompleteUrlRequest,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    _: Annotated[None, Depends(_verify_worker_secret)],
+) -> dict:
+    """Finalize a stitch job after direct upload to Supabase Storage (bypasses Vercel 4.5MB limit)."""
+    return await service.complete_worker_stitch_from_url(
+        db,
+        story_id=story_id,
+        video_url=payload.video_url,
     )
 
 

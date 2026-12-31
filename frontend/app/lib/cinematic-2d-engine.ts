@@ -3200,59 +3200,36 @@ function drawLiveLipSyncBadge(
   scale: number,
 ) {
   ctx.save();
-  const r = 24 * scale;
-  const label = member.name.toUpperCase().slice(0, 14);
-  ctx.font = `800 ${Math.round(11.5 * scale)}px monospace`;
-  const pillW = Math.max(122 * scale, ctx.measureText(label).width + 92 * scale);
-  const pillH = r * 2 + 6 * scale;
+  const label = member.name.toUpperCase().slice(0, 18);
+  const fontPx = Math.round(13 * scale);
+  ctx.font = `800 ${fontPx}px monospace`;
+  const textW = ctx.measureText(label).width;
+  const pillW = Math.round(textW + 58 * scale);
+  const pillH = Math.round(30 * scale);
 
-  ctx.fillStyle = "rgba(255, 253, 248, 0.94)";
+  ctx.fillStyle = "rgba(17, 17, 16, 0.88)";
   roundRect(ctx, x, y, pillW, pillH, 999);
   ctx.fill();
-  ctx.strokeStyle = "#1e222a";
-  ctx.lineWidth = 2.6 * scale;
-  ctx.stroke();
 
-  // Mini animated round-head speaking face with real lipOpen energy
-  const cx = x + r + 3 * scale;
-  const cy = y + pillH / 2;
-  ctx.fillStyle = member.outfit_color;
+  // Accent dot
+  ctx.fillStyle = isSpeaking ? "#e14817" : "#6b7280";
   ctx.beginPath();
-  ctx.arc(cx, cy, r - 2 * scale, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.fillStyle = member.skin_tone || "#f3dec6";
-  ctx.beginPath();
-  ctx.arc(cx, cy + 1 * scale, r * 0.72, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.strokeStyle = "#1e222a";
-  ctx.lineWidth = 2 * scale;
-  ctx.stroke();
-
-  // Dot eyes
-  ctx.fillStyle = "#1e222a";
-  ctx.beginPath();
-  ctx.arc(cx - 4.5 * scale, cy - 2 * scale, 1.8 * scale, 0, Math.PI * 2);
-  ctx.arc(cx + 4.5 * scale, cy - 2 * scale, 1.8 * scale, 0, Math.PI * 2);
+  ctx.arc(x + 14 * scale, y + pillH / 2, 4 * scale, 0, Math.PI * 2);
   ctx.fill();
 
-  // Lip-synced mouth driven directly by audio amplitude / word timings
-  const openH = isSpeaking ? Math.max(2, Math.min(8.5, lipOpen * 9)) * scale : 1.5 * scale;
-  ctx.fillStyle = isSpeaking && openH > 2.5 * scale ? "#6e1e1e" : "#1e222a";
-  ctx.beginPath();
-  ctx.ellipse(cx, cy + 6 * scale, 4.8 * scale, openH * 0.55, 0, 0, Math.PI * 2);
-  ctx.fill();
-
-  // Speaker name + 4-bar waveform
-  ctx.fillStyle = "#1e222a";
+  // Crisp speaker name
+  ctx.fillStyle = "#ffffff";
   ctx.textAlign = "left";
   ctx.textBaseline = "middle";
-  ctx.fillText(label, x + pillH + 2 * scale, cy - 6 * scale);
+  ctx.fillText(label, x + 24 * scale, y + pillH / 2 + 0.5);
 
+  // Live audio-driven 4-bar waveform
+  const barsX = x + 30 * scale + textW;
   for (let i = 0; i < 4; i++) {
-    const hFactor = isSpeaking ? Math.max(0.25, Math.min(1, lipOpen * (0.7 + ((i * 37) % 10) / 14))) : 0.18;
-    const bh = (4 + hFactor * 11) * scale;
-    ctx.fillStyle = isSpeaking ? "#e14817" : "#9ca3af";
-    roundRect(ctx, x + pillH + 2 * scale + i * 7 * scale, cy + 9 * scale - bh / 2, 4 * scale, bh, 2);
+    const hFactor = isSpeaking ? Math.max(0.28, Math.min(1, lipOpen * (0.72 + ((i * 37) % 10) / 14))) : 0.16;
+    const bh = (3 + hFactor * 12) * scale;
+    ctx.fillStyle = isSpeaking ? "#f7cf6a" : "rgba(255,255,255,0.35)";
+    roundRect(ctx, barsX + i * 5.5 * scale, y + pillH / 2 - bh / 2, 3.2 * scale, bh, 2);
     ctx.fill();
   }
   ctx.restore();
@@ -3305,8 +3282,8 @@ export function renderDirectorFrame(
 
     const pad = Math.round(Math.min(w, h) * 0.032);
     const hasBanner = Boolean(shot.banner_text?.trim());
-    const topReserve = hasBanner ? Math.round(h * (isPortrait ? 0.13 : 0.145)) : pad;
-    const subReserve = options?.showSubtitles !== false && shot.dialogue?.trim() ? Math.round(h * (isPortrait ? 0.14 : 0.165)) : pad;
+    const topReserve = hasBanner ? Math.round(h * (isPortrait ? 0.125 : 0.145)) : pad;
+    const subReserve = options?.showSubtitles !== false && shot.dialogue?.trim() ? Math.round(h * (isPortrait ? 0.175 : 0.195)) : pad;
     const panelX = pad;
     const panelY = topReserve;
     const panelW = w - pad * 2;
@@ -3399,15 +3376,19 @@ export function renderDirectorFrame(
       );
     }
 
-    // Speech bubble reaction overlay
-    if (shot.speech_bubble?.trim()) {
+    // Short punchy reaction bubble only (never repeat long dialogue already in subtitles!)
+    const rawBubble = shot.speech_bubble?.trim() ?? "";
+    const isDuplicateOfDialogue =
+      rawBubble.length > 0 &&
+      shot.dialogue?.toLowerCase().includes(rawBubble.toLowerCase().replace(/[!?.]+$/g, ""));
+    if (rawBubble && rawBubble.length <= 28 && !isDuplicateOfDialogue) {
       drawComicSpeechBubble(
         ctx,
-        shot.speech_bubble,
+        rawBubble,
         panelX + Math.round(panelW * 0.04),
-        panelY + Math.round(panelH * 0.06),
-        Math.min(340, panelW * 0.44),
-        isPortrait ? 20 : 21,
+        panelY + Math.round(panelH * 0.055),
+        Math.min(280, panelW * 0.38),
+        isPortrait ? 18 : 20,
       );
     }
 
@@ -3436,29 +3417,30 @@ export function renderDirectorFrame(
       );
     }
 
-    // Live lip-sync speaker chip driven by real Web Audio RMS & word timings
+    // Crisp speaker name & live voice waveform pill (never obscures art!)
     if (shot.speaker_role !== "narrator" && options?.showSubtitles !== false) {
-      const badgeScale = Math.min(1.08, Math.max(0.75, Math.min(w, h) / 720));
+      const badgeScale = Math.min(1.06, Math.max(0.78, Math.min(w, h) / 720));
       drawLiveLipSyncBadge(
         ctx,
         activeSpeakerMember,
         panelX + 14,
-        panelY + panelH - Math.round(62 * badgeScale),
+        panelY + panelH - Math.round(44 * badgeScale),
         lipLevel,
         lipLevel > 0.05,
         badgeScale,
       );
     }
 
-    // Crisp editorial comic captions along bottom paper margin
+    // Crisp editorial comic captions along bottom paper margin (NEVER silently truncate!)
     if (options?.showSubtitles !== false && shot.dialogue?.trim()) {
-      const fontSz = isPortrait ? 24 : 26;
       const maxW = w - pad * 3;
       const activeWords = shot.word_timings;
-      ctx.font = `800 ${fontSz}px Inter, system-ui, sans-serif`;
-      const lh = fontSz * 1.24;
+      const subAreaH = h - (panelY + panelH);
+      let fontSz = isPortrait ? 22 : 24;
+      ctx.font = `700 ${fontSz}px Inter, system-ui, sans-serif`;
 
       if (activeWords && activeWords.length > 0 && timedWord.activeIndex >= 0) {
+        const lh = fontSz * 1.24;
         const wrappedTokens: Array<Array<{ word: string; idx: number }>> = [];
         let curLine: Array<{ word: string; idx: number }> = [];
         let curWidth = 0;
@@ -3481,7 +3463,7 @@ export function renderDirectorFrame(
         );
         const winStart = Math.max(0, Math.min(wrappedTokens.length - 2, activeLineIdx));
         const visibleLines = wrappedTokens.slice(winStart, winStart + 2);
-        const startY = panelY + panelH + Math.max(26, (h - (panelY + panelH) - visibleLines.length * lh) / 2 + fontSz * 0.72);
+        const startY = panelY + panelH + Math.max(24, (subAreaH - visibleLines.length * lh) / 2 + fontSz * 0.72);
         ctx.textAlign = "left";
         ctx.textBaseline = "alphabetic";
         visibleLines.forEach((lineTokens, li) => {
@@ -3503,11 +3485,18 @@ export function renderDirectorFrame(
           });
         });
       } else {
-        const lines = wrapText(ctx, shot.dialogue, maxW).slice(0, 2);
+        // Fit full sentence cleanly across up to 3 lines, auto-shrinking font if needed.
+        let lines = wrapText(ctx, shot.dialogue, maxW);
+        while (lines.length > 3 && fontSz > 16) {
+          fontSz -= 2;
+          ctx.font = `700 ${fontSz}px Inter, system-ui, sans-serif`;
+          lines = wrapText(ctx, shot.dialogue, maxW);
+        }
+        const lh = fontSz * 1.24;
         ctx.textAlign = "center";
         ctx.textBaseline = "middle";
         ctx.fillStyle = "#1e222a";
-        const centerY = panelY + panelH + (h - (panelY + panelH)) / 2;
+        const centerY = panelY + panelH + subAreaH / 2;
         lines.forEach((line, i) => {
           ctx.fillText(line, w / 2, centerY + (i - (lines.length - 1) / 2) * lh);
         });

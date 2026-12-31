@@ -49,6 +49,22 @@ def _download_bytes(url: str, dest: Path) -> None:
         dest.write_bytes(resp.read())
 
 
+def _upload_binary_put(url: str, *, file_path: Path, content_type: str = "video/mp4") -> None:
+    file_bytes = file_path.read_bytes()
+    req = urllib.request.Request(
+        url,
+        data=file_bytes,
+        method="PUT",
+        headers={
+            "Content-Type": content_type,
+            "Content-Length": str(len(file_bytes)),
+            "x-upsert": "true",
+        },
+    )
+    with urllib.request.urlopen(req, timeout=300) as resp:
+        resp.read()
+
+
 def _upload_multipart_mp4(url: str, *, token: str, file_path: Path) -> dict[str, Any]:
     boundary = "----StoryFlowStitchBoundary7f9a3e"
     file_bytes = file_path.read_bytes()
@@ -165,7 +181,7 @@ def _stitch_job_to_mp4(job: dict[str, Any], workdir: Path) -> Path:
     _run_ffmpeg([
         "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
         "-f", "concat", "-safe", "0", "-i", str(concat_list),
-        "-c:v", "libx264", "-preset", "veryfast", "-crf", "22", "-pix_fmt", "yuv420p",
+        "-c:v", "libx264", "-preset", "veryfast", "-crf", "25", "-pix_fmt", "yuv420p",
         "-c:a", "aac", "-b:a", "128k",
         str(stitched),
     ])
@@ -182,7 +198,7 @@ def _stitch_job_to_mp4(job: dict[str, Any], workdir: Path) -> Path:
             "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
             "-i", str(current),
             "-vf", f"ass={escaped_ass}",
-            "-c:v", "libx264", "-preset", "veryfast", "-crf", "22", "-pix_fmt", "yuv420p",
+            "-c:v", "libx264", "-preset", "veryfast", "-crf", "25", "-pix_fmt", "yuv420p",
             "-c:a", "copy",
             str(subtitled),
         ])
@@ -244,8 +260,23 @@ def main() -> int:
         try:
             with tempfile.TemporaryDirectory(prefix="sf-stitch-") as tmp:
                 final_mp4 = _stitch_job_to_mp4(job, Path(tmp))
-                upload_url = f"{api_base}/media/worker/stitch/{urllib.parse.quote(story_id)}/complete"
-                done = _upload_multipart_mp4(upload_url, token=token, file_path=final_mp4)
+                size_mb = final_mp4.stat().st_size / (1024 * 1024)
+                upload_url = job.get("upload_url")
+                public_url = job.get("public_url")
+                if isinstance(upload_url, str) and upload_url and isinstance(public_url, str) and public_url:
+                    print(f"Uploading {size_mb:.2f} MB directly to object storage (bypassing Vercel 4.5MB limit)...")
+                    _upload_binary_put(upload_url, file_path=final_mp4, content_type="video/mp4")
+                    complete_url = f"{api_base}/media/worker/stitch/{urllib.parse.quote(story_id)}/complete-url"
+                    done = _request_json(
+                        complete_url,
+                        method="POST",
+                        token=token,
+                        payload={"video_url": public_url},
+                    )
+                else:
+                    print(f"Uploading {size_mb:.2f} MB via multipart endpoint...")
+                    complete_url = f"{api_base}/media/worker/stitch/{urllib.parse.quote(story_id)}/complete"
+                    done = _upload_multipart_mp4(complete_url, token=token, file_path=final_mp4)
                 print(f"Completed stitch for {story_id}: {done}")
                 processed += 1
         except Exception as exc:

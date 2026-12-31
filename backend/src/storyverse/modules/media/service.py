@@ -17,11 +17,12 @@ from storyverse.config import Settings, settings
 from storyverse.core.exceptions import DomainValidationError
 from storyverse.integrations.audio.base import AudioProvider, AudioSynthesisRequest
 from storyverse.integrations.image.agnes import AgnesImageProvider, bytes_to_data_uri
-from storyverse.integrations.image.base import ImageGenerationRequest, ImageProvider
+from storyverse.integrations.image.base import ImageGenerationRequest, ImageGenerationResult, ImageProvider
 from storyverse.integrations.image.cloudflare import CloudflareImageProvider
 from storyverse.integrations.llm.base import LLMProvider
 from storyverse.integrations.sfx import SFXProvider, is_ffmpeg_available
 from storyverse.integrations.storage.base import MediaStorage
+from storyverse.integrations.storage.supabase import SupabaseMediaStorage
 from storyverse.integrations.video import (
     AgnesVideoProvider,
     SelfHostGPUVideoProvider,
@@ -3866,6 +3867,7 @@ async def _supersede_other_gpu_queues(
 async def claim_next_worker_shot(
     db: AsyncSession,
     *,
+    storage: MediaStorage | None = None,
     stitch_only: bool = False,
     target_story_id: uuid.UUID | None = None,
 ) -> WorkerClaimResponse:
@@ -3921,6 +3923,16 @@ async def claim_next_worker_shot(
 
         story.video_reel_plan = {**plan, "stitch_status": "running", "pipeline_status": "stitching"}
         await db.flush()
+        signed_upload_url: str | None = None
+        public_upload_url: str | None = None
+        if isinstance(storage, SupabaseMediaStorage):
+            try:
+                signed_upload_url, public_upload_url = await storage.create_signed_upload_url(
+                    path=f"stories/{story.id}/video/final.mp4",
+                )
+                public_upload_url = _with_cache_bust(public_upload_url)
+            except Exception as sign_exc:
+                logger.warning("Could not mint Supabase signed upload URL for %s: %s", story.id, sign_exc)
         stitch_job = WorkerStitchJob(
             story_id=story.id,
             aspect_ratio=aspect_ratio,
@@ -3938,6 +3950,8 @@ async def claim_next_worker_shot(
             audio_url=audio_url,
             audio_start_sec=audio_start_sec,
             ass_subtitles=ass_text,
+            upload_url=signed_upload_url,
+            public_url=public_upload_url,
         )
         return WorkerClaimResponse(stitch_job=stitch_job, pending_count=0)
 
@@ -4147,6 +4161,40 @@ async def complete_worker_stitch(
     return {"status": "completed", "story_id": str(story.id), "video_url": public_url}
 
 
+async def complete_worker_stitch_from_url(
+    db: AsyncSession,
+    *,
+    story_id: uuid.UUID,
+    video_url: str,
+) -> dict[str, Any]:
+    """Finalize a stitch job after the worker uploaded the MP4 directly to Supabase Storage."""
+    cleaned_url = video_url.strip()
+    if not cleaned_url.startswith(("http://", "https://")):
+        raise DomainValidationError("video_url must be an absolute HTTP(S) URL.")
+    stmt = select(Story).where(Story.id == story_id)
+    story = (await db.execute(stmt)).scalar_one_or_none()
+    if story is None:
+        raise DomainValidationError(f"Story '{story_id}' not found.")
+
+    plan = dict(story.video_reel_plan or {})
+    shots = list(plan.get("shots") or [])
+    ready_count = sum(1 for s in shots if s.get("clip_url") or s.get("gif_url"))
+    all_done = bool(shots) and ready_count >= len(shots)
+    story.video_url = cleaned_url
+    story.video_reel_plan = {
+        **plan,
+        "stitch_status": "completed",
+        "pipeline_status": "completed" if all_done else "running",
+        "status_message": (
+            "Final H.264 .MP4 stitched on GitHub Actions and ready to download!"
+            if all_done
+            else f"Partial .MP4 ready ({ready_count}/{len(shots)} clips)! Remaining clips are still generating."
+        ),
+    }
+    await db.flush()
+    return {"status": "completed", "story_id": str(story.id), "video_url": cleaned_url}
+
+
 async def fail_worker_stitch(
     db: AsyncSession,
     *,
@@ -4354,6 +4402,65 @@ def _director_shot_dimensions(aspect_ratio: str) -> tuple[int, int, str]:
     return 1280, 720, "16:9"
 
 
+_DIRECTOR_2D_NEGATIVE = (
+    "photorealistic, 3d render, cgi, anime, manga, shiny eyes, shading, gradients, "
+    "complex background, deformed hands, extra fingers, extra heads, floating head, "
+    "headless body, missing head, cropped face, distorted anatomy, text, letters, "
+    "numbers, words, speech bubbles, captions, watermark, logo, border, comic frame"
+)
+
+
+async def _generate_consistent_2d_frame(
+    *,
+    image_provider: ImageProvider,
+    prompt: str,
+    width: int,
+    height: int,
+    aspect_ratio: str,
+    story_seed: int,
+    anchor_bytes: bytes | None,
+) -> ImageGenerationResult:
+    """Generate one 2D webcomic frame anchored to Shot 1's style/characters when available."""
+    if anchor_bytes is not None:
+        ref_prompt = (
+            "Keep the EXACT same simple flat 2D webcomic art style, black ink line thickness, "
+            "round pale-cream head proportions, pastel color palette, and recurring character "
+            f"designs from the reference image. New scene: {prompt}"
+        )
+        if isinstance(image_provider, AgnesImageProvider):
+            try:
+                return await image_provider.generate_with_references(
+                    prompt=ref_prompt,
+                    aspect_ratio=aspect_ratio,
+                    width=width,
+                    height=height,
+                    reference_images=(bytes_to_data_uri(anchor_bytes),),
+                )
+            except Exception as ref_exc:
+                logger.warning("Agnes 2D anchor ref failed (%s); falling back to seeded text-to-image.", ref_exc)
+        elif isinstance(image_provider, CloudflareImageProvider):
+            try:
+                return await image_provider.generate_pose_frame(
+                    prompt=ref_prompt,
+                    width=width,
+                    height=height,
+                    input_image_bytes=anchor_bytes,
+                )
+            except Exception as ref_exc:
+                logger.warning("Cloudflare 2D anchor ref failed (%s); falling back to seeded text-to-image.", ref_exc)
+
+    return await image_provider.generate_image(
+        ImageGenerationRequest(
+            prompt=prompt,
+            width=width,
+            height=height,
+            aspect_ratio=aspect_ratio,
+            negative_prompt=_DIRECTOR_2D_NEGATIVE,
+            seed=story_seed,
+        )
+    )
+
+
 async def generate_director_2d_reel(
     db: AsyncSession,
     *,
@@ -4386,8 +4493,41 @@ async def generate_director_2d_reel(
 
     visual_failures: list[str] = []
     used_models: list[str] = []
-    if payload.generate_artwork and image_provider is not None and storage is not None:
+    shots_list = list(plan.get("shots") or [])
+    if payload.generate_artwork and image_provider is not None and storage is not None and shots_list:
         img_w, img_h, img_ar = _director_shot_dimensions(payload.aspect_ratio)
+        story_seed = abs(hash(str(story.id))) % 1_000_000
+        anchor_bytes: bytes | None = None
+
+        # Step 1: Draw Shot 1 FIRST as the single visual style & character anchor for the entire reel!
+        first_shot = shots_list[0]
+        first_prompt = str(first_shot.get("image_prompt") or first_shot.get("visual_prompt") or "").strip()
+        if first_prompt:
+            try:
+                img = await _generate_consistent_2d_frame(
+                    image_provider=image_provider,
+                    prompt=first_prompt,
+                    width=img_w,
+                    height=img_h,
+                    aspect_ratio=img_ar,
+                    story_seed=story_seed,
+                    anchor_bytes=None,
+                )
+                used_models.append(img.model)
+                anchor_bytes = img.data
+                storage_path = f"stories/{story.id}/director-2d/shot-{int(first_shot['shot_number']):02d}.{img.extension}"
+                first_shot["image_url"] = _with_cache_bust(
+                    await storage.upload_bytes(
+                        path=storage_path,
+                        data=img.data,
+                        content_type=img.content_type,
+                    )
+                )
+            except Exception as exc:
+                logger.warning("2D director Shot 1 anchor failed (%s).", exc)
+                visual_failures.append(f"Shot 1: {exc}")
+
+        # Step 2: Draw remaining shots in parallel, ALL anchored to Shot 1 for locked style/consistency!
         sem = asyncio.Semaphore(3)
 
         async def _draw_shot(shot: dict[str, Any]) -> None:
@@ -4396,13 +4536,14 @@ async def generate_director_2d_reel(
                 if not prompt:
                     return
                 try:
-                    img = await image_provider.generate_image(
-                        ImageGenerationRequest(
-                            prompt=prompt,
-                            width=img_w,
-                            height=img_h,
-                            aspect_ratio=img_ar,
-                        )
+                    img = await _generate_consistent_2d_frame(
+                        image_provider=image_provider,
+                        prompt=prompt,
+                        width=img_w,
+                        height=img_h,
+                        aspect_ratio=img_ar,
+                        story_seed=story_seed,
+                        anchor_bytes=anchor_bytes,
                     )
                     used_models.append(img.model)
                     storage_path = (
@@ -4423,7 +4564,8 @@ async def generate_director_2d_reel(
                     )
                     visual_failures.append(f"Shot {shot.get('shot_number')}: {exc}")
 
-        await asyncio.gather(*[_draw_shot(s) for s in plan.get("shots", [])])
+        if len(shots_list) > 1:
+            await asyncio.gather(*[_draw_shot(s) for s in shots_list[1:]])
 
     plan["image_model"] = used_models[0] if used_models else None
     plan["visual_failures"] = visual_failures
@@ -4498,14 +4640,24 @@ async def redirect_director_2d_shot(
         img_w, img_h, img_ar = _director_shot_dimensions(aspect_ratio)
         img_prompt = str(updated.get("image_prompt") or updated.get("visual_prompt") or "").strip()
         if img_prompt:
+            story_seed = abs(hash(str(story.id))) % 1_000_000
+            anchor_bytes: bytes | None = None
+            if shot_number != 1 and shots:
+                anchor_url = shots[0].get("image_url")
+                if isinstance(anchor_url, str) and anchor_url.strip():
+                    try:
+                        anchor_bytes = await _read_media_bytes(anchor_url)
+                    except Exception:
+                        anchor_bytes = None
             try:
-                img = await image_provider.generate_image(
-                    ImageGenerationRequest(
-                        prompt=img_prompt,
-                        width=img_w,
-                        height=img_h,
-                        aspect_ratio=img_ar,
-                    )
+                img = await _generate_consistent_2d_frame(
+                    image_provider=image_provider,
+                    prompt=img_prompt,
+                    width=img_w,
+                    height=img_h,
+                    aspect_ratio=img_ar,
+                    story_seed=story_seed,
+                    anchor_bytes=anchor_bytes,
                 )
                 storage_path = f"stories/{story.id}/director-2d/shot-{shot_number:02d}.{img.extension}"
                 updated["image_url"] = _with_cache_bust(

@@ -458,6 +458,12 @@ class WorkerStitchJob(BaseModel):
     audio_url: str | None = None
     audio_start_sec: float = 0.0
     ass_subtitles: str | None = None
+    upload_url: str | None = None
+    public_url: str | None = None
+
+
+class WorkerStitchCompleteUrlRequest(BaseModel):
+    video_url: str = Field(min_length=8, max_length=2000)
 
 
 class WorkerClaimResponse(BaseModel):
