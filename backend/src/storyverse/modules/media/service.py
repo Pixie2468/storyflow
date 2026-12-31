@@ -128,19 +128,28 @@ _WORKER_HEARTBEAT: dict[str, Any] = {
     "model": None,
     "queue_size": 0,
 }
+_WORKER_HEARTBEATS: dict[str, dict[str, Any]] = {
+    "2d": {"at": None, "gpu_name": None, "model": None, "queue_size": 0},
+    "3d": {"at": None, "gpu_name": None, "model": None, "queue_size": 0},
+}
 
 
 def record_worker_heartbeat(payload: WorkerHeartbeatRequest) -> dict[str, Any]:
-    """Track latest outbound heartbeat from a headless Kaggle / Colab GPU worker."""
+    """Track latest outbound heartbeat per worker lane (2d Colab / 3d Kaggle)."""
     now_iso = datetime.now(UTC).isoformat()
-    _WORKER_HEARTBEAT.update(
-        {
-            "at": now_iso,
-            "gpu_name": payload.gpu_name or "Kaggle/Colab GPU",
-            "model": payload.model or settings.gpu_worker_model,
-            "queue_size": payload.queue_size,
-        }
-    )
+    model_name = str(payload.model or settings.gpu_worker_model)
+    entry = {
+        "at": now_iso,
+        "gpu_name": payload.gpu_name or "Kaggle/Colab GPU",
+        "model": model_name,
+        "queue_size": payload.queue_size,
+    }
+    _WORKER_HEARTBEAT.update(entry)
+    lower = model_name.lower()
+    if "2d" in lower or "colab" in lower:
+        _WORKER_HEARTBEATS["2d"].update(entry)
+    else:
+        _WORKER_HEARTBEATS["3d"].update(entry)
     return {"status": "ok", "last_heartbeat_at": now_iso}
 
 
@@ -3940,6 +3949,43 @@ async def _supersede_other_gpu_queues(
     return superseded_count
 
 
+def _get_bucket_plan(story_plan: dict[str, Any], bucket: str) -> dict[str, Any] | None:
+    """Return the independent 2D or 3D reel plan for a story (checks `variants[bucket]` first)."""
+    if bucket in {"2d", "3d"}:
+        variants = story_plan.get("variants")
+        if isinstance(variants, dict) and isinstance(variants.get(bucket), dict):
+            return dict(variants[bucket])
+        if _reel_bucket(story_plan) == bucket and story_plan.get("shots"):
+            return _strip_variants(dict(story_plan))
+        return None
+    return dict(story_plan) if story_plan else None
+
+
+def _save_bucket_plan(
+    story_plan: dict[str, Any],
+    bucket: str,
+    updated_bucket_plan: dict[str, Any],
+) -> dict[str, Any]:
+    """Write updates into `variants[bucket]` without clobbering the other worker's lane."""
+    variants: dict[str, Any] = {}
+    raw_variants = story_plan.get("variants")
+    if isinstance(raw_variants, dict):
+        for k in ("2d", "3d"):
+            if isinstance(raw_variants.get(k), dict):
+                variants[k] = _strip_variants(dict(raw_variants[k]))
+    if story_plan.get("shots"):
+        top_bucket = _reel_bucket(story_plan)
+        if top_bucket != bucket and top_bucket not in variants:
+            variants[top_bucket] = _strip_variants(dict(story_plan))
+
+    clean_update = _strip_variants(dict(updated_bucket_plan))
+    variants[bucket] = clean_update
+
+    if _reel_bucket(story_plan) == bucket or not story_plan.get("shots"):
+        return {**clean_update, "variants": variants}
+    return {**story_plan, "variants": variants}
+
+
 async def claim_next_worker_shot(
     db: AsyncSession,
     *,
@@ -4038,55 +4084,57 @@ async def claim_next_worker_shot(
     if stitch_only:
         return WorkerClaimResponse(stitch_job=None, pending_count=0)
 
-    # 2. Otherwise claim the next pending Kaggle/Colab (`selfhost_gpu` — ONE shared pool) clip shot.
+    # 2. Otherwise claim the next pending Kaggle/Colab clip shot from the worker's OWN lane (2d vs 3d).
+    # Reading from `variants[bucket]` lets 3D (Kaggle) and 2D (Colab) run in parallel on the SAME story!
     normalized_bucket = (style_bucket or "all").strip().lower()
-    _styles_2d = {"comic_explainer", "2d_cartoon", "2d_anime", "storybook_2d"}
+    buckets_to_scan = [normalized_bucket] if normalized_bucket in {"2d", "3d"} else ["3d", "2d"]
     claimed_job: WorkerClaimedJob | None = None
     for story in stories:
-        plan = dict(story.video_reel_plan or {})
-        locked = str(plan.get("locked_provider") or plan.get("provider") or "")
-        is_race_with_gpu = bool(plan.get("race_mode")) and "selfhost_gpu" in (plan.get("racers") or [])
-        is_locked_gpu = locked == "selfhost_gpu" and bool(plan.get("headless_kaggle"))
-        if not (is_race_with_gpu or is_locked_gpu):
-            continue
-        plan_style = str(plan.get("visual_style") or "comic_explainer").strip().lower()
-        if normalized_bucket == "2d" and plan_style not in _styles_2d:
-            continue
-        if normalized_bucket == "3d" and plan_style in _styles_2d:
-            continue
-        shots = [dict(s) for s in (plan.get("shots") or [])]
-        for shot in shots:
-            if shot.get("clip_url") or shot.get("gif_url"):
+        top_plan = dict(story.video_reel_plan or {})
+        for bkt in buckets_to_scan:
+            plan = _get_bucket_plan(top_plan, bkt)
+            if not plan:
                 continue
-            if is_race_with_gpu:
-                attempts = dict(shot.get("attempts") or {})
-                gpu_att = dict(attempts.get("selfhost_gpu") or {"status": "pending"})
-                if gpu_att.get("status") != "pending":
+            locked = str(plan.get("locked_provider") or plan.get("provider") or "")
+            is_race_with_gpu = bool(plan.get("race_mode")) and "selfhost_gpu" in (plan.get("racers") or [])
+            is_locked_gpu = locked == "selfhost_gpu" and bool(plan.get("headless_kaggle"))
+            if not (is_race_with_gpu or is_locked_gpu):
+                continue
+            shots = [dict(s) for s in (plan.get("shots") or [])]
+            for shot in shots:
+                if shot.get("clip_url") or shot.get("gif_url"):
                     continue
-            elif (shot.get("status") or "pending") != "pending":
-                continue
-
-            pending_total += 1
-            if claimed_job is None:
-                width, height = _clip_dims(str(plan.get("aspect_ratio") or "16:9"))
-                shot_style = str(plan.get("visual_style") or "comic_explainer")
-                motion_hint = (shot.get("pose_edits") or [""])[0]
-                full_prompt = _compose_clean_video_prompt(str(shot.get("base_prompt", "")), shot_style, motion_hint)
-                now_iso = datetime.now(UTC).isoformat()
                 if is_race_with_gpu:
                     attempts = dict(shot.get("attempts") or {})
-                    gpu_att = dict(attempts.get("selfhost_gpu") or {})
-                    gpu_att.update({"status": "running", "claimed_at": now_iso, "error": None})
-                    attempts["selfhost_gpu"] = gpu_att
-                    shot["attempts"] = attempts
-                    if shot.get("status") == "pending":
+                    gpu_att = dict(attempts.get("selfhost_gpu") or {"status": "pending"})
+                    if gpu_att.get("status") != "pending":
+                        continue
+                elif (shot.get("status") or "pending") != "pending":
+                    continue
+
+                pending_total += 1
+                if claimed_job is None:
+                    width, height = _clip_dims(str(plan.get("aspect_ratio") or "16:9"))
+                    shot_style = str(plan.get("visual_style") or "comic_explainer")
+                    motion_hint = (shot.get("pose_edits") or [""])[0]
+                    full_prompt = _compose_clean_video_prompt(str(shot.get("base_prompt", "")), shot_style, motion_hint)
+                    now_iso = datetime.now(UTC).isoformat()
+                    if is_race_with_gpu:
+                        attempts = dict(shot.get("attempts") or {})
+                        gpu_att = dict(attempts.get("selfhost_gpu") or {})
+                        gpu_att.update({"status": "running", "claimed_at": now_iso, "error": None})
+                        attempts["selfhost_gpu"] = gpu_att
+                        shot["attempts"] = attempts
+                        if shot.get("status") == "pending":
+                            shot["status"] = "running"
+                    else:
                         shot["status"] = "running"
-                else:
-                    shot["status"] = "running"
-                    shot["error"] = None
-                    shot["claimed_at"] = now_iso
-                story.video_reel_plan = {**plan, "shots": shots}
-                await db.flush()
+                        shot["error"] = None
+                        shot["claimed_at"] = now_iso
+                    top_plan = _save_bucket_plan(top_plan, bkt, {**plan, "shots": shots})
+                    story.video_reel_plan = top_plan
+                    await db.flush()
+                    break
                 job_model = settings.gpu_worker_model if is_race_with_gpu else str(plan.get("locked_model") or settings.gpu_worker_model)
                 shot_style = str(plan.get("visual_style") or "comic_explainer")
                 raw_speaker = str(shot.get("speaker") or "").strip().upper()
@@ -4334,8 +4382,9 @@ async def complete_worker_shot(
     story_id: uuid.UUID,
     shot_number: int,
     mp4_bytes: bytes,
+    style_bucket: str = "all",
 ) -> dict[str, Any]:
-    """Accept an uploaded MP4 clip from the headless Kaggle worker and auto-stitch when complete."""
+    """Accept an uploaded MP4 clip into the worker's OWN lane (`2d` or `3d`) and auto-stitch when complete."""
     if not mp4_bytes:
         raise DomainValidationError("Uploaded MP4 file is empty.")
     stmt = select(Story).where(Story.id == story_id)
@@ -4343,11 +4392,14 @@ async def complete_worker_shot(
     if story is None:
         raise DomainValidationError(f"Story '{story_id}' not found.")
 
-    plan = dict(story.video_reel_plan or {})
+    top_plan = dict(story.video_reel_plan or {})
+    normalized_bucket = (style_bucket or "all").strip().lower()
+    target_bucket = normalized_bucket if normalized_bucket in {"2d", "3d"} else _reel_bucket(top_plan)
+    plan = _get_bucket_plan(top_plan, target_bucket) or dict(top_plan)
     shots = [dict(s) for s in (plan.get("shots") or [])]
     target = next((s for s in shots if int(s.get("shot_number") or 0) == shot_number), None)
     if target is None:
-        raise DomainValidationError(f"Shot {shot_number} not found.")
+        raise DomainValidationError(f"Shot {shot_number} not found in {target_bucket} lane.")
 
     # Race-safe guard: if Agnes or ZSky already WON this shot while Kaggle/Colab rendered, discard cleanly!
     if target.get("clip_url") and (plan.get("race_mode") or target.get("winner_provider")):
@@ -4360,7 +4412,7 @@ async def complete_worker_shot(
 
     clip_url = _with_cache_bust(
         await storage.upload_bytes(
-            path=f"stories/{story.id}/clips/shot-{shot_number:02d}.mp4",
+            path=f"stories/{story.id}/clips/{target_bucket}/shot-{shot_number:02d}.mp4",
             data=mp4_bytes,
             content_type="video/mp4",
         )
@@ -4376,21 +4428,22 @@ async def complete_worker_shot(
         target["clip_url"] = clip_url
         target["status"] = "completed"
         target["error"] = None
-    new_plan = {**plan, "shots": shots}
-    story.video_reel_plan = new_plan
+    updated_bucket_plan = {**plan, "shots": shots}
+    story.video_reel_plan = _save_bucket_plan(top_plan, target_bucket, updated_bucket_plan)
     await db.flush()
 
     all_done = all(s.get("clip_url") or s.get("gif_url") for s in shots)
-    if all_done and not story.video_url:
+    if all_done and target_bucket == _reel_bucket(top_plan) and not story.video_url:
         await _maybe_auto_render_mp4(db, storage=storage, story=story)
 
     return {
         "status": "completed",
         "story_id": str(story.id),
+        "style_bucket": target_bucket,
         "shot_number": shot_number,
         "clip_url": clip_url,
         "all_done": all_done,
-        "video_url": story.video_url,
+        "video_url": updated_bucket_plan.get("video_url") or story.video_url,
     }
 
 
@@ -4400,18 +4453,22 @@ async def fail_worker_shot(
     story_id: uuid.UUID,
     shot_number: int,
     error_message: str,
+    style_bucket: str = "all",
 ) -> dict[str, Any]:
-    """Record a shot failure from headless Kaggle; auto-retries on the SAME locked model."""
+    """Record a shot failure from headless Kaggle/Colab inside its OWN lane (`2d` or `3d`)."""
     stmt = select(Story).where(Story.id == story_id)
     story = (await db.execute(stmt)).scalar_one_or_none()
     if story is None:
         raise DomainValidationError(f"Story '{story_id}' not found.")
 
-    plan = dict(story.video_reel_plan or {})
+    top_plan = dict(story.video_reel_plan or {})
+    normalized_bucket = (style_bucket or "all").strip().lower()
+    target_bucket = normalized_bucket if normalized_bucket in {"2d", "3d"} else _reel_bucket(top_plan)
+    plan = _get_bucket_plan(top_plan, target_bucket) or dict(top_plan)
     shots = [dict(s) for s in (plan.get("shots") or [])]
     target = next((s for s in shots if int(s.get("shot_number") or 0) == shot_number), None)
     if target is None:
-        raise DomainValidationError(f"Shot {shot_number} not found.")
+        raise DomainValidationError(f"Shot {shot_number} not found in {target_bucket} lane.")
 
     if target.get("clip_url"):
         return {"status": "ignored_already_won", "winner": target.get("winner_provider") or target.get("provider")}
@@ -4426,7 +4483,7 @@ async def fail_worker_shot(
             gpu_att.update({"status": "failed", "error": error_message[:400]})
         attempts["selfhost_gpu"] = gpu_att
         target["attempts"] = attempts
-        story.video_reel_plan = {**plan, "shots": shots}
+        story.video_reel_plan = _save_bucket_plan(top_plan, target_bucket, {**plan, "shots": shots})
         await db.flush()
         return {"status": gpu_att["status"], "retry_count": gpu_att.get("retry_count", 0), "error": gpu_att.get("error")}
 
@@ -4439,7 +4496,7 @@ async def fail_worker_shot(
         target["status"] = "failed"
         target["error"] = error_message[:400]
 
-    story.video_reel_plan = {**plan, "shots": shots}
+    story.video_reel_plan = _save_bucket_plan(top_plan, target_bucket, {**plan, "shots": shots})
     await db.flush()
     return {
         "status": target["status"],

@@ -659,8 +659,9 @@ async def worker_complete_job_endpoint(
     db: Annotated[AsyncSession, Depends(get_db)],
     storage: Annotated[MediaStorage, Depends(get_media_storage)],
     _: Annotated[None, Depends(_verify_worker_secret)],
+    style_bucket: str = "all",
 ) -> dict:
-    """Upload a finished MP4 clip from the headless Kaggle worker and auto-stitch when ready."""
+    """Upload a finished MP4 clip into the worker's own lane (`2d` or `3d`)."""
     mp4_bytes = await file.read()
     return await service.complete_worker_shot(
         db,
@@ -668,6 +669,7 @@ async def worker_complete_job_endpoint(
         story_id=story_id,
         shot_number=shot_number,
         mp4_bytes=mp4_bytes,
+        style_bucket=style_bucket,
     )
 
 
@@ -678,13 +680,15 @@ async def worker_fail_job_endpoint(
     payload: WorkerFailRequest,
     db: Annotated[AsyncSession, Depends(get_db)],
     _: Annotated[None, Depends(_verify_worker_secret)],
+    style_bucket: str = "all",
 ) -> dict:
-    """Report a failed shot from the headless Kaggle worker (retries on SAME locked model)."""
+    """Report a failed shot inside the worker's own lane (`2d` or `3d`)."""
     return await service.fail_worker_shot(
         db,
         story_id=story_id,
         shot_number=shot_number,
         error_message=payload.error,
+        style_bucket=style_bucket,
     )
 
 
