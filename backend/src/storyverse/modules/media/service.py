@@ -32,6 +32,10 @@ from storyverse.integrations.video import (
     is_kaggle_auto_start_configured,
     trigger_kaggle_kernel,
 )
+from storyverse.integrations.video.github_stitch import (
+    is_github_stitch_configured,
+    trigger_github_stitch_workflow,
+)
 from storyverse.core.exceptions import MediaConfigurationError
 import httpx
 from storyverse.modules.characters import service as characters_service
@@ -1643,16 +1647,20 @@ async def render_story_video_mp4(
     total_dur = round(sum(float(s.get("duration_sec") or 4.5) for s in ready_shots), 2)
 
     if not is_ffmpeg_available():
-        if not is_kaggle_auto_start_configured(settings) and not _is_headless_worker_recent():
+        gh_ready = is_github_stitch_configured(settings)
+        kaggle_ready = is_kaggle_auto_start_configured(settings) or _is_headless_worker_recent()
+        if not gh_ready and not kaggle_ready:
             raise MediaConfigurationError(
-                "No local ffmpeg binary found (Vercel serverless) and headless Kaggle stitching is not configured. "
-                "Set KAGGLE_USERNAME, KAGGLE_KEY, KAGGLE_KERNEL_SLUG, and GPU_WORKER_SECRET."
+                "No local ffmpeg binary found (Vercel serverless) and neither GitHub Actions stitching "
+                "nor headless Kaggle stitching is configured. Set GITHUB_STITCH_TOKEN + GITHUB_STITCH_REPO "
+                "(recommended) or KAGGLE_USERNAME, KAGGLE_KEY, KAGGLE_KERNEL_SLUG, and GPU_WORKER_SECRET."
             )
         is_partial = len(ready_shots) < len(shots)
+        target_label = "GitHub Actions CPU worker" if gh_ready else "headless Kaggle worker"
         stitch_label = (
-            f"Queued partial MP4 stitch ({len(ready_shots)}/{len(shots)} clips) on headless Kaggle worker (~20s)."
+            f"Queued partial MP4 stitch ({len(ready_shots)}/{len(shots)} clips) on {target_label}."
             if is_partial
-            else "Queued final MP4 stitch on headless Kaggle worker (runs ffmpeg in ~20s — safe to close tab)."
+            else f"Queued final MP4 stitch on {target_label} (runs ffmpeg off-GPU — safe to close tab)."
         )
         new_plan = {
             **plan,
@@ -1666,7 +1674,12 @@ async def render_story_video_mp4(
         }
         story.video_reel_plan = new_plan
         await db.flush()
-        if not _is_headless_worker_recent() and is_kaggle_auto_start_configured(settings):
+        if gh_ready:
+            ok, msg = await trigger_github_stitch_workflow(settings, story_id=str(story.id))
+            if not ok and kaggle_ready and not _is_headless_worker_recent():
+                logger.warning("GitHub stitch trigger failed (%s); falling back to Kaggle.", msg)
+                await trigger_kaggle_kernel(settings)
+        elif not _is_headless_worker_recent() and is_kaggle_auto_start_configured(settings):
             await trigger_kaggle_kernel(settings)
         return VideoRenderResponse(
             job_id=story.id,
@@ -2268,7 +2281,10 @@ async def _maybe_auto_render_mp4(
     if not is_ffmpeg_available():
         if plan.get("stitch_status") in {"pending", "running", "completed"}:
             return
-        if is_kaggle_auto_start_configured(settings) or _is_headless_worker_recent():
+        gh_ready = is_github_stitch_configured(settings)
+        kaggle_ready = is_kaggle_auto_start_configured(settings) or _is_headless_worker_recent()
+        if gh_ready or kaggle_ready:
+            target_label = "GitHub Actions CPU worker" if gh_ready else "headless Kaggle worker"
             story.video_reel_plan = {
                 **plan,
                 "stitch_status": "pending",
@@ -2276,10 +2292,15 @@ async def _maybe_auto_render_mp4(
                 "stitch_include_subtitles": True,
                 "stitch_retries": 0,
                 "pipeline_status": "stitching",
-                "status_message": "All clips ready! Queued final MP4 stitch on headless Kaggle worker.",
+                "status_message": f"All clips ready! Queued final MP4 stitch on {target_label}.",
             }
             await db.flush()
-            if not _is_headless_worker_recent() and is_kaggle_auto_start_configured(settings):
+            if gh_ready:
+                ok, msg = await trigger_github_stitch_workflow(settings, story_id=str(story.id))
+                if not ok and kaggle_ready and not _is_headless_worker_recent():
+                    logger.warning("GitHub stitch trigger failed (%s); falling back to Kaggle.", msg)
+                    await trigger_kaggle_kernel(settings)
+            elif not _is_headless_worker_recent() and is_kaggle_auto_start_configured(settings):
                 await trigger_kaggle_kernel(settings)
         return
     try:
@@ -3842,7 +3863,12 @@ async def _supersede_other_gpu_queues(
     return superseded_count
 
 
-async def claim_next_worker_shot(db: AsyncSession) -> WorkerClaimResponse:
+async def claim_next_worker_shot(
+    db: AsyncSession,
+    *,
+    stitch_only: bool = False,
+    target_story_id: uuid.UUID | None = None,
+) -> WorkerClaimResponse:
     """Claim the next pending work item strictly honoring newest explicit submission priority."""
     stmt = select(Story).where(Story.video_reel_plan.isnot(None)).order_by(Story.updated_at.desc())
     stories = list((await db.execute(stmt)).scalars().all())
@@ -3859,6 +3885,8 @@ async def claim_next_worker_shot(db: AsyncSession) -> WorkerClaimResponse:
 
     # 1. Prioritize fast ffmpeg stitch jobs (~20s) so finished stories deliver immediately!
     for story in stories:
+        if target_story_id is not None and story.id != target_story_id:
+            continue
         plan = dict(story.video_reel_plan or {})
         if plan.get("stitch_status") != "pending":
             continue
@@ -3912,6 +3940,9 @@ async def claim_next_worker_shot(db: AsyncSession) -> WorkerClaimResponse:
             ass_subtitles=ass_text,
         )
         return WorkerClaimResponse(stitch_job=stitch_job, pending_count=0)
+
+    if stitch_only:
+        return WorkerClaimResponse(stitch_job=None, pending_count=0)
 
     # 2. Otherwise claim the next pending Kaggle/Colab (`selfhost_gpu` — ONE shared pool) clip shot.
     claimed_job: WorkerClaimedJob | None = None

@@ -597,6 +597,15 @@ function ProductionStudioInner({
     () => characters.filter((c) => c.projectId === activeProject.id),
     [characters, activeProject.id],
   );
+  const directorCharacters = useMemo(
+    () =>
+      characters.filter(
+        (c) =>
+          c.projectId === activeProject.id ||
+          (Boolean(activeProject.backendId) && c.projectId === activeProject.backendId),
+      ),
+    [characters, activeProject.id, activeProject.backendId],
+  );
   const charactersWithImages = useMemo(
     () => storyCharacters.filter((c) => Boolean(c.imageUrl)).length,
     [storyCharacters],
@@ -1750,11 +1759,14 @@ function ProductionStudioInner({
                     ? activeProject.episodes.find((e) => e.number === vidEpisodeNum)?.audioUrl
                     : undefined) || activeProject.audioUrl
                 }
-                characters={characters.filter(
-                  (c) => c.projectId === activeProject.id || c.projectId === activeProject.backendId,
-                )}
+                characters={directorCharacters}
                 defaultAspectRatio={reelAspect}
                 onNotify={notify}
+                onPlanSaved={() => {
+                  if (activeProject.backendId) {
+                    void refreshBackendProject(activeProject.backendId);
+                  }
+                }}
               />
             ) : freeFormat === "gif_video" ? (
               <div className="space-y-5">

@@ -1,0 +1,37 @@
+name: FFmpeg Stitch Worker
+
+on:
+  workflow_dispatch:
+    inputs:
+      story_id:
+        description: "Optional story UUID to prioritize stitching first"
+        required: false
+        default: ""
+        type: string
+
+concurrency:
+  group: ffmpeg-stitch
+  cancel-in-progress: false
+
+jobs:
+  stitch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Ensure ffmpeg and DejaVu fonts are installed
+        run: |
+          if ! command -v ffmpeg >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends ffmpeg fonts-dejavu-core
+          fi
+          ffmpeg -version | head -n 1
+
+      - name: Claim and stitch queued MP4 jobs
+        env:
+          STORYVERSE_BACKEND_URL: ${{ secrets.STORYVERSE_BACKEND_URL }}
+          GPU_WORKER_SECRET: ${{ secrets.GPU_WORKER_SECRET }}
+          TARGET_STORY_ID: ${{ inputs.story_id }}
+        run: python3 backend/scripts/github_ffmpeg_stitch.py

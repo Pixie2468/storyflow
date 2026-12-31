@@ -2849,11 +2849,18 @@ export function getCachedDirectorImage(url?: string | null): HTMLImageElement | 
 export function preloadDirectorImages(
   shots: DirectorShot[],
   onLoaded?: () => void,
+  options?: { forceRetry?: boolean },
 ): void {
   if (typeof window === "undefined") return;
   for (const sh of shots) {
     const url = sh.image_url;
-    if (!url || _directorImageCache.has(url) || _directorImageFailed.has(url)) continue;
+    if (!url) continue;
+    if (options?.forceRetry) {
+      _directorImageFailed.delete(url);
+      _directorImageCache.delete(url);
+    } else if (_directorImageCache.has(url) || _directorImageFailed.has(url)) {
+      continue;
+    }
     const img = new Image();
     img.crossOrigin = "anonymous";
     img.onload = () => {

@@ -628,6 +628,20 @@ async def worker_claim_job_endpoint(
     return await service.claim_next_worker_shot(db)
 
 
+@router.post("/media/worker/stitch/claim", response_model=WorkerClaimResponse)
+async def worker_claim_stitch_only_endpoint(
+    db: Annotated[AsyncSession, Depends(get_db)],
+    _: Annotated[None, Depends(_verify_worker_secret)],
+    story_id: uuid.UUID | None = None,
+) -> WorkerClaimResponse:
+    """Claim ONLY a pending CPU ffmpeg stitch job (used by GitHub Actions offloader)."""
+    return await service.claim_next_worker_shot(
+        db,
+        stitch_only=True,
+        target_story_id=story_id,
+    )
+
+
 @router.post("/media/worker/jobs/{story_id}/shots/{shot_number}/complete")
 async def worker_complete_job_endpoint(
     story_id: uuid.UUID,

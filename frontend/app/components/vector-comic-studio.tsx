@@ -108,6 +108,7 @@ interface VectorComicStudioProps {
   }>;
   defaultAspectRatio?: AspectRatio;
   onNotify?: (msg: string, tone?: "info" | "success") => void;
+  onPlanSaved?: () => void;
 }
 
 export function VectorComicStudio({
@@ -117,6 +118,7 @@ export function VectorComicStudio({
   characters,
   defaultAspectRatio = "16:9",
   onNotify,
+  onPlanSaved,
 }: VectorComicStudioProps) {
   const [aspectRatio, setAspectRatio] = useState<AspectRatio>(defaultAspectRatio);
   const [plan, setPlan] = useState<DirectorReelPlan>(() => {
@@ -174,8 +176,10 @@ export function VectorComicStudio({
     setElapsed(0);
     setPlaying(false);
     firedSfxRef.current.clear();
+    // Reload only when switching project or episode — never on volatile prop identity
+    // (otherwise toasts/polls wipe out a freshly regenerated 2D reel!).
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [project.id, episode?.id, characters]);
+  }, [project.id, episode?.id]);
 
   useEffect(() => {
     setPlan((prev) => ({ ...prev, aspect_ratio: aspectRatio }));
@@ -404,12 +408,17 @@ export function VectorComicStudio({
         cast: res.cast as unknown as DirectorCastMember[],
         shots: res.shots as unknown as DirectorShot[],
       });
-      preloadDirectorImages(res.shots as unknown as DirectorShot[], () => {
-        setArtVersion((v) => v + 1);
-      });
+      preloadDirectorImages(
+        res.shots as unknown as DirectorShot[],
+        () => {
+          setArtVersion((v) => v + 1);
+        },
+        { forceRetry: true },
+      );
       setSelectedIdx(0);
       setElapsed(0);
       firedSfxRef.current.clear();
+      onPlanSaved?.();
       const drawnCount = (res.shots as Array<{ image_url?: string | null }>).filter((s) => Boolean(s.image_url)).length;
       const failCount = res.visual_failures?.length ?? 0;
       onNotify?.(
@@ -463,10 +472,15 @@ export function VectorComicStudio({
       )) as unknown as Partial<DirectorShot>;
       updateShot({ ...localUpdated, ...remote, dialogue: activeShot.dialogue });
       if (remote.image_url) {
-        preloadDirectorImages([{ ...localUpdated, ...remote } as DirectorShot], () => {
-          setArtVersion((v) => v + 1);
-        });
+        preloadDirectorImages(
+          [{ ...localUpdated, ...remote } as DirectorShot],
+          () => {
+            setArtVersion((v) => v + 1);
+          },
+          { forceRetry: true },
+        );
       }
+      onPlanSaved?.();
       setElapsed(0);
       onNotify?.(
         remote.image_url

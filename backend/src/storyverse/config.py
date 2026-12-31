@@ -134,6 +134,11 @@ class Settings(BaseSettings):
     gpu_worker_secret: str = ""
     gpu_worker_model: str = "wan-1.3b-causvid"
     gpu_worker_timeout_seconds: float = Field(default=30.0, gt=0.0)
+    # GitHub Actions CPU ffmpeg stitch offloader (keeps Kaggle strictly for GPU clips)
+    github_stitch_token: str = ""
+    github_stitch_repo: str = ""  # e.g. "Pixie2468/storyverse"
+    github_stitch_workflow: str = "ffmpeg-stitch.yml"
+    github_stitch_ref: str = "main"
     gemini_video_model: str = "veo-2.0-generate-001"
 
     # Media storage ("auto" -> Supabase when configured, else local disk in dev)
