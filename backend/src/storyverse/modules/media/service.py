@@ -2305,11 +2305,11 @@ async def _select_locked_video_provider(
     if choice == "selfhost_gpu":
         if ngrok_online:
             return "selfhost_gpu", settings.gpu_worker_model, False
-        if kaggle_headless:
+        if kaggle_headless or bool(settings.gpu_worker_secret.strip()):
             return "selfhost_gpu", settings.gpu_worker_model, True
         raise MediaConfigurationError(
-            "Kaggle/Colab GPU worker is offline and headless Kaggle API keys are not set. "
-            "Start notebooks/storyverse_gpu_worker.ipynb OR set KAGGLE_USERNAME, KAGGLE_KEY, and KAGGLE_KERNEL_SLUG."
+            "Kaggle/Colab GPU worker is offline and GPU_WORKER_SECRET / Kaggle API keys are not set. "
+            "Set GPU_WORKER_SECRET in backend env (for Colab 2D / Kaggle 3D polling)."
         )
 
     if choice == "flux_motion":
@@ -4281,7 +4281,11 @@ async def claim_next_worker_shot(
             for shot in shots:
                 if shot.get("clip_url") or shot.get("gif_url"):
                     continue
-                def _is_stale_running(claimed_raw: Any, max_age_s: int = 300) -> bool:
+                # MiniMax H3 3D clips on Kaggle T4x2 legitimately take 6-15 min each!
+                # Never reclaim a healthy running 3D clip after 5 min (or it restarts from Shot 1).
+                stale_limit_s = 1800 if bkt == "3d" else 600
+
+                def _is_stale_running(claimed_raw: Any, max_age_s: int = stale_limit_s) -> bool:
                     if not isinstance(claimed_raw, str) or not claimed_raw:
                         return True
                     try:

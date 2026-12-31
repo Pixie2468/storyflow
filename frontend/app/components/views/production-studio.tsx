@@ -2039,8 +2039,7 @@ function ProductionStudioInner({
               </button>
             </div>
 
-            {freeFormat === "video_2d" ? (
-              <div className="space-y-5">
+            <div className={freeFormat === "video_2d" ? "space-y-5" : "hidden"}>
                 <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-3">
                   <div>
                     <label className="sv-mono-label text-[10px] block mb-1.5">
@@ -2206,8 +2205,7 @@ function ProductionStudioInner({
                   </div>
                 )}
               </div>
-            ) : freeFormat === "video_3d" ? (
-              <div className="space-y-5">
+            <div className={freeFormat === "video_3d" ? "space-y-5" : "hidden"}>
                 <div className="grid sm:grid-cols-2 lg:grid-cols-5 gap-3">
                   <div>
                     <label className="sv-mono-label text-[10px] block mb-1.5">
@@ -2504,8 +2502,7 @@ function ProductionStudioInner({
                   </div>
                 )}
               </div>
-            ) : (
-              <div className="space-y-5">
+            <div className={freeFormat === "comic_strip" ? "space-y-5" : "hidden"}>
             <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-3">
               <div>
                 <label className="sv-mono-label text-[10px] block mb-1.5">
@@ -2639,7 +2636,6 @@ function ProductionStudioInner({
               </div>
             )}
               </div>
-            )}
           </div>
         ) : (
           <div className="rounded-xl border border-sv-border bg-sv-surface-subtle p-6 space-y-4">
