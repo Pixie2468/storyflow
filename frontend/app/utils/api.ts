@@ -1448,7 +1448,11 @@ export function regenerateVideoReelShotApi(
 
 export function renderStoryVideoMp4Api(
   storyId: string,
-  payload?: { aspect_ratio?: AspectRatio; include_subtitles?: boolean },
+  payload?: {
+    aspect_ratio?: AspectRatio;
+    include_subtitles?: boolean;
+    style_bucket?: "2d" | "3d";
+  },
 ) {
   return apiFetch<BackendVideoRenderResponse>(
     `/stories/${encodeURIComponent(storyId)}/video/render`,
@@ -1520,16 +1524,25 @@ export function pollAiVideoShotsApi(storyId: string) {
   );
 }
 
-export function resumeAiVideoShotsApi(storyId: string) {
+export function resumeAiVideoShotsApi(
+  storyId: string,
+  styleBucket?: "2d" | "3d",
+) {
+  const qs = styleBucket ? `?style_bucket=${encodeURIComponent(styleBucket)}` : "";
   return apiFetch<BackendVideoReelPlanResponse>(
-    `/stories/${encodeURIComponent(storyId)}/ai-video/resume`,
+    `/stories/${encodeURIComponent(storyId)}/ai-video/resume${qs}`,
     { method: "POST" },
   );
 }
 
-export function regenerateAiVideoShotApi(storyId: string, shotNumber: number) {
+export function regenerateAiVideoShotApi(
+  storyId: string,
+  shotNumber: number,
+  styleBucket?: "2d" | "3d",
+) {
+  const qs = styleBucket ? `?style_bucket=${encodeURIComponent(styleBucket)}` : "";
   return apiFetch<BackendVideoReelPlanResponse>(
-    `/stories/${encodeURIComponent(storyId)}/ai-video/shots/${shotNumber}/regenerate`,
+    `/stories/${encodeURIComponent(storyId)}/ai-video/shots/${shotNumber}/regenerate${qs}`,
     { method: "POST" },
   );
 }

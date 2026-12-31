@@ -574,8 +574,9 @@ async def regenerate_ai_video_shot_endpoint(
     user: CurrentUser,
     db: Annotated[AsyncSession, Depends(get_db)],
     video_provider: Annotated[VideoProvider, Depends(get_video_provider)],
+    style_bucket: str | None = None,
 ) -> VideoReelPlanResponse:
-    """Re-submit a single shot on the story's SAME locked model."""
+    """Re-submit a single shot on the story's SAME locked model inside its own lane (`2d` or `3d`)."""
     await stories_service.assert_guest_job_quota(db, user)
     return await service.regenerate_ai_video_shot(
         db,
@@ -583,6 +584,7 @@ async def regenerate_ai_video_shot_endpoint(
         story_id=story_id,
         shot_number=shot_number,
         owner_id=user.sub,
+        style_bucket=style_bucket,
     )
 
 
@@ -595,14 +597,16 @@ async def resume_ai_video_shots_endpoint(
     user: CurrentUser,
     db: Annotated[AsyncSession, Depends(get_db)],
     video_provider: Annotated[VideoProvider, Depends(get_video_provider)],
+    style_bucket: str | None = None,
 ) -> VideoReelPlanResponse:
-    """Resume paused/failed shots on the EXACT SAME locked model (keeps finished clips)."""
+    """Resume paused/failed shots on the EXACT SAME locked model inside its own lane (`2d` or `3d`)."""
     await stories_service.assert_guest_job_quota(db, user)
     return await service.resume_ai_video_shots(
         db,
         video_provider=video_provider,
         story_id=story_id,
         owner_id=user.sub,
+        style_bucket=style_bucket,
     )
 
 

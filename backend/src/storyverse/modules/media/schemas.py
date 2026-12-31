@@ -371,6 +371,7 @@ class VideoReelShotRegenerateRequest(BaseModel):
 class VideoRenderRequest(BaseModel):
     aspect_ratio: Literal["9:16", "16:9", "1:1"] | None = None
     include_subtitles: bool = True
+    style_bucket: Literal["2d", "3d"] | None = None
 
 
 class VideoRenderResponse(BaseModel):

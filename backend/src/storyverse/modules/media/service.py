@@ -1672,8 +1672,14 @@ async def render_story_video_mp4(
     headless Kaggle worker so final MP4 rendering works 100% in production for $0.
     """
     story = await stories_service.get_story(db, story_id, owner_id=owner_id)
-    plan = dict(story.video_reel_plan or {})
-    shots = list(plan.get("shots") or [])
+    top_plan = dict(story.video_reel_plan or {})
+    target_bucket = (
+        payload.style_bucket
+        if payload.style_bucket in {"2d", "3d"}
+        else _reel_bucket(top_plan)
+    )
+    plan = _get_bucket_plan(top_plan, target_bucket) or dict(top_plan)
+    shots = [dict(s) for s in (plan.get("shots") or [])]
     ready_shots = [s for s in shots if s.get("clip_url") or s.get("gif_url")]
     if not ready_shots:
         raise DomainValidationError(
@@ -1709,7 +1715,7 @@ async def render_story_video_mp4(
             "pipeline_status": "stitching",
             "status_message": stitch_label,
         }
-        story.video_reel_plan = new_plan
+        story.video_reel_plan = _save_bucket_plan(top_plan, target_bucket, new_plan)
         await db.flush()
         if gh_ready:
             ok, msg = await trigger_github_stitch_workflow(settings, story_id=str(story.id))
@@ -3315,12 +3321,15 @@ async def submit_ai_video_shots(
     )
     existing_plan = dict(story.video_reel_plan or {})
     existing_video_url = story.video_url
+    prev_top_bucket = _reel_bucket(existing_plan) if existing_plan.get("shots") else None
+    new_bucket = _reel_bucket(plan)
     story.video_reel_plan = _with_preserved_variants(
         existing_plan,
         plan,
         existing_video_url=existing_video_url,
     )
-    story.video_url = None
+    if prev_top_bucket is None or prev_top_bucket == new_bucket:
+        story.video_url = None
     await db.flush()
 
     queued_count = sum(1 for s in shots if s.get("status") in {"pending", "queued", "running"})
@@ -3662,11 +3671,10 @@ async def poll_ai_video_shots(
         return _to_video_plan_response(story, dict(story.video_reel_plan or plan), failures)
 
     if locked == "selfhost_gpu" and plan.get("headless_kaggle"):
-        # Headless Kaggle worker uploads clips directly via /media/worker/* endpoints.
-        if all(s.get("clip_url") or s.get("gif_url") for s in shots) and not story.video_url:
+        # Headless Kaggle/Colab workers upload clips directly via /media/worker/* endpoints.
+        if all(s.get("clip_url") or s.get("gif_url") for s in shots) and not plan.get("video_url") and not story.video_url:
             await _maybe_auto_render_mp4(db, storage=storage, story=story)
-            plan = dict(story.video_reel_plan or plan)
-        return _to_video_plan_response(story, plan, [])
+        return _to_video_plan_response(story, dict(story.video_reel_plan or plan), [])
 
     # Local ngrok selfhost_gpu polling + retry-in-place on the SAME locked model
     gpu_prov = (
@@ -3757,13 +3765,20 @@ async def resume_ai_video_shots(
     video_provider: VideoProvider,
     story_id: uuid.UUID,
     owner_id: str,
+    style_bucket: str | None = None,
 ) -> VideoReelPlanResponse:
-    """Resume paused/failed shots on the EXACT SAME locked model without losing completed clips."""
+    """Resume paused/failed shots on the EXACT SAME locked model inside its own lane (`2d` or `3d`)."""
     story = await stories_service.get_story(db, story_id, owner_id=owner_id)
-    plan = dict(story.video_reel_plan or {})
+    top_plan = dict(story.video_reel_plan or {})
+    target_bucket = (
+        style_bucket.strip().lower()
+        if style_bucket and style_bucket.strip().lower() in {"2d", "3d"}
+        else _reel_bucket(top_plan)
+    )
+    plan = _get_bucket_plan(top_plan, target_bucket) or dict(top_plan)
     shots = [dict(s) for s in (plan.get("shots") or [])]
     if not shots:
-        raise DomainValidationError("No video plan found to resume.")
+        raise DomainValidationError(f"No {target_bucket.upper()} video plan found to resume.")
 
     locked = str(plan.get("locked_provider") or plan.get("provider") or "selfhost_gpu")
     requeued = 0
@@ -3786,14 +3801,14 @@ async def resume_ai_video_shots(
             shot["attempts"] = {r: {"status": "pending", "external_job_id": None, "error": None} for r in racers}
         plan["agnes_next_submit_at"] = now_iso
         plan["zsky_next_submit_at"] = now_iso
-        if "selfhost_gpu" in racers and not _is_headless_worker_recent() and is_kaggle_auto_start_configured(settings):
+        if target_bucket == "3d" and "selfhost_gpu" in racers and not _is_worker_lane_recent("3d") and is_kaggle_auto_start_configured(settings):
             ok, _msg = await trigger_kaggle_kernel(settings)
             plan["auto_started_kaggle"] = ok
             plan["kaggle_last_triggered_at"] = now_iso
     elif locked in {"agnes", "zsky"}:
         plan["next_submit_at"] = datetime.now(UTC).isoformat()
     elif locked == "selfhost_gpu" and plan.get("headless_kaggle"):
-        if not _is_headless_worker_recent() and is_kaggle_auto_start_configured(settings):
+        if target_bucket == "3d" and not _is_worker_lane_recent("3d") and is_kaggle_auto_start_configured(settings):
             ok, _msg = await trigger_kaggle_kernel(settings)
             plan["auto_started_kaggle"] = ok
             plan["kaggle_last_triggered_at"] = datetime.now(UTC).isoformat()
@@ -3836,7 +3851,8 @@ async def resume_ai_video_shots(
         db,
         owner_id=owner_id,
         active_story_id=story.id,
-        reason=f"Paused — GPU worker resumed story '{story.title}'.",
+        style_bucket=target_bucket,
+        reason=f"Paused — {target_bucket.upper()} worker resumed story '{story.title}'.",
     )
     new_plan = {
         **plan,
@@ -3844,9 +3860,9 @@ async def resume_ai_video_shots(
         "pipeline_status": "running",
         "worker_priority_at": datetime.now(UTC).isoformat(),
     }
-    story.video_reel_plan = new_plan
+    story.video_reel_plan = _save_bucket_plan(top_plan, target_bucket, new_plan)
     await db.flush()
-    return _to_video_plan_response(story, new_plan)
+    return _to_video_plan_response(story, dict(story.video_reel_plan or new_plan))
 
 
 async def regenerate_ai_video_shot(
@@ -3856,14 +3872,21 @@ async def regenerate_ai_video_shot(
     story_id: uuid.UUID,
     shot_number: int,
     owner_id: str,
+    style_bucket: str | None = None,
 ) -> VideoReelPlanResponse:
-    """Re-submit one shot on the story's SAME locked model (preserves art style!)."""
+    """Re-submit one shot on the story's SAME locked model inside its own lane (`2d` or `3d`)."""
     story = await stories_service.get_story(db, story_id, owner_id=owner_id)
-    plan = dict(story.video_reel_plan or {})
+    top_plan = dict(story.video_reel_plan or {})
+    target_bucket = (
+        style_bucket.strip().lower()
+        if style_bucket and style_bucket.strip().lower() in {"2d", "3d"}
+        else _reel_bucket(top_plan)
+    )
+    plan = _get_bucket_plan(top_plan, target_bucket) or dict(top_plan)
     shots = [dict(s) for s in (plan.get("shots") or [])]
     target = next((s for s in shots if int(s.get("shot_number") or 0) == shot_number), None)
     if target is None:
-        raise DomainValidationError(f"Shot {shot_number} not found.")
+        raise DomainValidationError(f"Shot {shot_number} not found in {target_bucket.upper()} lane.")
 
     locked = str(plan.get("locked_provider") or plan.get("provider") or "selfhost_gpu")
     shot_style = str(plan.get("visual_style") or "comic_explainer")
@@ -3882,7 +3905,7 @@ async def regenerate_ai_video_shot(
         plan["agnes_next_submit_at"] = now_iso
         plan["zsky_next_submit_at"] = now_iso
         plan["worker_priority_at"] = now_iso
-        if "selfhost_gpu" in racers and not _is_headless_worker_recent() and is_kaggle_auto_start_configured(settings):
+        if target_bucket == "3d" and "selfhost_gpu" in racers and not _is_worker_lane_recent("3d") and is_kaggle_auto_start_configured(settings):
             await trigger_kaggle_kernel(settings)
             plan["kaggle_last_triggered_at"] = now_iso
     elif locked in {"agnes", "zsky"}:
@@ -3892,7 +3915,7 @@ async def regenerate_ai_video_shot(
         now_iso = datetime.now(UTC).isoformat()
         target["status"] = "pending"
         plan["worker_priority_at"] = now_iso
-        if not _is_headless_worker_recent() and is_kaggle_auto_start_configured(settings):
+        if target_bucket == "3d" and not _is_worker_lane_recent("3d") and is_kaggle_auto_start_configured(settings):
             await trigger_kaggle_kernel(settings)
             plan["kaggle_last_triggered_at"] = now_iso
     else:
@@ -3919,11 +3942,12 @@ async def regenerate_ai_video_shot(
         target["external_job_id"] = sub.external_job_id
         target["status"] = sub.status
 
-    new_plan = {**plan, "shots": shots}
-    story.video_reel_plan = new_plan
-    story.video_url = None
+    new_plan = {**plan, "shots": shots, "video_url": None}
+    story.video_reel_plan = _save_bucket_plan(top_plan, target_bucket, new_plan)
+    if _reel_bucket(top_plan) == target_bucket:
+        story.video_url = None
     await db.flush()
-    return _to_video_plan_response(story, new_plan)
+    return _to_video_plan_response(story, dict(story.video_reel_plan or new_plan))
 
 
 # ---------------------------------------------------------------------------
@@ -3950,36 +3974,43 @@ async def _supersede_other_gpu_queues(
     )
     others = list((await db.execute(stmt)).scalars().all())
     superseded_count = 0
+    target_buckets = [style_bucket] if style_bucket in {"2d", "3d"} else ["3d", "2d"]
     for old in others:
-        old_plan = dict(old.video_reel_plan or {})
-        if style_bucket in {"2d", "3d"} and _reel_bucket(old_plan) != style_bucket:
-            continue
-        old_shots = [dict(s) for s in (old_plan.get("shots") or [])]
-        dirty = False
-        if old_plan.get("stitch_status") == "pending":
-            old_plan["stitch_status"] = "cancelled"
-            dirty = True
-        for s in old_shots:
-            if s.get("clip_url") or s.get("gif_url"):
+        top_old_plan = dict(old.video_reel_plan or {})
+        story_dirty = False
+        for bkt in target_buckets:
+            old_plan = _get_bucket_plan(top_old_plan, bkt)
+            if not old_plan:
                 continue
-            attempts = dict(s.get("attempts") or {})
-            if isinstance(attempts.get("selfhost_gpu"), dict):
-                gpu_att = dict(attempts["selfhost_gpu"])
-                if gpu_att.get("status") in {"pending", "queued", "running"}:
-                    gpu_att["status"] = "cancelled"
-                    gpu_att["error"] = reason
-                    attempts["selfhost_gpu"] = gpu_att
-                    s["attempts"] = attempts
-                    dirty = True
-            if (s.get("status") or "pending") in {"pending", "queued", "running"}:
-                s["status"] = "failed"
-                s["error"] = reason
+            old_shots = [dict(s) for s in (old_plan.get("shots") or [])]
+            dirty = False
+            if old_plan.get("stitch_status") == "pending":
+                old_plan["stitch_status"] = "cancelled"
                 dirty = True
-        if dirty:
-            old_plan["shots"] = old_shots
-            old_plan["pipeline_status"] = "paused"
-            old_plan["status_message"] = reason
-            old.video_reel_plan = old_plan
+            for s in old_shots:
+                if s.get("clip_url") or s.get("gif_url"):
+                    continue
+                attempts = dict(s.get("attempts") or {})
+                if isinstance(attempts.get("selfhost_gpu"), dict):
+                    gpu_att = dict(attempts["selfhost_gpu"])
+                    if gpu_att.get("status") in {"pending", "queued", "running"}:
+                        gpu_att["status"] = "cancelled"
+                        gpu_att["error"] = reason
+                        attempts["selfhost_gpu"] = gpu_att
+                        s["attempts"] = attempts
+                        dirty = True
+                if (s.get("status") or "pending") in {"pending", "queued", "running"}:
+                    s["status"] = "failed"
+                    s["error"] = reason
+                    dirty = True
+            if dirty:
+                old_plan["shots"] = old_shots
+                old_plan["pipeline_status"] = "paused"
+                old_plan["status_message"] = reason
+                top_old_plan = _save_bucket_plan(top_old_plan, bkt, old_plan)
+                story_dirty = True
+        if story_dirty:
+            old.video_reel_plan = top_old_plan
             superseded_count += 1
     if superseded_count:
         await db.flush()
@@ -4034,22 +4065,30 @@ async def claim_next_worker_shot(
     """Claim the next pending work item strictly honoring newest explicit submission priority."""
     stmt = select(Story).where(Story.video_reel_plan.isnot(None)).order_by(Story.updated_at.desc())
     stories = list((await db.execute(stmt)).scalars().all())
-    # Sort by explicit `worker_priority_at` (set on Generate/Resume/Render) so polling or
-    # editing an older story NEVER bumps it ahead of the newest story!
-    stories.sort(
-        key=lambda s: str(
-            (s.video_reel_plan or {}).get("worker_priority_at")
-            or (s.updated_at.isoformat() if s.updated_at else "")
-        ),
-        reverse=True,
-    )
+    normalized_bucket = (style_bucket or "all").strip().lower()
+    buckets_to_scan = [normalized_bucket] if normalized_bucket in {"2d", "3d"} else ["3d", "2d"]
+
+    def _lane_candidates() -> list[tuple[str, Story, str, dict[str, Any]]]:
+        items: list[tuple[str, Story, str, dict[str, Any]]] = []
+        for s in stories:
+            top = dict(s.video_reel_plan or {})
+            fallback_ts = s.updated_at.isoformat() if s.updated_at else ""
+            for b in buckets_to_scan:
+                p = _get_bucket_plan(top, b)
+                if not p:
+                    continue
+                prio = str(p.get("worker_priority_at") or top.get("worker_priority_at") or fallback_ts)
+                items.append((prio, s, b, p))
+        items.sort(key=lambda item: item[0], reverse=True)
+        return items
+
+    candidates = _lane_candidates()
     pending_total = 0
 
-    # 1. Prioritize fast ffmpeg stitch jobs (~20s) so finished stories deliver immediately!
-    for story in stories:
+    # 1. Prioritize fast ffmpeg stitch jobs (~20s) per lane so finished stories deliver immediately!
+    for _prio, story, stitch_bucket, plan in candidates:
         if target_story_id is not None and story.id != target_story_id:
             continue
-        plan = dict(story.video_reel_plan or {})
         if plan.get("stitch_status") != "pending":
             continue
         shots = list(plan.get("shots") or [])
@@ -4081,13 +4120,17 @@ async def claim_next_worker_shot(
         elif story.audio_url:
             audio_url = story.audio_url
 
-        story.video_reel_plan = {**plan, "stitch_status": "running", "pipeline_status": "stitching"}
+        top_plan = dict(story.video_reel_plan or {})
+        story.video_reel_plan = _save_bucket_plan(
+            top_plan,
+            stitch_bucket,
+            {**plan, "stitch_status": "running", "pipeline_status": "stitching"},
+        )
         await db.flush()
         signed_upload_url: str | None = None
         public_upload_url: str | None = None
         if isinstance(storage, SupabaseMediaStorage):
             try:
-                stitch_bucket = _reel_bucket(plan)
                 signed_upload_url, public_upload_url = await storage.create_signed_upload_url(
                     path=f"stories/{story.id}/video/final-{stitch_bucket}.mp4",
                 )
@@ -4121,17 +4164,13 @@ async def claim_next_worker_shot(
     if stitch_only:
         return WorkerClaimResponse(stitch_job=None, pending_count=0)
 
-    # 2. Otherwise claim the next pending Kaggle/Colab clip shot from the worker's OWN lane (2d vs 3d).
-    # Reading from `variants[bucket]` lets 3D (Kaggle) and 2D (Colab) run in parallel on the SAME story!
-    normalized_bucket = (style_bucket or "all").strip().lower()
-    buckets_to_scan = [normalized_bucket] if normalized_bucket in {"2d", "3d"} else ["3d", "2d"]
+    # 2. Otherwise claim the next pending Kaggle/Colab clip shot from the worker's OWN lane (2d vs 3d),
+    # strictly ordered by THAT LANE'S `worker_priority_at` (so touching 3D on an older story never
+    # makes Colab grab that older story's 2D shot!).
     claimed_job: WorkerClaimedJob | None = None
-    for story in stories:
-        top_plan = dict(story.video_reel_plan or {})
-        for bkt in buckets_to_scan:
-            plan = _get_bucket_plan(top_plan, bkt)
-            if not plan:
-                continue
+    for _prio, story, bkt, plan in candidates:
+        if True:
+            top_plan = dict(story.video_reel_plan or {})
             locked = str(plan.get("locked_provider") or plan.get("provider") or "")
             is_race_with_gpu = bool(plan.get("race_mode")) and "selfhost_gpu" in (plan.get("racers") or [])
             is_locked_gpu = locked == "selfhost_gpu" and bool(plan.get("headless_kaggle"))
@@ -4397,8 +4436,17 @@ async def complete_worker_stitch(
     if story is None:
         raise DomainValidationError(f"Story '{story_id}' not found.")
 
-    plan = dict(story.video_reel_plan or {})
-    stitch_bucket = _reel_bucket(plan)
+    top_plan = dict(story.video_reel_plan or {})
+    # Detect which lane is currently stitching (so 2D and 3D stitches never overwrite each other).
+    stitch_bucket = _reel_bucket(top_plan)
+    raw_vars = top_plan.get("variants")
+    if isinstance(raw_vars, dict):
+        for candidate_bkt in ("2d", "3d"):
+            v = raw_vars.get(candidate_bkt)
+            if isinstance(v, dict) and v.get("stitch_status") == "running":
+                stitch_bucket = candidate_bkt
+                break
+    plan = _get_bucket_plan(top_plan, stitch_bucket) or dict(top_plan)
     public_url = _with_cache_bust(
         await storage.upload_bytes(
             path=f"stories/{story.id}/video/final-{stitch_bucket}.mp4",
@@ -4409,26 +4457,22 @@ async def complete_worker_stitch(
     shots = list(plan.get("shots") or [])
     ready_count = sum(1 for s in shots if s.get("clip_url") or s.get("gif_url"))
     all_done = bool(shots) and ready_count >= len(shots)
-    story.video_url = public_url
+    if _reel_bucket(top_plan) == stitch_bucket:
+        story.video_url = public_url
     updated_plan = {
         **plan,
         "video_url": public_url,
         "stitch_status": "completed",
         "pipeline_status": "completed" if all_done else "running",
         "status_message": (
-            "Final H.264 .MP4 stitched on Kaggle and ready to download!"
+            f"Final {stitch_bucket.upper()} H.264 .MP4 stitched and ready to download!"
             if all_done
-            else f"Partial .MP4 ready ({ready_count}/{len(shots)} clips)! Remaining clips are still generating."
+            else f"Partial {stitch_bucket.upper()} .MP4 ready ({ready_count}/{len(shots)} clips)! Remaining clips are still generating."
         ),
     }
-    story.video_reel_plan = _with_preserved_variants(
-        plan,
-        updated_plan,
-        existing_video_url=public_url,
-        new_video_url=public_url,
-    )
+    story.video_reel_plan = _save_bucket_plan(top_plan, stitch_bucket, updated_plan)
     await db.flush()
-    return {"status": "completed", "story_id": str(story.id), "video_url": public_url}
+    return {"status": "completed", "story_id": str(story.id), "style_bucket": stitch_bucket, "video_url": public_url}
 
 
 async def complete_worker_stitch_from_url(
@@ -4446,28 +4490,38 @@ async def complete_worker_stitch_from_url(
     if story is None:
         raise DomainValidationError(f"Story '{story_id}' not found.")
 
-    plan = dict(story.video_reel_plan or {})
+    top_plan = dict(story.video_reel_plan or {})
+    stitch_bucket = _reel_bucket(top_plan)
+    if "final-2d.mp4" in cleaned_url:
+        stitch_bucket = "2d"
+    elif "final-3d.mp4" in cleaned_url:
+        stitch_bucket = "3d"
+    else:
+        raw_vars = top_plan.get("variants")
+        if isinstance(raw_vars, dict):
+            for candidate_bkt in ("2d", "3d"):
+                v = raw_vars.get(candidate_bkt)
+                if isinstance(v, dict) and v.get("stitch_status") == "running":
+                    stitch_bucket = candidate_bkt
+                    break
+    plan = _get_bucket_plan(top_plan, stitch_bucket) or dict(top_plan)
     shots = list(plan.get("shots") or [])
     ready_count = sum(1 for s in shots if s.get("clip_url") or s.get("gif_url"))
     all_done = bool(shots) and ready_count >= len(shots)
-    story.video_url = cleaned_url
+    if _reel_bucket(top_plan) == stitch_bucket:
+        story.video_url = cleaned_url
     updated_plan = {
         **plan,
         "video_url": cleaned_url,
         "stitch_status": "completed",
         "pipeline_status": "completed" if all_done else "running",
         "status_message": (
-            "Final H.264 .MP4 stitched on GitHub Actions and ready to download!"
+            f"Final {stitch_bucket.upper()} H.264 .MP4 stitched on GitHub Actions and ready to download!"
             if all_done
-            else f"Partial .MP4 ready ({ready_count}/{len(shots)} clips)! Remaining clips are still generating."
+            else f"Partial {stitch_bucket.upper()} .MP4 ready ({ready_count}/{len(shots)} clips)! Remaining clips are still generating."
         ),
     }
-    story.video_reel_plan = _with_preserved_variants(
-        plan,
-        updated_plan,
-        existing_video_url=cleaned_url,
-        new_video_url=cleaned_url,
-    )
+    story.video_reel_plan = _save_bucket_plan(top_plan, stitch_bucket, updated_plan)
     await db.flush()
     return {"status": "completed", "story_id": str(story.id), "video_url": cleaned_url}
 

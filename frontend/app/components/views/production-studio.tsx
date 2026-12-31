@@ -3,7 +3,7 @@
 import { AnimatePresence, motion } from "motion/react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { ComicReelPlayer } from "~/components/comic-reel-player";
 import { DirectPublishBar } from "~/components/direct-publish-bar";
 import { VideoReelPlayer } from "~/components/video-reel-player";
@@ -297,19 +297,26 @@ function ProductionStudioInner({
     void checkGpuWorker();
   }, []);
 
-  // Adaptive auto-poll: 20-30s for Agnes/ZSky shared queues, 8s for Kaggle Wan 1.3B & stitching.
+  // Adaptive auto-poll: stays active whenever EITHER the 2D or 3D lane has pending/running shots.
   useEffect(() => {
     if (!activeProject.backendId || !videoReelPlan) return;
-    const isStitching = videoReelPlan.pipeline_status === "stitching";
-    const hasPending =
-      isStitching ||
-      videoReelPlan.shots.some(
-        (s) =>
-          s.status === "pending" ||
-          s.status === "queued" ||
-          s.status === "running",
-      );
+    const lanes = [
+      videoReelPlan,
+      videoReelPlan.variants?.["2d"],
+      videoReelPlan.variants?.["3d"],
+    ].filter((l): l is VideoReelPlan => Boolean(l));
+    const hasPending = lanes.some(
+      (l) =>
+        l.pipeline_status === "stitching" ||
+        l.shots.some(
+          (s) =>
+            s.status === "pending" ||
+            s.status === "queued" ||
+            s.status === "running",
+        ),
+    );
     if (!hasPending) return;
+    const isStitching = lanes.some((l) => l.pipeline_status === "stitching");
     const locked = videoReelPlan.locked_provider || videoReelPlan.provider;
     const isRace = !isStitching && locked === "race";
     const isCloudQueue = !isStitching && (locked === "agnes" || locked === "zsky");
@@ -328,18 +335,28 @@ function ProductionStudioInner({
           const mergedVariants = {
             ...(prev?.variants || {}),
             ...(updated.variants || {}),
-            [is2dStyle(updated) ? "2d" : "3d"]: { ...updated, variants: undefined },
           };
+          const updatedBucket = is2dStyle(updated) ? "2d" : "3d";
+          mergedVariants[updatedBucket] =
+            updated.variants?.[updatedBucket] || { ...updated, variants: undefined };
           return { ...updated, variants: mergedVariants };
         });
         if (updated.video_url) setRenderedVideoUrl(updated.video_url);
-        const stillPending =
-          updated.pipeline_status === "stitching" ||
-          updated.shots.some(
-            (s) =>
-              s.status === "pending" ||
-              s.status === "queued" ||
-              s.status === "running",
+        const stillPending = [
+          updated,
+          updated.variants?.["2d"],
+          updated.variants?.["3d"],
+        ]
+          .filter((l): l is VideoReelPlan => Boolean(l))
+          .some(
+            (l) =>
+              l.pipeline_status === "stitching" ||
+              l.shots.some(
+                (s) =>
+                  s.status === "pending" ||
+                  s.status === "queued" ||
+                  s.status === "running",
+              ),
           );
         if (!stillPending) {
           await refreshBackendProject(activeProject.backendId!);
@@ -458,15 +475,44 @@ function ProductionStudioInner({
     }
   };
 
-  const handleResumeAiVideo = async () => {
+  const mergeReelWithVariants = (
+    prev: VideoReelPlan | null,
+    next: VideoReelPlan | null,
+  ): VideoReelPlan | null => {
+    if (!next) return prev;
+    const is2dStyle = (p?: VideoReelPlan | null) =>
+      Boolean(
+        p &&
+          ["comic_explainer", "2d_cartoon", "2d_anime", "storybook_2d"].includes(
+            (p.visual_style || "").toLowerCase(),
+          ),
+      );
+    const mergedVariants = {
+      ...(prev?.variants || {}),
+      ...(next.variants || {}),
+    };
+    const nextBucket = is2dStyle(next) ? "2d" : "3d";
+    if (!mergedVariants[nextBucket]) {
+      mergedVariants[nextBucket] = { ...next, variants: undefined };
+    }
+    if (prev) {
+      const prevBucket = is2dStyle(prev) ? "2d" : "3d";
+      if (!mergedVariants[prevBucket] && prev.shots?.length) {
+        mergedVariants[prevBucket] = { ...prev, variants: undefined };
+      }
+    }
+    return { ...next, variants: mergedVariants };
+  };
+
+  const handleResumeAiVideo = async (bucket?: "2d" | "3d") => {
     if (!activeProject.backendId) return;
     setResumingVideo(true);
     try {
-      const res = await resumeAiVideoShotsApi(activeProject.backendId);
-      setVideoReelPlan(res);
+      const res = await resumeAiVideoShotsApi(activeProject.backendId, bucket);
+      setVideoReelPlan((prev) => mergeReelWithVariants(prev, res));
       await refreshBackendProject(activeProject.backendId);
       notify(
-        `Resumed remaining clips on ${res.locked_model || res.locked_provider} (keeps completed clips & art style!)`,
+        `Resumed remaining ${(bucket || "video").toUpperCase()} clips on ${res.locked_model || res.locked_provider}!`,
         "success",
       );
     } catch (err) {
@@ -479,14 +525,21 @@ function ProductionStudioInner({
     }
   };
 
+  const lastProjectIdRef = useRef<string | null>(null);
   useEffect(() => {
-    setVideoReelPlan(activeProject.videoReelPlan ?? null);
+    const incoming = activeProject.videoReelPlan ?? null;
+    const isNewStory = lastProjectIdRef.current !== activeProject.id;
+    lastProjectIdRef.current = activeProject.id;
+    setVideoReelPlan((prev) => {
+      if (!incoming) return null;
+      return isNewStory ? mergeReelWithVariants(null, incoming) : mergeReelWithVariants(prev, incoming);
+    });
     setRenderedVideoUrl(activeProject.videoUrl);
-    if (activeProject.videoReelPlan) {
-      setVidAspect(activeProject.videoReelPlan.aspect_ratio);
-      setVidStyle(activeProject.videoReelPlan.visual_style);
-      setVidShotSeconds(activeProject.videoReelPlan.target_shot_seconds ?? 4.5);
-      setVidEpisodeNum(activeProject.videoReelPlan.episode_number ?? null);
+    if (incoming) {
+      setVidAspect(incoming.aspect_ratio);
+      setVidStyle(incoming.visual_style);
+      setVidShotSeconds(incoming.target_shot_seconds ?? 4.5);
+      setVidEpisodeNum(incoming.episode_number ?? null);
     } else if (typeof window !== "undefined" && activeProject.backendId) {
       const saved = window.localStorage.getItem(`sv-style-${activeProject.backendId}`);
       if (saved === "3d_animation" || saved === "comic_explainer" || saved === "2d_cartoon") {
@@ -542,12 +595,14 @@ function ProductionStudioInner({
     }
   };
 
-  const handleRegenerateVideoShot = async (shotNumber: number) => {
+  const handleRegenerateVideoShot = async (shotNumber: number, bucket?: "2d" | "3d") => {
     if (!activeProject.backendId) return;
     setRegeneratingShot(shotNumber);
     try {
-      const locked = videoReelPlan?.locked_provider || videoReelPlan?.provider;
-      const targetShot = videoReelPlan?.shots.find((s) => s.shot_number === shotNumber);
+      const lanePlan =
+        (bucket && videoReelPlan?.variants?.[bucket]) || videoReelPlan;
+      const locked = lanePlan?.locked_provider || lanePlan?.provider;
+      const targetShot = lanePlan?.shots.find((s) => s.shot_number === shotNumber);
       const isGpuShot = Boolean(
         locked === "selfhost_gpu" ||
           locked === "race" ||
@@ -557,15 +612,15 @@ function ProductionStudioInner({
           targetShot?.clip_url,
       );
       const res = isGpuShot
-        ? await regenerateAiVideoShotApi(activeProject.backendId, shotNumber)
+        ? await regenerateAiVideoShotApi(activeProject.backendId, shotNumber, bucket)
         : await regenerateVideoReelShotApi(activeProject.backendId, shotNumber, {
             poses_per_shot: vidPosesPerShot,
           });
-      setVideoReelPlan(res);
+      setVideoReelPlan((prev) => mergeReelWithVariants(prev, res));
       await refreshBackendProject(activeProject.backendId);
       notify(
         isGpuShot
-          ? `Re-queued AI clip #${String(shotNumber).padStart(2, "0")} on GPU worker`
+          ? `Re-queued ${(bucket || "").toUpperCase()} clip #${String(shotNumber).padStart(2, "0")} on worker`
           : `Re-animated GIF #${String(shotNumber).padStart(2, "0")}`,
         "success",
       );
@@ -579,13 +634,14 @@ function ProductionStudioInner({
     }
   };
 
-  const handleRenderFinalMp4 = async () => {
+  const handleRenderFinalMp4 = async (bucket?: "2d" | "3d") => {
     if (!activeProject.backendId) return;
     setRenderingFinalMp4(true);
     try {
       const res = await renderStoryVideoMp4Api(activeProject.backendId, {
         aspect_ratio: vidAspect,
         include_subtitles: vidSubtitles,
+        style_bucket: bucket,
       });
       if (res.video_url) {
         setRenderedVideoUrl(res.video_url);
@@ -2121,11 +2177,11 @@ function ProductionStudioInner({
                       title={`${activeProject.title} (2D)`}
                       includeSubtitles={vidSubtitles}
                       onToggleSubtitles={setVidSubtitles}
-                      onRenderMp4={() => void handleRenderFinalMp4()}
+                      onRenderMp4={() => void handleRenderFinalMp4("2d")}
                       renderingMp4={renderingFinalMp4}
-                      onRegenerateShot={(n) => void handleRegenerateVideoShot(n)}
+                      onRegenerateShot={(n) => void handleRegenerateVideoShot(n, "2d")}
                       regeneratingShot={regeneratingShot}
-                      onResume={() => void handleResumeAiVideo()}
+                      onResume={() => void handleResumeAiVideo("2d")}
                       resuming={resumingVideo}
                     />
                     {videoUrl2d && activeProject.backendId && (
@@ -2419,11 +2475,11 @@ function ProductionStudioInner({
                       title={`${activeProject.title} (3D)`}
                       includeSubtitles={vidSubtitles}
                       onToggleSubtitles={setVidSubtitles}
-                      onRenderMp4={() => void handleRenderFinalMp4()}
+                      onRenderMp4={() => void handleRenderFinalMp4("3d")}
                       renderingMp4={renderingFinalMp4}
-                      onRegenerateShot={(n) => void handleRegenerateVideoShot(n)}
+                      onRegenerateShot={(n) => void handleRegenerateVideoShot(n, "3d")}
                       regeneratingShot={regeneratingShot}
-                      onResume={() => void handleResumeAiVideo()}
+                      onResume={() => void handleResumeAiVideo("3d")}
                       resuming={resumingVideo}
                     />
                     {videoUrl3d && activeProject.backendId && (
