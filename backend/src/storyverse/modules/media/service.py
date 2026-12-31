@@ -3330,7 +3330,7 @@ async def submit_ai_video_shots(
             "headless_kaggle": use_headless_kaggle,
         },
     )
-    return _to_video_plan_response(story, plan, failures)
+    return _to_video_plan_response(story, dict(story.video_reel_plan or plan), failures)
 
 
 async def _advance_agnes_plan(
@@ -3636,7 +3636,7 @@ async def poll_ai_video_shots(
             agnes_prov=AgnesVideoProvider(settings),
             zsky_prov=ZSkyVideoProvider(settings),
         )
-        return _to_video_plan_response(story, plan, failures)
+        return _to_video_plan_response(story, dict(story.video_reel_plan or plan), failures)
 
     if locked == "agnes":
         plan, _changed, failures = await _advance_agnes_plan(
@@ -3645,7 +3645,7 @@ async def poll_ai_video_shots(
             storage=storage,
             agnes_prov=AgnesVideoProvider(settings),
         )
-        return _to_video_plan_response(story, plan, failures)
+        return _to_video_plan_response(story, dict(story.video_reel_plan or plan), failures)
 
     if locked == "zsky":
         plan, _changed, failures = await _advance_zsky_plan(
@@ -3654,7 +3654,7 @@ async def poll_ai_video_shots(
             storage=storage,
             zsky_prov=ZSkyVideoProvider(settings),
         )
-        return _to_video_plan_response(story, plan, failures)
+        return _to_video_plan_response(story, dict(story.video_reel_plan or plan), failures)
 
     if locked == "selfhost_gpu" and plan.get("headless_kaggle"):
         # Headless Kaggle worker uploads clips directly via /media/worker/* endpoints.
@@ -3743,7 +3743,7 @@ async def poll_ai_video_shots(
             await _maybe_auto_render_mp4(db, storage=storage, story=story)
             plan = dict(story.video_reel_plan or plan)
 
-    return _to_video_plan_response(story, plan, failures)
+    return _to_video_plan_response(story, dict(story.video_reel_plan or plan), failures)
 
 
 async def resume_ai_video_shots(

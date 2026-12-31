@@ -273,6 +273,7 @@ function ProductionStudioInner({
   const [checkingGpu, setCheckingGpu] = useState(false);
   const [useKeyframeI2V, setUseKeyframeI2V] = useState(true);
   const [submittingGpu, setSubmittingGpu] = useState(false);
+  const [error2d, setError2d] = useState<string | null>(null);
   const [resumingVideo, setResumingVideo] = useState(false);
   const [preferredProvider, setPreferredProvider] = useState<
     "auto" | "agnes" | "zsky" | "selfhost_gpu" | "flux_motion"
@@ -382,6 +383,7 @@ function ProductionStudioInner({
   const handleSubmitColab2dVideo = async () => {
     if (!activeProject.backendId) return;
     setSubmittingGpu(true);
+    setError2d(null);
     try {
       const res = await submitAiVideoShotsApi(activeProject.backendId, {
         aspect_ratio: vidAspect,
@@ -392,19 +394,35 @@ function ProductionStudioInner({
         use_keyframe_i2v: false,
         preferred_provider: "selfhost_gpu",
       });
-      setVideoReelPlan(res);
+      setVideoReelPlan((prev) => {
+        const mergedVariants = {
+          ...(prev?.variants || {}),
+          ...(res.variants || {}),
+          "2d": { ...res, variants: undefined },
+        };
+        if (
+          prev &&
+          !mergedVariants["3d"] &&
+          !["comic_explainer", "2d_cartoon", "2d_anime", "storybook_2d"].includes(
+            (prev.visual_style || "").toLowerCase(),
+          )
+        ) {
+          mergedVariants["3d"] = { ...prev, variants: undefined };
+        }
+        return { ...res, variants: mergedVariants };
+      });
+      selectFreeFormat("video_2d");
       if (res.video_url) setRenderedVideoUrl(res.video_url);
       await refreshBackendProject(activeProject.backendId);
       notify(
         res.status_message ||
-          "Queued 2D video clips for your Colab Wan 2.1 worker (style_bucket=2d)!",
+          `Queued ${res.shots.length} 2D video clips for Colab Wan 2.1 (style_bucket=2d)!`,
         res.failures.length > 0 ? "info" : "success",
       );
     } catch (err) {
-      notify(
-        err instanceof Error ? err.message : "Failed to queue 2D video jobs.",
-        "info",
-      );
+      const msg = err instanceof Error ? err.message : "Failed to queue 2D video jobs.";
+      setError2d(msg);
+      notify(msg, "info");
     } finally {
       setSubmittingGpu(false);
     }
@@ -2026,6 +2044,11 @@ function ProductionStudioInner({
                       </span>
                     </button>
                   </div>
+                  {error2d && (
+                    <p className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-[11.5px] text-red-800">
+                      <strong>Could not queue 2D video:</strong> {error2d}
+                    </p>
+                  )}
                 </div>
 
                 {plan2d ? (
