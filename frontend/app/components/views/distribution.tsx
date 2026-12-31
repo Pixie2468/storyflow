@@ -131,7 +131,7 @@ function DistributionCentreInner({
         return;
       }
     }
-    notify("No rendered MP4 yet. Render a full or partial MP4 in Production Studio first.", "info");
+    notify("No rendered MP4 yet. Render a full or partial MP4 in Board first.", "info");
   };
 
   return (
@@ -140,7 +140,7 @@ function DistributionCentreInner({
       <header className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pb-6 border-b border-sv-border">
         <div>
           <p className="sv-mono-label text-sv-accent mb-2">
-            05 · Broadcast Release Deck
+            05 · Release
           </p>
           <h1 className="font-editorial text-[2.8rem] sm:text-[3.4rem] leading-[0.98] font-normal tracking-[-0.03em] text-sv-text">
             Release &amp; schedule
@@ -547,7 +547,7 @@ function DistributionCentreInner({
               {activeProject.title}
             </div>
             <p className="text-xs text-white/60 mt-2 max-w-sm leading-relaxed">
-              No rendered MP4 yet. Head to Production Studio to render a full or partial MP4 video.
+              No rendered MP4 yet. Head to Board to render a full or partial MP4 video.
             </p>
           </div>
         )}

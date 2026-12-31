@@ -60,7 +60,7 @@ export default function ScriptStudio() {
   if (!activeProject) {
     return (
       <EmptyProjectState
-        eyebrow="02 · Script Studio"
+        eyebrow="02 · Script"
         title="No script selected"
         description="Create a story brief first so Story Flow can generate your outline and stream episode scripts."
       />
@@ -756,7 +756,7 @@ function ScriptStudioInner({ activeProject }: { activeProject: StoryProject }) {
                   href="/character-vault"
                   className="text-[12px] font-medium text-sv-text-secondary hover:text-sv-text inline-flex items-center gap-1"
                 >
-                  <span>Next: Character Vault</span>
+                  <span>Next: Cast</span>
                   <IconArrowRight className="size-3.5" />
                 </Link>
               </div>
@@ -968,7 +968,7 @@ function ScriptStudioInner({ activeProject }: { activeProject: StoryProject }) {
                   href="/character-vault"
                   className="sv-btn-secondary text-xs py-1.5 px-3"
                 >
-                  Open Character Vault →
+                  Open Cast →
                 </Link>
               </div>
 
@@ -1541,7 +1541,7 @@ function ScriptStudioInner({ activeProject }: { activeProject: StoryProject }) {
                     href="/production-studio"
                     className="sv-btn-primary w-full py-2.5"
                   >
-                    <span>Move to Storyboard</span>
+                    <span>Next: Board</span>
                     <IconArrowRight className="size-3.5" />
                   </Link>
                 )}

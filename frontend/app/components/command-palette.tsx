@@ -62,7 +62,7 @@ export function CommandPalette({
       {
         id: "action-new",
         group: "Actions",
-        label: "Create new story brief",
+        label: "New brief",
         hint: "Step 01",
         Icon: IconPlus,
         action: () => router.push("/story-creation"),
@@ -78,7 +78,7 @@ export function CommandPalette({
       {
         id: "nav-script",
         group: "Navigate",
-        label: "Script Studio",
+        label: "Script",
         hint: "Step 02",
         Icon: IconFileText,
         action: () => router.push("/script-studio"),
@@ -86,7 +86,7 @@ export function CommandPalette({
       {
         id: "nav-cast",
         group: "Navigate",
-        label: "Character Vault",
+        label: "Cast",
         hint: "Step 03",
         Icon: IconVoice,
         action: () => router.push("/character-vault"),
@@ -94,7 +94,7 @@ export function CommandPalette({
       {
         id: "nav-prod",
         group: "Navigate",
-        label: "Production Studio",
+        label: "Board",
         hint: "Step 04",
         Icon: IconClapperboard,
         action: () => router.push("/production-studio"),
@@ -102,7 +102,7 @@ export function CommandPalette({
       {
         id: "nav-dist",
         group: "Navigate",
-        label: "Distribution & Schedule",
+        label: "Release",
         hint: "Step 05",
         Icon: IconCalendar,
         action: () => router.push("/distribution"),

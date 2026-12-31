@@ -259,7 +259,7 @@ export default function StoryCreation() {
       <div className="space-y-9 min-w-0">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <span className="sv-mono-label text-sv-accent">
-            01 · Story Brief Composer
+            01 · Brief
           </span>
           {backendConnected === false && (
             <span className="text-[11.5px] font-mono text-sv-warning">
@@ -422,8 +422,8 @@ export default function StoryCreation() {
                   {
                     id: "video" as StoryMediaMode,
                     title: "Video Story",
-                    badge: "MiniMax H3 · Bollywood",
-                    desc: "Bollywood 2D or 3D video with character refs, Indian-accent English / Hindi lip-sync & native audio on Kaggle T4×2.",
+                    badge: "MiniMax H3 · Lip-sync",
+                    desc: "2D or 3D animated video with character refs, multilingual lip-sync & native audio on Kaggle T4×2.",
                   },
                 ]
               ).map((opt) => {
@@ -481,11 +481,11 @@ export default function StoryCreation() {
                     id: "2d" as const,
                     title: "2D Indian Cartoon",
                     badge: "Flat bold-ink · Recommended",
-                    desc: "Clean flat 2D Bollywood vector look, centered framing, zero anime or stall text.",
+                    desc: "Clean flat 2D vector look, centered framing, zero anime or stall text.",
                   },
                   {
                     id: "3d" as const,
-                    title: "3D Bollywood Animation",
+                    title: "3D Stylized Animation",
                     badge: "Stylized 3D",
                     desc: "Warm Pixar-inspired stylized 3D animated short look with golden lighting.",
                   },
@@ -578,68 +578,6 @@ export default function StoryCreation() {
                   );
                 })}
               </div>
-            </div>
-          </div>
-
-          {/* 2D vs 3D Visual Style Selector */}
-          <div>
-            <div className="flex items-baseline justify-between mb-3">
-              <h2 className="sv-mono-label">Visual style</h2>
-              <span className="text-[11.5px] text-sv-text-muted">
-                Applied to thumbnail, cast portraits, and video
-              </span>
-            </div>
-            <div className="grid sm:grid-cols-2 gap-3">
-              {(
-                [
-                  {
-                    id: "2d" as const,
-                    title: "2D Indian Cartoon",
-                    badge: "Flat bold-ink · Recommended",
-                    desc: "Clean flat 2D Bollywood vector look, centered framing, zero anime or stall text.",
-                  },
-                  {
-                    id: "3d" as const,
-                    title: "3D Bollywood Animation",
-                    badge: "Stylized 3D",
-                    desc: "Warm Pixar-inspired stylized 3D animated short look with golden lighting.",
-                  },
-                ]
-              ).map((opt) => {
-                const active = visualStylePref === opt.id;
-                return (
-                  <button
-                    key={opt.id}
-                    type="button"
-                    onClick={() => setVisualStylePref(opt.id)}
-                    className={`p-3.5 rounded-xl border text-left transition-colors cursor-pointer ${
-                      active
-                        ? "bg-sv-ink border-sv-ink text-white"
-                        : "bg-sv-surface border-sv-border text-sv-text hover:border-sv-border-strong"
-                    }`}
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="font-medium text-[13.5px]">{opt.title}</span>
-                      <span
-                        className={`font-mono text-[9.5px] uppercase tracking-[0.05em] px-2 py-0.5 rounded-full ${
-                          active
-                            ? "bg-white/15 text-white"
-                            : "bg-sv-surface-subtle text-sv-text-muted"
-                        }`}
-                      >
-                        {opt.badge}
-                      </span>
-                    </div>
-                    <p
-                      className={`text-[12px] leading-relaxed mt-1 ${
-                        active ? "text-white/75" : "text-sv-text-secondary"
-                      }`}
-                    >
-                      {opt.desc}
-                    </p>
-                  </button>
-                );
-              })}
             </div>
           </div>
 

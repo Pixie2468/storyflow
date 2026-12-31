@@ -363,7 +363,7 @@ export default function CharacterVault() {
       <header className="flex flex-col lg:flex-row lg:items-end justify-between gap-6 pb-7 border-b border-sv-border">
         <div>
           <p className="sv-mono-label text-sv-accent mb-2">
-            03 · Character Vault
+            03 · Cast
           </p>
           <h1 className="font-editorial text-[2.8rem] sm:text-[3.5rem] leading-[0.98] font-normal tracking-[-0.03em] text-sv-text">
             Casting board

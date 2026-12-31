@@ -138,7 +138,7 @@ export default function ProductionStudio() {
   if (!activeProject) {
     return (
       <EmptyProjectState
-        eyebrow="04 · Board & Render"
+        eyebrow="04 · Board"
         title="No storyboard active"
         description="Create a story brief first to configure aspect ratio, style, cast links, and storyboard frames."
       />
@@ -956,7 +956,7 @@ function ProductionStudioInner({
         <div className="min-w-0">
           <div className="flex items-center gap-2.5 mb-2">
             <span className="sv-mono-label text-sv-accent">
-              04 · Production Monitor
+              04 · Board
             </span>
             <span className="text-sv-border-strong">·</span>
             <label htmlFor="prod-project-select" className="sr-only">
@@ -1043,7 +1043,7 @@ function ProductionStudioInner({
             </button>
           </div>
 
-          {!isVoiceMode && (
+          {!isVoiceMode && videoPlanTier === "creator_studio" && (
             <>
               {prod.storyboardStatus === "ready" && (
                 <>
@@ -1240,7 +1240,7 @@ function ProductionStudioInner({
                 href="/character-vault"
                 className="sv-btn-secondary py-2 px-3 text-xs"
               >
-                Vault
+                Cast
               </Link>
             </div>
           </div>
@@ -1561,7 +1561,7 @@ function ProductionStudioInner({
                     href="/script-studio"
                     className="inline-flex items-center gap-1 text-xs font-medium text-sv-accent hover:underline pt-1"
                   >
-                    Draft full episode scripts in Script Studio <IconArrowUpRight className="size-3" />
+                    Draft full episode scripts in Script <IconArrowUpRight className="size-3" />
                   </Link>
                 </div>
               )}
@@ -1614,7 +1614,7 @@ function ProductionStudioInner({
                   </div>
                   {!ep.generated && (
                     <p className="text-[12px] text-sv-text-muted mt-0.5">
-                      Draft this episode in Script Studio before generating episode audio.
+                      Draft this episode in Script before generating episode audio.
                     </p>
                   )}
                 </div>
@@ -1940,7 +1940,7 @@ function ProductionStudioInner({
                             <option value="auto">Auto race (Agnes + ZSky + Kaggle MiniMax H3 / Wan)</option>
                             <option value="agnes">Agnes AI (720p · 12s · async)</option>
                             <option value="zsky">ZSky AI (720p · 5s · synced audio)</option>
-                            <option value="selfhost_gpu">Kaggle T4×2 · MiniMax H3 Turbo INT8 (Bollywood + lip-sync)</option>
+                            <option value="selfhost_gpu">Kaggle T4×2 · MiniMax H3 Turbo INT8 (Character refs + lip-sync)</option>
                             <option value="flux_motion">FLUX Motion Clips ($0 instant)</option>
                           </select>
                         </div>
@@ -2482,7 +2482,7 @@ function ProductionStudioInner({
               href="/character-vault"
               className="text-[11.5px] font-medium text-sv-accent hover:underline inline-flex items-center gap-0.5"
             >
-              Vault <IconArrowUpRight className="size-3" />
+              Cast <IconArrowUpRight className="size-3" />
             </Link>
           </div>
           <div className="flex items-center -space-x-2 mb-2.5">
@@ -2558,7 +2558,7 @@ function ProductionStudioInner({
             onClick={() => router.push("/distribution")}
             className="sv-btn-primary text-xs py-1.5 px-4"
           >
-            <span>Open Release Deck</span>
+            <span>Open Release</span>
             <IconArrowRight className="size-3.5" />
           </button>
         </div>
