@@ -4181,12 +4181,85 @@ async def claim_next_worker_shot(
     if stitch_only:
         return WorkerClaimResponse(stitch_job=None, pending_count=0)
 
-    # 2. Otherwise claim the next pending Kaggle/Colab clip shot from the worker's OWN lane (2d vs 3d),
-    # strictly ordered by THAT LANE'S `worker_priority_at` (so touching 3D on an older story never
-    # makes Colab grab that older story's 2D shot!).
+    # 2. Enforce STRICT single-active-pool per lane (`2d` or `3d`):
+    # Keep ONLY the newest active story per bucket and auto-cancel every older/paused/stale
+    # pool in that same bucket right away so restarted notebooks NEVER pull ghost old jobs!
+    def _is_gpu_lane(p: dict[str, Any]) -> bool:
+        lk = str(p.get("locked_provider") or p.get("provider") or "")
+        return (bool(p.get("race_mode")) and "selfhost_gpu" in (p.get("racers") or [])) or (
+            lk == "selfhost_gpu" and bool(p.get("headless_kaggle"))
+        )
+
+    def _has_unfinished_gpu_shot(p: dict[str, Any]) -> bool:
+        for sh in (p.get("shots") or []):
+            if sh.get("clip_url") or sh.get("gif_url"):
+                continue
+            if (sh.get("status") or "pending") in {"pending", "queued", "running"}:
+                return True
+            gpu_att = (sh.get("attempts") or {}).get("selfhost_gpu") or {}
+            if gpu_att.get("status") in {"pending", "queued", "running"}:
+                return True
+        return False
+
+    active_winner_by_bucket: dict[str, uuid.UUID] = {}
+    for _prio, st, bkt, pl in candidates:
+        if bkt in active_winner_by_bucket:
+            continue
+        if str(pl.get("pipeline_status") or "").lower() in {"paused", "cancelled"}:
+            continue
+        if not _is_gpu_lane(pl):
+            continue
+        if _has_unfinished_gpu_shot(pl):
+            active_winner_by_bucket[bkt] = st.id
+
+    pruned_any = False
+    for _prio, st, bkt, pl in candidates:
+        winner_id = active_winner_by_bucket.get(bkt)
+        if winner_id is None or st.id == winner_id:
+            continue
+        if not _has_unfinished_gpu_shot(pl) and pl.get("stitch_status") != "pending":
+            continue
+        if not _is_gpu_lane(pl):
+            continue
+        p_shots = [dict(s) for s in (pl.get("shots") or [])]
+        dirty = False
+        if pl.get("stitch_status") == "pending":
+            pl["stitch_status"] = "cancelled"
+            dirty = True
+        for sh in p_shots:
+            if sh.get("clip_url") or sh.get("gif_url"):
+                continue
+            if (sh.get("status") or "pending") in {"pending", "queued", "running"}:
+                sh["status"] = "cancelled"
+                sh["claimed_at"] = None
+                sh["error"] = f"Auto-cancelled — {bkt.upper()} worker switched to newest active story."
+                dirty = True
+            attempts = dict(sh.get("attempts") or {})
+            if isinstance(attempts.get("selfhost_gpu"), dict):
+                ga = dict(attempts["selfhost_gpu"])
+                if ga.get("status") in {"pending", "queued", "running"}:
+                    ga["status"] = "cancelled"
+                    ga["claimed_at"] = None
+                    ga["error"] = f"Auto-cancelled — {bkt.upper()} worker switched to newest active story."
+                    attempts["selfhost_gpu"] = ga
+                    sh["attempts"] = attempts
+                    dirty = True
+        if dirty:
+            pl["shots"] = p_shots
+            pl["pipeline_status"] = "cancelled"
+            pl["status_message"] = f"Auto-cancelled — {bkt.upper()} worker switched to newest active story."
+            st.video_reel_plan = _save_bucket_plan(dict(st.video_reel_plan or {}), bkt, pl)
+            pruned_any = True
+    if pruned_any:
+        await db.flush()
+        candidates = _lane_candidates()
+
+    # 3. Claim the next pending shot strictly from the winning active story for each lane!
     claimed_job: WorkerClaimedJob | None = None
     for _prio, story, bkt, plan in candidates:
         if True:
+            if active_winner_by_bucket.get(bkt) != story.id:
+                continue
             if str(plan.get("pipeline_status") or "").lower() in {"paused", "cancelled"}:
                 continue
             top_plan = dict(story.video_reel_plan or {})
