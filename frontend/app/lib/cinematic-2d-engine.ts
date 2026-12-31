@@ -3,7 +3,10 @@ import type {
   AudioTimelineBeat,
   EpisodeScript,
   StoryProject,
+  WordTiming,
 } from "~/data/seed";
+
+export type MouthViseme = "closed" | "wide_a" | "round_o" | "smile_e" | "teeth_fv";
 
 export type DirectorEnvironment =
   | "indian_chai_street"
@@ -172,6 +175,7 @@ export interface DirectorShot {
   transition_in: DirectorTransition;
   sfx_cue: DirectorSfx;
   banner_text?: string | null;
+  word_timings?: WordTiming[];
 }
 
 export interface DirectorReelPlan {
@@ -885,7 +889,17 @@ export function compileDirectorReelFromProject(
   // Build beats from exact audioTimeline first, else script scenes, else premise
   const timeline: AudioTimelineBeat[] = project.audioTimeline ?? [];
   let exactSync = false;
-  const beats: Array<{ epNum: number; scNum: number; speaker: string; text: string; ctx: string; start: number; end: number }> = [];
+  const beats: Array<{
+    epNum: number;
+    scNum: number;
+    speaker: string;
+    text: string;
+    ctx: string;
+    start: number;
+    end: number;
+    emotion?: string | null;
+    word_timings?: WordTiming[];
+  }> = [];
 
   const sceneCtxMap = new Map<string, string>();
   for (const sc of ep?.scenes ?? []) {
@@ -897,14 +911,25 @@ export function compileDirectorReelFromProject(
     const src = filtered.length > 0 ? filtered : timeline;
     const baseOff = src[0]?.start_sec ?? 0;
     src.forEach((b) => {
+      const localStart = Math.max(0, b.start_sec - baseOff);
+      const shotTimings =
+        b.word_timings && b.word_timings.length > 0
+          ? b.word_timings.map((wt) => ({
+              word: wt.word,
+              start_sec: Number(Math.max(0, wt.start_sec - b.start_sec).toFixed(3)),
+              duration_sec: Number(Math.max(0.05, wt.duration_sec).toFixed(3)),
+            }))
+          : undefined;
       beats.push({
         epNum: b.episode_number,
         scNum: b.scene_number,
         speaker: b.speaker,
         text: b.text,
         ctx: sceneCtxMap.get(`${b.episode_number}-${b.scene_number}`) ?? "",
-        start: Math.max(0, b.start_sec - baseOff),
-        end: Math.max(0.5, b.end_sec - baseOff),
+        start: localStart,
+        end: Math.max(localStart + 0.5, b.end_sec - baseOff),
+        emotion: b.emotion ?? null,
+        word_timings: shotTimings,
       });
     });
     exactSync = true;
@@ -954,7 +979,20 @@ export function compileDirectorReelFromProject(
     const env = pickEnvFromText(combined, genre);
     const tod = pickTimeFromText(combined, genre);
     const atmo = pickAtmoFromText(combined, env, tod);
-    const emo = pickEmotionFromText(b.text);
+    const validEmotions: DirectorEmotion[] = [
+      "neutral",
+      "happy",
+      "angry",
+      "sad",
+      "shocked",
+      "smirk",
+      "worried",
+      "thinking",
+    ];
+    const emoTag = b.emotion && validEmotions.includes(b.emotion as DirectorEmotion)
+      ? (b.emotion as DirectorEmotion)
+      : null;
+    const emo = emoTag ?? pickEmotionFromText(b.text);
     const act = pickActionFromText(combined, emo, idx);
     const prop = pickPropFromText(combined);
     const fx = pickFxFromText(b.text, emo);
@@ -1001,6 +1039,7 @@ export function compileDirectorReelFromProject(
       transition_in: idx === 0 || (idx > 0 && b.scNum !== beats[idx - 1].scNum) ? "fade" : "cut",
       sfx_cue: fx === "lightning" || fx === "impact_flash" ? "impact" : fx === "idea_bulb" ? "chime" : "none",
       banner_text: null,
+      word_timings: b.word_timings,
     };
   });
 
@@ -1934,6 +1973,7 @@ function drawFilmCharacter(
     prop: DirectorProp;
     isSpeaking: boolean;
     lipOpen: number; // 0..1 live audio or syllable amplitude
+    viseme?: MouthViseme;
     t: number;
     tNorm: number;
     grade: LightingGrade;
@@ -1951,6 +1991,7 @@ function drawFilmCharacter(
     prop,
     isSpeaking,
     lipOpen,
+    viseme,
     t,
     tNorm,
     grade,
@@ -2368,7 +2409,7 @@ function drawFilmCharacter(
     ctx.fill();
   }
 
-  // ── Multi-Shape LIVE Audio Lip-Sync Mouth ──
+  // ── Multi-Shape Viseme + LIVE Audio Lip-Sync Mouth ──
   const mX = eyeShift;
   const mY = 26;
   const openAmt = isSpeaking ? clamp01(lipOpen) : 0;
@@ -2381,7 +2422,38 @@ function drawFilmCharacter(
     ctx.ellipse(mX, mY + 1, 9, 10 + openAmt * 4, 0, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
+  } else if (isSpeaking && viseme === "round_o" && openAmt > 0.08) {
+    // Rounded O / U / W vowel shape
+    const rX = 5.5 + openAmt * 2.5;
+    const rY = 6.5 + openAmt * 4.5;
+    ctx.fillStyle = "#6e2324";
+    ctx.beginPath();
+    ctx.ellipse(mX, mY + 2, rX, rY, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+  } else if (isSpeaking && viseme === "teeth_fv" && openAmt > 0.08) {
+    // Crisp F / V / S / T consonant shape with visible teeth line
+    const mW = 12.5;
+    const mH = 4.2 + openAmt * 3;
+    ctx.fillStyle = "#7a2526";
+    roundRect(ctx, mX - mW, mY - mH / 2 + 1, mW * 2, mH, 4);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(mX - mW + 2, mY - mH / 2 + 2, (mW - 2) * 2, Math.max(2.5, mH * 0.62));
+  } else if (isSpeaking && viseme === "smile_e" && openAmt > 0.08) {
+    // Wide E / I / Y vowel shape
+    const mW = 13.5 + openAmt * 2.5;
+    const mH = 4.5 + openAmt * 6.5;
+    ctx.fillStyle = "#7a2526";
+    ctx.beginPath();
+    ctx.ellipse(mX, mY + 1, mW, mH, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(mX - mW * 0.72, mY - mH + 2, mW * 1.44, 3.6);
   } else if (openAmt > 0.14) {
+    // Open A / O syllable shape
     const mH = 4 + openAmt * 11;
     const mW = emotion === "happy" ? 13 : 10 + openAmt * 3;
     ctx.fillStyle = "#7a2526";
@@ -2718,6 +2790,40 @@ export function estimateSyllableLipOpen(dialogue: string, localSec: number, durS
   return clamp01(wave * pauseGate * 0.92);
 }
 
+function wordToViseme(word: string, progress: number): MouthViseme {
+  const clean = word.toLowerCase().replace(/[^a-z\u0900-\u097f\u0a80-\u0aff]/g, "");
+  if (!clean) return "closed";
+  const idx = Math.min(clean.length - 1, Math.max(0, Math.floor(progress * clean.length)));
+  const ch = clean[idx];
+  if ("bmpमपबभ".includes(ch)) return "closed";
+  if ("ouwoवओऔऊउઓઔઊઉ".includes(ch)) return "round_o";
+  if ("eiyeइईएऐઈએઐ".includes(ch)) return "smile_e";
+  if ("fvsztdthफवसतथदध".includes(ch)) return "teeth_fv";
+  return "wide_a";
+}
+
+function getActiveWordAndViseme(
+  shot: DirectorShot,
+  localSec: number,
+): { activeIndex: number; viseme: MouthViseme; energy: number } {
+  const timings = shot.word_timings;
+  if (!timings || timings.length === 0) {
+    return { activeIndex: -1, viseme: "wide_a", energy: 0 };
+  }
+  for (let i = 0; i < timings.length; i++) {
+    const wt = timings[i];
+    const start = wt.start_sec;
+    const end = start + Math.max(0.06, wt.duration_sec);
+    if (localSec >= start && localSec <= end) {
+      const p = clamp01((localSec - start) / Math.max(0.06, end - start));
+      // Smooth open/close arch inside each spoken word
+      const energy = clamp01(Math.sin(p * Math.PI) * 0.95 + 0.12);
+      return { activeIndex: i, viseme: wordToViseme(wt.word, p), energy };
+    }
+  }
+  return { activeIndex: -1, viseme: "closed", energy: 0 };
+}
+
 export function renderDirectorFrame(
   ctx: CanvasRenderingContext2D,
   w: number,
@@ -2794,10 +2900,17 @@ export function renderDirectorFrame(
 
   const speakingLead = shot.speaker_role === "lead" || shot.speaker_role === "narrator";
   const speakingOther = shot.speaker_role === "other";
+  const timedWord = getActiveWordAndViseme(shot, localSec);
   const lipLevel =
     typeof options?.liveLipOpen === "number"
-      ? options.liveLipOpen
-      : estimateSyllableLipOpen(shot.dialogue, localSec, dur);
+      ? shot.word_timings && shot.word_timings.length > 0
+        ? Math.max(options.liveLipOpen * 0.72, timedWord.energy * 0.92)
+        : options.liveLipOpen
+      : shot.word_timings && shot.word_timings.length > 0
+        ? timedWord.energy
+        : estimateSyllableLipOpen(shot.dialogue, localSec, dur);
+  const activeViseme: MouthViseme =
+    shot.word_timings && shot.word_timings.length > 0 ? timedWord.viseme : "wide_a";
 
   // Movement offsets for walk_in / walk_out / run_across
   const actorSlide = (act: DirectorAction, facing: 1 | -1): number => {
@@ -2819,6 +2932,7 @@ export function renderDirectorFrame(
       prop: shot.lead_prop,
       isSpeaking: speakingLead && lipLevel > 0.04,
       lipOpen: speakingLead ? lipLevel : 0,
+      viseme: speakingLead ? activeViseme : "closed",
       t: localSec,
       tNorm,
       grade,
@@ -2835,6 +2949,7 @@ export function renderDirectorFrame(
       prop: shot.other_prop,
       isSpeaking: speakingOther && lipLevel > 0.04,
       lipOpen: speakingOther ? lipLevel : 0,
+      viseme: speakingOther ? activeViseme : "closed",
       t: localSec,
       tNorm,
       grade,
@@ -2852,6 +2967,7 @@ export function renderDirectorFrame(
       prop: shot.other_prop,
       isSpeaking: speakingOther || (speakingLead && lipLevel > 0.04),
       lipOpen: lipLevel,
+      viseme: activeViseme,
       t: localSec,
       tNorm,
       grade,
@@ -2967,17 +3083,68 @@ export function renderDirectorFrame(
     }
 
     ctx.font = `700 ${fontSz}px Inter, system-ui, sans-serif`;
-    const lines = wrapText(ctx, shot.dialogue, maxW).slice(0, 2);
-    const lh = fontSz * 1.26;
-    lines.forEach((line, i) => {
-      const ly = h - (isPortrait ? 48 : 34) - (lines.length - 1 - i) * lh;
-      ctx.strokeStyle = "rgba(0,0,0,0.85)";
-      ctx.lineWidth = 6;
-      ctx.lineJoin = "round";
-      ctx.strokeText(line, w / 2, ly);
-      ctx.fillStyle = "#ffffff";
-      ctx.fillText(line, w / 2, ly);
-    });
+    const lh = fontSz * 1.28;
+    const activeWords = shot.word_timings;
+    if (activeWords && activeWords.length > 0 && timedWord.activeIndex >= 0) {
+      // Word-level karaoke subtitle window (max 2 lines centered around active word)
+      const wrappedTokens: Array<Array<{ word: string; idx: number }>> = [];
+      let curLine: Array<{ word: string; idx: number }> = [];
+      let curWidth = 0;
+      const spaceW = ctx.measureText(" ").width;
+      activeWords.forEach((wt, idx) => {
+        const wText = wt.word;
+        const ww = ctx.measureText(wText).width;
+        if (curLine.length > 0 && curWidth + spaceW + ww > maxW) {
+          wrappedTokens.push(curLine);
+          curLine = [{ word: wText, idx }];
+          curWidth = ww;
+        } else {
+          curWidth += (curLine.length > 0 ? spaceW : 0) + ww;
+          curLine.push({ word: wText, idx });
+        }
+      });
+      if (curLine.length > 0) wrappedTokens.push(curLine);
+
+      let activeLineIdx = wrappedTokens.findIndex((ln) =>
+        ln.some((tok) => tok.idx === timedWord.activeIndex),
+      );
+      if (activeLineIdx < 0) activeLineIdx = 0;
+      const winStart = Math.max(0, Math.min(wrappedTokens.length - 2, activeLineIdx));
+      const visibleLines = wrappedTokens.slice(winStart, winStart + 2);
+
+      ctx.textAlign = "left";
+      visibleLines.forEach((lineTokens, li) => {
+        const ly = h - (isPortrait ? 48 : 34) - (visibleLines.length - 1 - li) * lh;
+        const totalLineW =
+          lineTokens.reduce((acc, tok) => acc + ctx.measureText(tok.word).width, 0) +
+          Math.max(0, lineTokens.length - 1) * spaceW;
+        let xCur = w / 2 - totalLineW / 2;
+        lineTokens.forEach((tok) => {
+          const isCurrent = tok.idx === timedWord.activeIndex;
+          const isPast = tok.idx < timedWord.activeIndex;
+          const ww = ctx.measureText(tok.word).width;
+          ctx.strokeStyle = "rgba(0,0,0,0.88)";
+          ctx.lineWidth = 6;
+          ctx.lineJoin = "round";
+          ctx.strokeText(tok.word, xCur, ly);
+          ctx.fillStyle = isCurrent ? "#f4c54e" : isPast ? "#ffffff" : "rgba(255,255,255,0.72)";
+          ctx.fillText(tok.word, xCur, ly);
+          xCur += ww + spaceW;
+        });
+      });
+      ctx.textAlign = "center";
+    } else {
+      const lines = wrapText(ctx, shot.dialogue, maxW).slice(0, 2);
+      lines.forEach((line, i) => {
+        const ly = h - (isPortrait ? 48 : 34) - (lines.length - 1 - i) * lh;
+        ctx.strokeStyle = "rgba(0,0,0,0.85)";
+        ctx.lineWidth = 6;
+        ctx.lineJoin = "round";
+        ctx.strokeText(line, w / 2, ly);
+        ctx.fillStyle = "#ffffff";
+        ctx.fillText(line, w / 2, ly);
+      });
+    }
   }
 
   // ── Layer 5: Shot Entry Transition ──

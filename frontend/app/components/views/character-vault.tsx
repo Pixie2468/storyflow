@@ -662,34 +662,61 @@ export default function CharacterVault() {
               />
             </div>
 
-            {voices.length > 0 && (
-              <div>
-                <label
-                  htmlFor="char-voice"
-                  className="sv-mono-label text-[10px] block mb-1.5"
-                >
-                  Character voice (Deepgram / TTS)
-                </label>
-                <select
-                  id="char-voice"
-                  value={editing.voiceId ?? ""}
-                  onChange={(e) =>
-                    setEditing({
-                      ...editing,
-                      voiceId: e.target.value || undefined,
-                    })
-                  }
-                  className="sv-input px-3 py-2 text-sm"
-                >
-                  <option value="">Auto-assign from cast pool</option>
-                  {voices.map((v) => (
-                    <option key={v.id} value={v.id}>
-                      {v.label} ({v.gender}) — {v.style}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            )}
+            {voices.length > 0 && (() => {
+              const langCode = (() => {
+                const raw = (activeProject?.language ?? "English").toLowerCase();
+                if (raw.includes("hindi") || raw === "hi" || raw === "hinglish") return "hi-IN";
+                if (raw.includes("gujarati") || raw === "gu") return "gu-IN";
+                return "en-IN";
+              })();
+              const matchingVoices = voices.filter(
+                (v) => !v.language || v.language.toLowerCase() === langCode.toLowerCase(),
+              );
+              const otherVoices = voices.filter(
+                (v) => v.language && v.language.toLowerCase() !== langCode.toLowerCase(),
+              );
+              return (
+                <div>
+                  <label
+                    htmlFor="char-voice"
+                    className="sv-mono-label text-[10px] block mb-1.5"
+                  >
+                    Character voice · {activeProject?.language ?? "English"} ({langCode})
+                  </label>
+                  <select
+                    id="char-voice"
+                    value={editing.voiceId ?? ""}
+                    onChange={(e) =>
+                      setEditing({
+                        ...editing,
+                        voiceId: e.target.value || undefined,
+                      })
+                    }
+                    className="sv-input px-3 py-2 text-sm"
+                  >
+                    <option value="">Auto-assign from {activeProject?.language ?? "English"} cast pool</option>
+                    {matchingVoices.length > 0 && (
+                      <optgroup label={`Matching (${langCode})`}>
+                        {matchingVoices.map((v) => (
+                          <option key={v.id} value={v.id}>
+                            {v.label} ({v.gender}) — {v.style}
+                          </option>
+                        ))}
+                      </optgroup>
+                    )}
+                    {otherVoices.length > 0 && (
+                      <optgroup label="Other languages">
+                        {otherVoices.map((v) => (
+                          <option key={v.id} value={v.id}>
+                            [{v.language}] {v.label} ({v.gender})
+                          </option>
+                        ))}
+                      </optgroup>
+                    )}
+                  </select>
+                </div>
+              );
+            })()}
 
             <div className="flex flex-wrap items-center justify-between gap-4 pt-1">
               <div>

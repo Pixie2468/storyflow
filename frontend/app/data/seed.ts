@@ -73,6 +73,12 @@ export type VideoReelVisualStyle =
   | "3d_animation"
   | "real_person";
 
+export interface WordTiming {
+  word: string;
+  start_sec: number;
+  duration_sec: number;
+}
+
 export interface AudioTimelineBeat {
   beat_index: number;
   episode_number: number;
@@ -83,6 +89,8 @@ export interface AudioTimelineBeat {
   start_sec: number;
   end_sec: number;
   duration_sec: number;
+  emotion?: string | null;
+  word_timings?: WordTiming[];
 }
 
 export interface VideoReelShot {

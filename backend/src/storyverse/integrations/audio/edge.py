@@ -133,11 +133,18 @@ def infer_edge_voice_gender(voice_id: str | None) -> str | None:
 
 def parse_edge_voice_spec(voice_id: str) -> tuple[str, str, str]:
     """Split `base_voice|pitch=+10Hz,rate=+5%` into `(base_voice, pitch, rate)`."""
+    base, pitch, rate, _volume = parse_edge_voice_spec_full(voice_id)
+    return base, pitch, rate
+
+
+def parse_edge_voice_spec_full(voice_id: str) -> tuple[str, str, str, str]:
+    """Split `base_voice|pitch=+10Hz,rate=+5%,volume=-10%` into `(base, pitch, rate, volume)`."""
     if "|" not in voice_id:
-        return voice_id.strip(), "+0Hz", "+0%"
+        return voice_id.strip(), "+0Hz", "+0%", "+0%"
     base, opts = voice_id.split("|", 1)
     pitch = "+0Hz"
     rate = "+0%"
+    volume = "+0%"
     for part in opts.split(","):
         if "=" not in part:
             continue
@@ -148,7 +155,41 @@ def parse_edge_voice_spec(voice_id: str) -> tuple[str, str, str]:
             pitch = v
         elif k == "rate" and v:
             rate = v
-    return base.strip(), pitch, rate
+        elif k == "volume" and v:
+            volume = v
+    return base.strip(), pitch, rate, volume
+
+
+def _parse_signed_int(raw: str, suffix: str) -> int:
+    s = raw.strip().removesuffix(suffix).strip()
+    try:
+        return int(s)
+    except ValueError:
+        return 0
+
+
+def apply_edge_prosody(
+    voice_spec: str,
+    *,
+    pitch_delta_hz: int = 0,
+    rate_delta_pct: int = 0,
+    volume_delta_pct: int = 0,
+) -> str:
+    """Layer emotion/prosody deltas onto an Edge voice spec without losing character identity."""
+    if pitch_delta_hz == 0 and rate_delta_pct == 0 and volume_delta_pct == 0:
+        return voice_spec
+    base, pitch, rate, volume = parse_edge_voice_spec_full(voice_spec)
+    new_pitch = max(-30, min(30, _parse_signed_int(pitch, "Hz") + pitch_delta_hz))
+    new_rate = max(-35, min(35, _parse_signed_int(rate, "%") + rate_delta_pct))
+    new_vol = max(-45, min(25, _parse_signed_int(volume, "%") + volume_delta_pct))
+    parts: list[str] = []
+    if new_pitch != 0:
+        parts.append(f"pitch={new_pitch:+d}Hz")
+    if new_rate != 0:
+        parts.append(f"rate={new_rate:+d}%")
+    if new_vol != 0:
+        parts.append(f"volume={new_vol:+d}%")
+    return f"{base}|{','.join(parts)}" if parts else base
 
 
 class EdgeAudioProvider(AudioProvider):
@@ -178,7 +219,7 @@ class EdgeAudioProvider(AudioProvider):
         return self._default_voice
 
     async def _speak_chunk(self, *, text: str, voice_spec: str) -> tuple[bytes, list[dict[str, float | str]]]:
-        base_voice, pitch, rate = parse_edge_voice_spec(voice_spec)
+        base_voice, pitch, rate, volume = parse_edge_voice_spec_full(voice_spec)
         last_exc: Exception | None = None
         for attempt in range(self._max_retries + 1):
             try:
@@ -187,6 +228,7 @@ class EdgeAudioProvider(AudioProvider):
                     voice=base_voice,
                     pitch=pitch,
                     rate=rate,
+                    volume=volume,
                     boundary="WordBoundary",
                 )
                 buf = bytearray()

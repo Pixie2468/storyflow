@@ -234,6 +234,37 @@ class TestAudioProviders(unittest.IsolatedAsyncioTestCase):
         langs = {v.language for v in voices}
         self.assertEqual(langs, {"en-IN", "hi-IN", "gu-IN"})
 
+    def test_sarvam_voice_pools_prosody_and_factory(self) -> None:
+        from storyverse.integrations.audio import get_audio_provider
+        from storyverse.integrations.audio.sarvam import (
+            SarvamAudioProvider,
+            apply_sarvam_prosody,
+            get_sarvam_voice_pools,
+            infer_sarvam_language_code,
+            infer_sarvam_voice_gender,
+            parse_sarvam_voice_spec,
+        )
+
+        en_m, en_f = get_sarvam_voice_pools("English")
+        hi_m, hi_f = get_sarvam_voice_pools("Hindi")
+        gu_m, gu_f = get_sarvam_voice_pools("Gujarati")
+        self.assertTrue(all(infer_sarvam_voice_gender(v) == "male" for v in (*en_m, *hi_m, *gu_m)))
+        self.assertTrue(all(infer_sarvam_voice_gender(v) == "female" for v in (*en_f, *hi_f, *gu_f)))
+        self.assertEqual(infer_sarvam_language_code("shubh_hi_stories_dramatic"), "hi-IN")
+        self.assertEqual(infer_sarvam_language_code("bhavik_gu_conversation"), "gu-IN")
+        self.assertEqual(infer_sarvam_language_code("aditi_en_stories"), "en-IN")
+
+        spec = apply_sarvam_prosody("kabir_hi_conversational", rate_delta_pct=12)
+        self.assertEqual(parse_sarvam_voice_spec(spec), ("kabir_hi_conversational", 1.12))
+
+        cfg = Settings(_env_file=None, audio_provider="sarvam", sarvam_api_key="test-key")
+        provider = get_audio_provider(cfg)
+        self.assertIsInstance(provider, SarvamAudioProvider)
+        self.assertEqual(provider.provider_name, "sarvam")
+        self.assertEqual(provider._model, "bulbul:v4-flash")
+        self.assertEqual(provider._resolve_voice("hi-IN-SwaraNeural"), "roopa_hi_narration")
+        self.assertEqual(provider._resolve_voice("gu-IN-NiranjanNeural"), "bhavik_gu_conversation")
+
 
 class TestMediaPrompts(unittest.TestCase):
     def test_thumbnail_character_and_story_segments(self) -> None:

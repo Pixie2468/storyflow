@@ -19,6 +19,10 @@ from storyverse.integrations.sfx.mixer import (
     encode_pcm_to_mp3,
     is_ffmpeg_available,
     mix_scene_timeline,
+    mix_scene_timeline_with_offsets,
+    normalize_speech_rms,
+    trim_silence,
+    trim_silence_with_offset,
 )
 from storyverse.integrations.sfx.procedural import ProceduralSFXProvider
 
@@ -49,4 +53,8 @@ __all__ = [
     "get_sfx_provider",
     "is_ffmpeg_available",
     "mix_scene_timeline",
+    "mix_scene_timeline_with_offsets",
+    "normalize_speech_rms",
+    "trim_silence",
+    "trim_silence_with_offset",
 ]

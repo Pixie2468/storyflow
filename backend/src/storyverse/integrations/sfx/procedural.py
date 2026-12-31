@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import math
 import random
+from pathlib import Path
 
 from storyverse.integrations.sfx.base import (
     SAMPLE_RATE,
@@ -16,6 +17,28 @@ from storyverse.integrations.sfx.base import (
     SFXProvider,
     SFXRequest,
 )
+from storyverse.integrations.sfx.mixer import decode_audio_bytes_to_pcm, is_ffmpeg_available
+
+_AMBIENCE_ASSET_DIR = Path(__file__).resolve().parents[4] / "assets" / "ambience"
+
+
+async def _load_local_ambience_bed_pcm(ambience_type: str) -> list[float] | None:
+    """Use a real CC0 looping recording from `backend/assets/ambience/<type>.{mp3,wav,ogg}` if present."""
+    if not is_ffmpeg_available() or not _AMBIENCE_ASSET_DIR.is_dir():
+        return None
+    slug = ambience_type.strip().lower().replace(" ", "_")
+    for ext in (".mp3", ".wav", ".ogg"):
+        cand = _AMBIENCE_ASSET_DIR / f"{slug}{ext}"
+        if cand.is_file():
+            try:
+                raw = cand.read_bytes()
+                if raw:
+                    pcm = await decode_audio_bytes_to_pcm(raw)
+                    if pcm:
+                        return pcm
+            except Exception:
+                return None
+    return None
 
 
 def _clamp(v: float) -> float:
@@ -484,5 +507,8 @@ class ProceduralSFXProvider(SFXProvider):
         return synth_fn(request.duration_seconds, rng)
 
     async def generate_ambience_pcm(self, request: AmbienceRequest) -> list[float]:
+        real_bed = await _load_local_ambience_bed_pcm(request.ambience_type)
+        if real_bed is not None:
+            return real_bed
         rng = random.Random(hash(request.ambience_type) & 0xFFFFFFFF)
         return _synth_ambience(request.ambience_type, request.duration_seconds, rng)

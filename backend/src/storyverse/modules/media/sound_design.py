@@ -16,6 +16,8 @@ from storyverse.integrations.audio.base import (
     AudioSynthesisRequest,
     SpeechSegment,
 )
+from storyverse.integrations.audio.edge import apply_edge_prosody
+from storyverse.integrations.audio.sarvam import apply_sarvam_prosody
 from storyverse.integrations.llm.base import LLMMessage, LLMProvider
 from storyverse.integrations.sfx import (
     AMBIENCE_TYPES,
@@ -28,9 +30,10 @@ from storyverse.integrations.sfx import (
     decode_audio_bytes_to_pcm,
     encode_pcm_to_mp3,
     is_ffmpeg_available,
-    mix_scene_timeline,
+    mix_scene_timeline_with_offsets,
+    normalize_speech_rms,
+    trim_silence_with_offset,
 )
-from storyverse.integrations.sfx.mixer import normalize_speech_rms, trim_silence
 from storyverse.modules.characters.models import Character
 from storyverse.modules.media.prompts import (
     _assign_voice_map,
@@ -375,23 +378,177 @@ class CinematicAudioResult:
     timeline: list[dict[str, Any]] = field(default_factory=list)
 
 
+# ---------------------------------------------------------------------------
+# Lightweight inline emotion & prosody tag parser
+# ---------------------------------------------------------------------------
+
+_TAG_PATTERN = re.compile(r"\[([a-zA-Z_]+)(?:=([0-9.]+))?\]")
+
+_EMOTION_PROSODY_MAP: dict[str, tuple[str, int, int, int, float]] = {
+    # tag -> (canonical_emotion, pitch_delta_hz, rate_delta_pct, volume_delta_pct, pre_pause_sec)
+    "whisper": ("worried", -3, -10, -22, 0.08),
+    "whispering": ("worried", -3, -10, -22, 0.08),
+    "soft": ("calm", -2, -6, -14, 0.06),
+    "calm": ("calm", -2, -5, -6, 0.05),
+    "excited": ("happy", 6, 10, 6, 0.0),
+    "happy": ("happy", 4, 6, 3, 0.0),
+    "laugh": ("happy", 5, 8, 5, 0.04),
+    "angry": ("angry", -4, 8, 10, 0.0),
+    "shout": ("angry", 3, 10, 14, 0.0),
+    "shouting": ("angry", 3, 10, 14, 0.0),
+    "sad": ("sad", -5, -10, -10, 0.12),
+    "cry": ("sad", -4, -12, -10, 0.15),
+    "fear": ("worried", 5, 12, -2, 0.05),
+    "scared": ("worried", 5, 12, -2, 0.05),
+    "worried": ("worried", 3, 5, -4, 0.04),
+    "shocked": ("shocked", 6, 10, 8, 0.06),
+    "gasp": ("shocked", 6, 10, 6, 0.10),
+    "sigh": ("sad", -4, -8, -8, 0.22),
+    "thinking": ("thinking", -2, -6, -4, 0.08),
+    "smirk": ("smirk", 2, -2, 0, 0.04),
+    "dramatic": ("dramatic", -4, -8, 6, 0.18),
+}
+
+
+@dataclass(slots=True)
+class ParsedProsody:
+    clean_text: str
+    emotion: str | None = None
+    pitch_delta_hz: int = 0
+    rate_delta_pct: int = 0
+    volume_delta_pct: int = 0
+    pre_pause_sec: float = 0.0
+
+
+def parse_emotion_and_prosody_tags(text: str) -> ParsedProsody:
+    """Strip inline `[whisper]`, `[excited]`, `[pause=0.4]` tags and return prosody deltas."""
+    emotion: str | None = None
+    pitch_d = 0
+    rate_d = 0
+    vol_d = 0
+    pre_pause = 0.0
+
+    def _consume(match: re.Match[str]) -> str:
+        nonlocal emotion, pitch_d, rate_d, vol_d, pre_pause
+        key = match.group(1).strip().lower()
+        arg = match.group(2)
+        if key == "pause":
+            try:
+                sec = float(arg) if arg is not None else 0.35
+                pre_pause = min(2.0, max(0.0, pre_pause + sec))
+            except ValueError:
+                pre_pause = min(2.0, pre_pause + 0.35)
+            return " "
+        spec = _EMOTION_PROSODY_MAP.get(key)
+        if spec is not None:
+            em_name, p_d, r_d, v_d, pp = spec
+            if emotion is None:
+                emotion = em_name
+            pitch_d = max(-20, min(20, pitch_d + p_d))
+            rate_d = max(-25, min(25, rate_d + r_d))
+            vol_d = max(-35, min(20, vol_d + v_d))
+            pre_pause = min(2.0, pre_pause + pp)
+            return " "
+        # Leave unknown bracket text intact unless it looks like a stage cue
+        return match.group(0)
+
+    cleaned = _TAG_PATTERN.sub(_consume, text)
+    cleaned = re.sub(r"\s{2,}", " ", cleaned).strip()
+    return ParsedProsody(
+        clean_text=cleaned or text.strip(),
+        emotion=emotion,
+        pitch_delta_hz=pitch_d,
+        rate_delta_pct=rate_d,
+        volume_delta_pct=vol_d,
+        pre_pause_sec=round(pre_pause, 3),
+    )
+
+
+def _estimate_word_timings(text: str, total_dur_sec: float) -> list[dict[str, Any]]:
+    """Proportional word timings anchored to exact trimmed PCM duration (for TTS without WordBoundary)."""
+    tokens = [w for w in text.split() if w.strip()]
+    if not tokens or total_dur_sec <= 0.05:
+        return []
+    # Slightly longer weight for longer words and trailing punctuation pauses
+    weights: list[float] = []
+    for tok in tokens:
+        base = max(2.0, float(len(re.sub(r"[^\w\u0900-\u097f\u0a80-\u0aff]", "", tok))))
+        if tok.endswith((".", "!", "?", "।")):
+            base += 3.2
+        elif tok.endswith((",", ";", ":")):
+            base += 1.6
+        weights.append(base)
+    w_sum = sum(weights) or float(len(tokens))
+    out: list[dict[str, Any]] = []
+    cursor = 0.0
+    for tok, w in zip(tokens, weights, strict=True):
+        dur = max(0.05, total_dur_sec * (w / w_sum))
+        out.append(
+            {
+                "word": tok,
+                "start_sec": round(cursor, 3),
+                "duration_sec": round(dur, 3),
+            }
+        )
+        cursor += dur
+    return out
+
+
 async def _synthesize_segment_pcm(
     audio_provider: AudioProvider,
     segment: SpeechSegment,
     semaphore: asyncio.Semaphore,
-) -> tuple[list[float], int]:
-    """Synthesize a single speech segment and decode MP3 -> 24 kHz mono PCM."""
+) -> tuple[list[float], int, list[dict[str, Any]], ParsedProsody]:
+    """Synthesize a single speech segment, strip prosody tags, trim/level PCM, and shift word timings."""
+    prosody = parse_emotion_and_prosody_tags(segment.text)
+    voice = segment.voice or audio_provider.default_voice
+    if audio_provider.provider_name == "edge" and voice:
+        voice = apply_edge_prosody(
+            voice,
+            pitch_delta_hz=prosody.pitch_delta_hz,
+            rate_delta_pct=prosody.rate_delta_pct,
+            volume_delta_pct=prosody.volume_delta_pct,
+        )
+    elif audio_provider.provider_name == "sarvam" and voice:
+        voice = apply_sarvam_prosody(
+            voice,
+            rate_delta_pct=prosody.rate_delta_pct,
+        )
+    synth_seg = SpeechSegment(text=prosody.clean_text, voice=voice, speaker=segment.speaker)
+
     async with semaphore:
         res = await audio_provider.synthesize(
             AudioSynthesisRequest(
-                segments=[segment],
-                default_voice=segment.voice or audio_provider.default_voice,
+                segments=[synth_seg],
+                default_voice=voice,
             )
         )
     pcm = await decode_audio_bytes_to_pcm(res.data)
-    pcm = trim_silence(pcm, threshold=0.008, pad_ms=45)
+    pcm, lead_removed = trim_silence_with_offset(pcm, threshold=0.008, pad_ms=45)
+    lead_removed_sec = lead_removed / SAMPLE_RATE
     pcm = normalize_speech_rms(pcm, target_rms=0.16, max_gain=2.8)
-    return pcm, res.chunk_count
+
+    seg_dur = len(pcm) / SAMPLE_RATE
+    shifted_words: list[dict[str, Any]] = []
+    if res.word_timings:
+        for wt in res.word_timings:
+            w_text = str(wt.get("word") or "").strip()
+            if not w_text:
+                continue
+            w_start = max(0.0, float(wt.get("start_sec") or 0.0) - lead_removed_sec)
+            w_dur = max(0.04, float(wt.get("duration_sec") or 0.08))
+            if w_start > seg_dur + 0.05:
+                continue
+            shifted_words.append(
+                {
+                    "word": w_text,
+                    "start_sec": round(w_start, 3),
+                    "duration_sec": round(min(w_dur, max(0.04, seg_dur - w_start + 0.05)), 3),
+                }
+            )
+    else:
+        shifted_words = _estimate_word_timings(prosody.clean_text, seg_dur)
+    return pcm, res.chunk_count, shifted_words, prosody
 
 
 async def synthesize_episodes_with_sound_design(
@@ -485,50 +642,76 @@ async def synthesize_episodes_with_sound_design(
 
     if include_title and story_title.strip():
         title_seg = SpeechSegment(text=f"{story_title}.", voice=narrator_voice, speaker="NARRATOR")
-        title_pcm, chunks = await _synthesize_segment_pcm(audio_provider, title_seg, tts_sem)
+        title_pcm, chunks, title_words, _tp = await _synthesize_segment_pcm(audio_provider, title_seg, tts_sem)
         total_chars += len(title_seg.text)
         total_chunks += chunks
-        title_offset = len(full_mix) / SAMPLE_RATE
-        title_dur = len(title_pcm) / SAMPLE_RATE
-        timeline.append(
-            {
-                "beat_index": len(timeline),
-                "episode_number": episodes[0].episode_number if episodes else 1,
-                "scene_number": 0,
-                "anchor": "title",
-                "speaker": "NARRATOR",
-                "text": title_seg.text,
-                "start_sec": round(title_offset + 0.25, 3),
-                "end_sec": round(title_offset + 0.25 + title_dur, 3),
-                "duration_sec": round(title_dur, 3),
-            }
+        title_base_sec = len(full_mix) / SAMPLE_RATE
+        title_mixed, title_offsets = mix_scene_timeline_with_offsets(
+            [MixTrackItem(pcm=title_pcm, pause_after_seconds=0.6)]
         )
-        full_mix.extend(mix_scene_timeline([MixTrackItem(pcm=title_pcm, pause_after_seconds=0.6)]))
+        t_start_s, t_end_s = title_offsets[0]
+        t_start_sec = title_base_sec + t_start_s / SAMPLE_RATE
+        t_end_sec = title_base_sec + t_end_s / SAMPLE_RATE
+        title_entry: dict[str, Any] = {
+            "beat_index": len(timeline),
+            "episode_number": episodes[0].episode_number if episodes else 1,
+            "scene_number": 0,
+            "anchor": "title",
+            "speaker": "NARRATOR",
+            "text": title_seg.text,
+            "start_sec": round(t_start_sec, 3),
+            "end_sec": round(t_end_sec, 3),
+            "duration_sec": round(t_end_sec - t_start_sec, 3),
+        }
+        if title_words:
+            title_entry["word_timings"] = [
+                {
+                    "word": w["word"],
+                    "start_sec": round(t_start_sec + float(w["start_sec"]), 3),
+                    "duration_sec": w["duration_sec"],
+                }
+                for w in title_words
+            ]
+        timeline.append(title_entry)
+        full_mix.extend(title_mixed)
 
     for ep in episodes:
         ep_plans = ep_sound_plans.get(ep.episode_number, {})
         if len(episodes) > 1 or include_title:
             ep_title_text = f"Episode {ep.episode_number}: {ep.title or f'Episode {ep.episode_number}'}."
             ep_seg = SpeechSegment(text=ep_title_text, voice=narrator_voice, speaker="NARRATOR")
-            ep_pcm, chunks = await _synthesize_segment_pcm(audio_provider, ep_seg, tts_sem)
+            ep_pcm, chunks, ep_words, _ep_p = await _synthesize_segment_pcm(audio_provider, ep_seg, tts_sem)
             total_chars += len(ep_seg.text)
             total_chunks += chunks
-            ep_offset = len(full_mix) / SAMPLE_RATE
-            ep_dur = len(ep_pcm) / SAMPLE_RATE
-            timeline.append(
-                {
-                    "beat_index": len(timeline),
-                    "episode_number": ep.episode_number,
-                    "scene_number": 0,
-                    "anchor": "episode_title",
-                    "speaker": "NARRATOR",
-                    "text": ep_title_text,
-                    "start_sec": round(ep_offset + 0.25, 3),
-                    "end_sec": round(ep_offset + 0.25 + ep_dur, 3),
-                    "duration_sec": round(ep_dur, 3),
-                }
+            ep_base_sec = len(full_mix) / SAMPLE_RATE
+            ep_mixed, ep_offsets = mix_scene_timeline_with_offsets(
+                [MixTrackItem(pcm=ep_pcm, pause_after_seconds=0.55)]
             )
-            full_mix.extend(mix_scene_timeline([MixTrackItem(pcm=ep_pcm, pause_after_seconds=0.55)]))
+            e_start_s, e_end_s = ep_offsets[0]
+            e_start_sec = ep_base_sec + e_start_s / SAMPLE_RATE
+            e_end_sec = ep_base_sec + e_end_s / SAMPLE_RATE
+            ep_entry: dict[str, Any] = {
+                "beat_index": len(timeline),
+                "episode_number": ep.episode_number,
+                "scene_number": 0,
+                "anchor": "episode_title",
+                "speaker": "NARRATOR",
+                "text": ep_title_text,
+                "start_sec": round(e_start_sec, 3),
+                "end_sec": round(e_end_sec, 3),
+                "duration_sec": round(e_end_sec - e_start_sec, 3),
+            }
+            if ep_words:
+                ep_entry["word_timings"] = [
+                    {
+                        "word": w["word"],
+                        "start_sec": round(e_start_sec + float(w["start_sec"]), 3),
+                        "duration_sec": w["duration_sec"],
+                    }
+                    for w in ep_words
+                ]
+            timeline.append(ep_entry)
+            full_mix.extend(ep_mixed)
 
         for idx, sc in enumerate(ep.script_scenes or []):
             sc_num = int(sc.get("scene_number") or idx + 1)
@@ -604,12 +787,14 @@ async def synthesize_episodes_with_sound_design(
                 )
             cue_pcm_map = dict(zip([id(c) for c in all_cues], cue_pcms, strict=True))
 
-            # Build MixTrackItems and record exact sample-accurate cue timings!
+            # Build MixTrackItems and derive EXACT sample-accurate offsets from mix_scene_timeline_with_offsets!
             scene_base_offset_sec = len(full_mix) / SAMPLE_RATE
-            beat_cursor_sec = scene_base_offset_sec + 0.25  # matches mix_scene_timeline lead-in
             items: list[MixTrackItem] = []
-            for (anchor, seg), (pcm, chunks) in zip(beats, beat_results, strict=True):
-                total_chars += len(seg.text)
+            pending_meta: list[tuple[str, SpeechSegment, list[dict[str, Any]], ParsedProsody]] = []
+            for idx_b, ((anchor, seg), (pcm, chunks, seg_words, prosody)) in enumerate(
+                zip(beats, beat_results, strict=True)
+            ):
+                total_chars += len(prosody.clean_text)
                 total_chunks += chunks
                 seg_cues = cues_by_anchor.get(anchor, [])
                 overlaps: list[tuple[list[float], float, float]] = []
@@ -624,21 +809,13 @@ async def synthesize_episodes_with_sound_design(
                         offset += max(0.45, min(1.2, cue.duration_seconds * 0.45))
                     pause_after = 0.55 if any(c.duration_seconds >= 2.0 for c in seg_cues) else 0.32
 
-                timeline.append(
-                    {
-                        "beat_index": len(timeline),
-                        "episode_number": ep.episode_number,
-                        "scene_number": sc_num,
-                        "anchor": anchor,
-                        "speaker": seg.speaker or "NARRATOR",
-                        "text": seg.text,
-                        "start_sec": round(beat_cursor_sec, 3),
-                        "end_sec": round(beat_cursor_sec + seg_dur, 3),
-                        "duration_sec": round(seg_dur, 3),
-                    }
-                )
-                beat_cursor_sec += seg_dur + pause_after
+                # Optional dramatic pre-pause requested by next beat's `[pause=X]` / `[sigh]` tag
+                if idx_b + 1 < len(beat_results):
+                    next_prosody = beat_results[idx_b + 1][3]
+                    if next_prosody.pre_pause_sec > 0.0:
+                        pause_after += next_prosody.pre_pause_sec
 
+                pending_meta.append((anchor, seg, seg_words, prosody))
                 items.append(
                     MixTrackItem(
                         pcm=pcm,
@@ -647,7 +824,7 @@ async def synthesize_episodes_with_sound_design(
                     )
                 )
 
-            # Generate a matching scene ambience bed (~8–16s loopable bed tiled seamlessly).
+            # Generate or load a matching scene ambience bed (~8–16s loopable bed tiled seamlessly).
             est_scene_sec = sum(len(it.pcm) / SAMPLE_RATE + it.pause_after_seconds for it in items)
             bed_dur = max(6.0, min(16.0, est_scene_sec))
             amb_pcm: list[float] | None = None
@@ -656,14 +833,43 @@ async def synthesize_episodes_with_sound_design(
                     AmbienceRequest(ambience_type=plan.ambience, duration_seconds=bed_dur)
                 )
 
-            # Keep beat_cursor_sec sample-accurate after adding tail/SFX!
-            scene_mix = mix_scene_timeline(
+            scene_mix, sample_offsets = mix_scene_timeline_with_offsets(
                 items,
                 ambience_pcm=amb_pcm,
                 ambience_volume=amb_vol,
+                duck_ambience=True,
             )
+            for (anchor, seg, seg_words, prosody), (s_start, s_end) in zip(
+                pending_meta, sample_offsets, strict=True
+            ):
+                abs_start = scene_base_offset_sec + s_start / SAMPLE_RATE
+                abs_end = scene_base_offset_sec + s_end / SAMPLE_RATE
+                entry: dict[str, Any] = {
+                    "beat_index": len(timeline),
+                    "episode_number": ep.episode_number,
+                    "scene_number": sc_num,
+                    "anchor": anchor,
+                    "speaker": seg.speaker or "NARRATOR",
+                    "text": prosody.clean_text,
+                    "start_sec": round(abs_start, 3),
+                    "end_sec": round(abs_end, 3),
+                    "duration_sec": round(abs_end - abs_start, 3),
+                }
+                if prosody.emotion:
+                    entry["emotion"] = prosody.emotion
+                if seg_words:
+                    entry["word_timings"] = [
+                        {
+                            "word": w["word"],
+                            "start_sec": round(abs_start + float(w["start_sec"]), 3),
+                            "duration_sec": w["duration_sec"],
+                        }
+                        for w in seg_words
+                    ]
+                timeline.append(entry)
+
             full_mix.extend(scene_mix)
-            # Note: next scene starts at actual len(full_mix)/SAMPLE_RATE, eliminating drift!
+            # Next scene starts at actual len(full_mix)/SAMPLE_RATE, eliminating cumulative drift.
 
     if not full_mix:
         raise ValueError("No audio content was generated.")

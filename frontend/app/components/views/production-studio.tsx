@@ -734,6 +734,12 @@ function ProductionStudioInner({
     const match = voices.find((v) => v.id === voiceId);
     if (match) return match.label;
     const base = voiceId.split("|")[0];
+    if (/^[a-z]+_(en|hi|enhi|gu)_/i.test(base)) {
+      const parts = base.split("_");
+      const name = parts[0].charAt(0).toUpperCase() + parts[0].slice(1);
+      const style = parts.slice(2).map((p) => p.charAt(0).toUpperCase() + p.slice(1)).join(" ");
+      return style ? `${name} · ${style}` : name;
+    }
     const cleaned = base
       .replace(/^(en|hi|gu)-IN-/, "")
       .replace(/Neural$/, "")

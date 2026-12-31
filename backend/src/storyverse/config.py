@@ -78,9 +78,13 @@ class Settings(BaseSettings):
     gemini_image_model: str = "imagen-3.0-generate-002"
     image_timeout_seconds: float = Field(default=60.0, gt=0.0)
 
-    # Audio / TTS provider ("edge" free Indian-English/Hindi/Gujarati neural voices, "deepgram", "gemini")
+    # Audio / TTS provider ("sarvam", "edge" free Indian voices, "deepgram", "gemini")
     audio_provider: str = "edge"
     edge_tts_default_voice: str = "en-IN-PrabhatNeural"
+    sarvam_api_key: str = ""
+    sarvam_base_url: str = "https://api.sarvam.ai"
+    sarvam_tts_model: str = "bulbul:v4-flash"
+    sarvam_default_voice: str = "shubh_en_narration"
     deepgram_api_key: str = ""
     deepgram_tts_model: str = "aura-2-thalia-en"
     gemini_audio_model: str = "gemini-2.5-flash-preview-tts"

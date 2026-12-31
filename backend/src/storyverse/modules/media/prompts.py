@@ -16,6 +16,12 @@ from storyverse.integrations.audio.edge import (
     infer_edge_voice_gender,
     normalize_language_code,
 )
+from storyverse.integrations.audio.sarvam import (
+    get_sarvam_voice_pools,
+    infer_sarvam_language_code,
+    infer_sarvam_voice_gender,
+    is_sarvam_voice,
+)
 from storyverse.modules.characters.models import Character
 from storyverse.modules.scripts.models import Episode
 from storyverse.modules.stories.models import Story
@@ -243,6 +249,9 @@ def _voice_gender_from_id(voice_id: str | None) -> str | None:
     edge_g = infer_edge_voice_gender(voice_id)
     if edge_g:
         return edge_g
+    sarvam_g = infer_sarvam_voice_gender(voice_id)
+    if sarvam_g:
+        return sarvam_g
     low = voice_id.lower()
     if any(m in low for m in ("apollo", "orpheus", "arcas", "zeus", "hermes", "orion")):
         return "male"
@@ -290,6 +299,8 @@ def _get_gendered_pools(
     narrator_voice: str,
 ) -> tuple[tuple[str, ...], tuple[str, ...]]:
     """Select `(male_pool, female_pool)` matching BOTH active provider and story language."""
+    if is_sarvam_voice(narrator_voice):
+        return get_sarvam_voice_pools(language)
     is_deepgram = narrator_voice.strip().lower().startswith("aura-")
     if is_deepgram:
         return DEEPGRAM_MALE_VOICES, DEEPGRAM_FEMALE_VOICES
@@ -297,6 +308,9 @@ def _get_gendered_pools(
 
 
 def _voice_matches_language(voice_id: str, language: str | None, is_deepgram: bool) -> bool:
+    if is_sarvam_voice(voice_id):
+        target = normalize_language_code(language).lower()
+        return infer_sarvam_language_code(voice_id).lower() == target
     if is_deepgram:
         return voice_id.lower().startswith("aura-")
     code = normalize_language_code(language).lower()

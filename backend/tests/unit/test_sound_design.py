@@ -15,8 +15,18 @@ from storyverse.integrations.sfx import (
     is_ffmpeg_available,
     mix_scene_timeline,
 )
-from storyverse.integrations.sfx.mixer import normalize_speech_rms, trim_silence
-from storyverse.modules.media.sound_design import plan_scene_sounds_heuristic
+from storyverse.integrations.audio.edge import apply_edge_prosody, parse_edge_voice_spec_full
+from storyverse.integrations.sfx.mixer import (
+    mix_scene_timeline_with_offsets,
+    normalize_speech_rms,
+    trim_silence,
+    trim_silence_with_offset,
+)
+from storyverse.modules.media.sound_design import (
+    _estimate_word_timings,
+    parse_emotion_and_prosody_tags,
+    plan_scene_sounds_heuristic,
+)
 
 
 class TestSoundDesign(unittest.IsolatedAsyncioTestCase):
@@ -97,6 +107,58 @@ class TestSoundDesign(unittest.IsolatedAsyncioTestCase):
         leveled = normalize_speech_rms(trimmed, target_rms=0.16, max_gain=3.0)
         self.assertTrue(all(-0.98 <= s <= 0.98 for s in leveled))
         self.assertGreater(max(abs(s) for s in leveled), max(abs(s) for s in trimmed))
+
+        trimmed2, lead_removed = trim_silence_with_offset(raw, threshold=0.008, pad_ms=20)
+        self.assertEqual(trimmed2, trimmed)
+        self.assertEqual(lead_removed, len(lead) - pad_samples)
+
+    def test_emotion_prosody_tags_and_edge_deltas(self) -> None:
+        parsed = parse_emotion_and_prosody_tags("[whisper] [pause=0.4] Stay very quiet.")
+        self.assertEqual(parsed.clean_text, "Stay very quiet.")
+        self.assertEqual(parsed.emotion, "worried")
+        self.assertLess(parsed.volume_delta_pct, 0)
+        self.assertGreater(parsed.pre_pause_sec, 0.4)
+
+        updated = apply_edge_prosody(
+            "hi-IN-MadhurNeural|pitch=-10Hz,rate=-3%",
+            pitch_delta_hz=parsed.pitch_delta_hz,
+            rate_delta_pct=parsed.rate_delta_pct,
+            volume_delta_pct=parsed.volume_delta_pct,
+        )
+        base, pitch, rate, vol = parse_edge_voice_spec_full(updated)
+        self.assertEqual(base, "hi-IN-MadhurNeural")
+        self.assertEqual(pitch, "-13Hz")
+        self.assertEqual(rate, "-13%")
+        self.assertEqual(vol, "-22%")
+
+    def test_mix_with_offsets_and_speech_ducking(self) -> None:
+        voice = [0.4 if i % 2 == 0 else -0.4 for i in range(SAMPLE_RATE // 2)]
+        amb = [0.2] * (SAMPLE_RATE * 2)
+        mixed_ducked, offsets = mix_scene_timeline_with_offsets(
+            [MixTrackItem(pcm=voice, pause_after_seconds=0.8)],
+            ambience_pcm=amb,
+            ambience_volume=0.5,
+            duck_ambience=True,
+        )
+        mixed_flat, _ = mix_scene_timeline_with_offsets(
+            [MixTrackItem(pcm=voice, pause_after_seconds=0.8)],
+            ambience_pcm=amb,
+            ambience_volume=0.5,
+            duck_ambience=False,
+        )
+        self.assertEqual(len(offsets), 1)
+        start, end = offsets[0]
+        self.assertEqual(start, int(SAMPLE_RATE * 0.25))
+        self.assertEqual(end - start, len(voice))
+        # During speech, ducked mix has smaller ambience contribution than flat mix.
+        mid = start + len(voice) // 2
+        self.assertLess(abs(mixed_ducked[mid] - voice[mid - start]), abs(mixed_flat[mid] - voice[mid - start]))
+
+    def test_estimate_word_timings_spans_exact_duration(self) -> None:
+        words = _estimate_word_timings("Hello, world! Ready?", 2.4)
+        self.assertEqual([w["word"] for w in words], ["Hello,", "world!", "Ready?"])
+        last = words[-1]
+        self.assertAlmostEqual(last["start_sec"] + last["duration_sec"], 2.4, places=2)
 
 
 if __name__ == "__main__":

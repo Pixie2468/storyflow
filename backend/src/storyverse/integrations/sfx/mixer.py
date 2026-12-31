@@ -50,6 +50,30 @@ async def decode_audio_bytes_to_pcm(audio_bytes: bytes) -> list[float]:
     return await asyncio.to_thread(_decode_sync, audio_bytes)
 
 
+def trim_silence_with_offset(
+    samples: list[float],
+    *,
+    threshold: float = 0.008,
+    pad_ms: int = 45,
+) -> tuple[list[float], int]:
+    """Strip dead leading/trailing TTS silence and return `(trimmed_pcm, lead_samples_removed)`."""
+    if not samples:
+        return samples, 0
+    n = len(samples)
+    first = 0
+    while first < n and abs(samples[first]) < threshold:
+        first += 1
+    if first >= n:
+        return samples, 0
+    last = n - 1
+    while last > first and abs(samples[last]) < threshold:
+        last -= 1
+    pad = int((pad_ms / 1000.0) * SAMPLE_RATE)
+    start = max(0, first - pad)
+    end = min(n, last + pad + 1)
+    return samples[start:end], start
+
+
 def trim_silence(
     samples: list[float],
     *,
@@ -57,21 +81,8 @@ def trim_silence(
     pad_ms: int = 45,
 ) -> list[float]:
     """Strip dead leading/trailing TTS silence so multi-character dialogue flows naturally."""
-    if not samples:
-        return samples
-    n = len(samples)
-    first = 0
-    while first < n and abs(samples[first]) < threshold:
-        first += 1
-    if first >= n:
-        return samples
-    last = n - 1
-    while last > first and abs(samples[last]) < threshold:
-        last -= 1
-    pad = int((pad_ms / 1000.0) * SAMPLE_RATE)
-    start = max(0, first - pad)
-    end = min(n, last + pad + 1)
-    return samples[start:end]
+    trimmed, _offset = trim_silence_with_offset(samples, threshold=threshold, pad_ms=pad_ms)
+    return trimmed
 
 
 def normalize_speech_rms(
@@ -137,19 +148,51 @@ class MixTrackItem:
     # Each tuple: (sfx_pcm, offset_from_start_sec, gain)
 
 
-def mix_scene_timeline(
+def _compute_speech_duck_gains(
+    voice_bus: list[float],
+    *,
+    duck_floor: float = 0.38,
+    threshold: float = 0.025,
+    attack_ms: float = 25.0,
+    release_ms: float = 220.0,
+) -> list[float]:
+    """Smooth sidechain ducking envelope (~-8 dB when characters speak, lifts gently in pauses)."""
+    n = len(voice_bus)
+    if n == 0:
+        return []
+    attack_coeff = math.exp(-1.0 / max(1.0, (attack_ms / 1000.0) * SAMPLE_RATE))
+    release_coeff = math.exp(-1.0 / max(1.0, (release_ms / 1000.0) * SAMPLE_RATE))
+    env = 0.0
+    gains = [1.0] * n
+    for i, s in enumerate(voice_bus):
+        level = abs(s)
+        coeff = attack_coeff if level > env else release_coeff
+        env = coeff * env + (1.0 - coeff) * level
+        if env >= threshold:
+            # Smoothly transition 1.0 -> duck_floor as speech rises above threshold
+            depth = min(1.0, (env - threshold) / (threshold * 3.0))
+            gains[i] = 1.0 - depth * (1.0 - duck_floor)
+        else:
+            gains[i] = 1.0
+    return gains
+
+
+def mix_scene_timeline_with_offsets(
     items: list[MixTrackItem],
     *,
     ambience_pcm: list[float] | None = None,
     ambience_volume: float = 0.14,
-) -> list[float]:
-    """Assemble voice segments + SFX cues + ducked background ambience into one PCM buffer."""
+    duck_ambience: bool = True,
+) -> tuple[list[float], list[tuple[int, int]]]:
+    """Assemble voice segments + SFX cues + sidechain-ducked ambience, returning exact sample offsets."""
     cursor = int(SAMPLE_RATE * 0.25)  # brief lead-in for atmosphere
     total_len = cursor
     placements: list[tuple[int, MixTrackItem]] = []
+    offsets: list[tuple[int, int]] = []
 
     for item in items:
         placements.append((cursor, item))
+        offsets.append((cursor, cursor + len(item.pcm)))
         seg_end = cursor + len(item.pcm)
         if item.overlap_sfx:
             for sfx_pcm, offset_sec, _gain in item.overlap_sfx:
@@ -160,24 +203,33 @@ def mix_scene_timeline(
 
     total_len += int(SAMPLE_RATE * 0.35)  # clean tail fade
     mixed = [0.0] * total_len
+    voice_bus = [0.0] * total_len if (ambience_pcm and ambience_volume > 0.0 and duck_ambience) else None
 
-    # 1. Lay down quiet background ambience bed with smooth fade-in / fade-out.
+    # 1. Layer voice first so sidechain ducking can track real speech energy.
+    for start, item in placements:
+        for i, sample in enumerate(item.pcm):
+            mixed[start + i] += sample
+            if voice_bus is not None:
+                voice_bus[start + i] += sample
+
+    # 2. Lay down background ambience bed with fade-in/out + optional speech sidechain ducking.
     if ambience_pcm and ambience_volume > 0.0:
         amb_len = len(ambience_pcm)
         fade_samples = min(total_len // 4, int(SAMPLE_RATE * 0.8))
         if amb_len > 0:
+            duck_gains = _compute_speech_duck_gains(voice_bus) if voice_bus is not None else None
             for i in range(total_len):
                 val = ambience_pcm[i % amb_len] * ambience_volume
                 if i < fade_samples:
                     val *= i / max(1, fade_samples)
                 elif i > total_len - fade_samples:
                     val *= (total_len - i) / max(1, fade_samples)
+                if duck_gains is not None:
+                    val *= duck_gains[i]
                 mixed[i] += val
 
-    # 2. Layer voice + positioned SFX cues.
+    # 3. Layer positioned Foley SFX cues on top.
     for start, item in placements:
-        for i, sample in enumerate(item.pcm):
-            mixed[start + i] += sample
         if item.overlap_sfx:
             for sfx_pcm, offset_sec, gain in item.overlap_sfx:
                 sfx_start = max(0, start + int(offset_sec * SAMPLE_RATE))
@@ -185,6 +237,21 @@ def mix_scene_timeline(
                 for i in range(sfx_start, limit):
                     mixed[i] += sfx_pcm[i - sfx_start] * gain
 
+    return mixed, offsets
+
+
+def mix_scene_timeline(
+    items: list[MixTrackItem],
+    *,
+    ambience_pcm: list[float] | None = None,
+    ambience_volume: float = 0.14,
+) -> list[float]:
+    """Assemble voice segments + SFX cues + ducked background ambience into one PCM buffer."""
+    mixed, _offsets = mix_scene_timeline_with_offsets(
+        items,
+        ambience_pcm=ambience_pcm,
+        ambience_volume=ambience_volume,
+    )
     return mixed
 
 

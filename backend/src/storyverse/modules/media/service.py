@@ -177,6 +177,8 @@ def get_media_config_summary(
     audio_configured = (
         True
         if aud_name == "edge"
+        else bool(settings.sarvam_api_key.strip())
+        if aud_name == "sarvam"
         else bool(settings.deepgram_api_key.strip())
         if aud_name == "deepgram"
         else False
@@ -654,6 +656,20 @@ async def generate_story_audio(
     )
 
     narrator_voice = (payload.voice or audio_provider.default_voice).strip()
+    if audio_provider.provider_name == "sarvam":
+        from storyverse.integrations.audio.sarvam import (
+            get_sarvam_voice_pools,
+            infer_sarvam_language_code,
+            is_sarvam_voice,
+        )
+        from storyverse.integrations.audio.edge import normalize_language_code
+
+        target_lang = normalize_language_code(story.language)
+        if not is_sarvam_voice(narrator_voice) or (
+            not payload.voice and infer_sarvam_language_code(narrator_voice) != target_lang
+        ):
+            m_pool, _f_pool = get_sarvam_voice_pools(story.language)
+            narrator_voice = m_pool[0]
     mode: Literal["multi_voice", "narrator"] = payload.mode
     scripted_episodes = [ep for ep in sorted(episodes, key=lambda e: e.episode_number) if ep.script_scenes]
     use_sfx = bool(payload.include_sfx and sfx_provider is not None and scripted_episodes)
@@ -809,6 +825,20 @@ async def generate_episode_audio(
     )
 
     narrator_voice = (payload.voice or audio_provider.default_voice).strip()
+    if audio_provider.provider_name == "sarvam":
+        from storyverse.integrations.audio.sarvam import (
+            get_sarvam_voice_pools,
+            infer_sarvam_language_code,
+            is_sarvam_voice,
+        )
+        from storyverse.integrations.audio.edge import normalize_language_code
+
+        target_lang = normalize_language_code(story.language)
+        if not is_sarvam_voice(narrator_voice) or (
+            not payload.voice and infer_sarvam_language_code(narrator_voice) != target_lang
+        ):
+            m_pool, _f_pool = get_sarvam_voice_pools(story.language)
+            narrator_voice = m_pool[0]
     mode: Literal["multi_voice", "narrator"] = payload.mode
     use_sfx = bool(payload.include_sfx and sfx_provider is not None and episode.script_scenes)
 
