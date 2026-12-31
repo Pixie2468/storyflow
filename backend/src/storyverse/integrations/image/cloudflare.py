@@ -67,13 +67,10 @@ class CloudflareImageProvider(ImageProvider):
         prompt = request.prompt.strip()
         if "flux" in self._model.lower():
             steps = request.steps if request.steps is not None else self._default_steps
-            payload: dict[str, Any] = {
+            return {
                 "prompt": prompt,
                 "steps": max(1, min(8, steps)),
             }
-            if request.seed is not None:
-                payload["seed"] = request.seed
-            return payload
 
         # SDXL / Lightning / DreamShaper style models on Workers AI
         payload = {
