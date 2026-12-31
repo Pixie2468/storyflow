@@ -3203,11 +3203,16 @@ async def submit_ai_video_shots(
                 next_submit_at = (datetime.now(UTC) + timedelta(seconds=30)).isoformat()
                 failures.append(f"Shot 1 deferred (will retry on ZSky): {z_exc}")
     elif use_headless_kaggle:
-        # Outbound polling mode: shots stay `pending`; trigger Kaggle headless kernel if idle.
-        if not _is_headless_worker_recent() and is_kaggle_auto_start_configured(settings):
+        # Outbound polling mode: shots stay `pending`; only auto-start Kaggle for 3D jobs
+        # (Colab runs 2D jobs via `?style_bucket=2d`).
+        if (
+            _reel_bucket(payload.visual_style) == "3d"
+            and not _is_worker_lane_recent("3d")
+            and is_kaggle_auto_start_configured(settings)
+        ):
             ok, msg = await trigger_kaggle_kernel(settings)
             auto_started_kaggle = ok
-            kaggle_last_triggered_at = datetime.now(UTC).isoformat()
+            kaggle_last_triggered_at = now.isoformat() if "now" in locals() else datetime.now(UTC).isoformat()
             if not ok:
                 failures.append(f"Kaggle auto-start warning: {msg}")
     else:
@@ -4136,13 +4141,31 @@ async def claim_next_worker_shot(
             for shot in shots:
                 if shot.get("clip_url") or shot.get("gif_url"):
                     continue
+                def _is_stale_running(claimed_raw: Any, max_age_s: int = 300) -> bool:
+                    if not isinstance(claimed_raw, str) or not claimed_raw:
+                        return True
+                    try:
+                        cdt = datetime.fromisoformat(claimed_raw)
+                        if cdt.tzinfo is None:
+                            cdt = cdt.replace(tzinfo=UTC)
+                        return (datetime.now(UTC) - cdt).total_seconds() >= max_age_s
+                    except ValueError:
+                        return True
+
                 if is_race_with_gpu:
                     attempts = dict(shot.get("attempts") or {})
                     gpu_att = dict(attempts.get("selfhost_gpu") or {"status": "pending"})
-                    if gpu_att.get("status") != "pending":
+                    att_status = gpu_att.get("status")
+                    if att_status == "running" and _is_stale_running(gpu_att.get("claimed_at")):
+                        att_status = "pending"
+                    if att_status != "pending":
                         continue
-                elif (shot.get("status") or "pending") != "pending":
-                    continue
+                else:
+                    sh_status = shot.get("status") or "pending"
+                    if sh_status == "running" and _is_stale_running(shot.get("claimed_at")):
+                        sh_status = "pending"
+                    if sh_status != "pending":
+                        continue
 
                 pending_total += 1
                 if claimed_job is None:

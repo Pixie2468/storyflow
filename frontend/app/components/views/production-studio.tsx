@@ -1931,7 +1931,11 @@ function ProductionStudioInner({
                     Worker 1 · Kaggle 3D (MiniMax H3)
                   </span>
                   <span className="font-mono text-[10px] text-sv-text-muted">
-                    {gpuStatus?.worker_3d_online ? "ONLINE" : "IDLE"}
+                    {gpuStatus?.worker_3d_online
+                      ? "ONLINE"
+                      : plan3d && plan3d.shots.some((s) => s.status === "pending" || s.status === "queued" || s.status === "running")
+                        ? "QUEUED"
+                        : "IDLE"}
                   </span>
                 </div>
                 <p className="font-mono text-[10.5px] text-sv-text-muted mt-1">
@@ -1962,7 +1966,11 @@ function ProductionStudioInner({
                     Worker 2 · Colab 2D (Wan 2.1)
                   </span>
                   <span className="font-mono text-[10px] text-sv-text-muted">
-                    {gpuStatus?.worker_2d_online ? "ONLINE" : "IDLE"}
+                    {gpuStatus?.worker_2d_online
+                      ? "ONLINE"
+                      : plan2d && plan2d.shots.some((s) => s.status === "pending" || s.status === "queued" || s.status === "running")
+                        ? "QUEUED"
+                        : "IDLE"}
                   </span>
                 </div>
                 <p className="font-mono text-[10.5px] text-sv-text-muted mt-1">
