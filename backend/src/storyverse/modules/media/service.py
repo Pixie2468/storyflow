@@ -3963,12 +3963,13 @@ async def _supersede_other_gpu_queues(
     reason: str,
     style_bucket: str | None = None,
 ) -> int:
-    """Pause/cancel unfinished GPU & stitch queues on a user's older stories in the SAME bucket (2d or 3d).
+    """Pause/cancel ALL unfinished GPU & stitch queues in the SAME worker lane (`2d` or `3d`).
 
-    Keeping buckets separate lets a Colab 2D story and a Kaggle 3D story run simultaneously.
+    `claim_next_worker_shot` serves one shared Colab 2D worker and one shared Kaggle 3D worker
+    across accounts, so superseding MUST match the same global scope (without filtering by owner_id).
     """
+    _ = owner_id  # kept in signature for callers; worker lanes are global per bucket.
     stmt = select(Story).where(
-        Story.owner_id == owner_id,
         Story.id != active_story_id,
         Story.video_reel_plan.isnot(None),
     )
