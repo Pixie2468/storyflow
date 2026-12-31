@@ -1527,3 +1527,43 @@ export function regenerateAiVideoShotApi(storyId: string, shotNumber: number) {
     { method: "POST" },
   );
 }
+
+export type DirectSocialPlatform = "youtube" | "instagram" | "facebook";
+
+export interface ChannelStatusItem {
+  platform: DirectSocialPlatform;
+  configured: boolean;
+  missing_env: string[];
+  note: string;
+}
+
+export interface DirectPublishResult {
+  platform: DirectSocialPlatform;
+  status: "published" | "failed" | "not_configured";
+  external_post_id?: string | null;
+  external_post_url?: string | null;
+  message: string;
+}
+
+export function getDistributionChannelsStatusApi() {
+  return apiFetch<{ channels: ChannelStatusItem[] }>("/distribution/channels/status");
+}
+
+export function publishVideoDirectApi(payload: {
+  story_id: string;
+  video_url: string;
+  title: string;
+  description: string;
+  tags: string[];
+  platforms: DirectSocialPlatform[];
+  privacy_status?: "public" | "unlisted" | "private";
+  share_to_feed?: boolean;
+}) {
+  return apiFetch<{ story_id: string; results: DirectPublishResult[] }>(
+    "/distribution/publish",
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+    },
+  );
+}

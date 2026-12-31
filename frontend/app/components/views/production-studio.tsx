@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
 import { ComicReelPlayer } from "~/components/comic-reel-player";
+import { DirectPublishBar } from "~/components/direct-publish-bar";
 import { VideoReelPlayer } from "~/components/video-reel-player";
 import { EmptyProjectState } from "~/components/empty-project-state";
 import { FrameArtwork } from "~/components/frame-artwork";
@@ -636,6 +637,27 @@ function ProductionStudioInner({
     () => characters.filter((c) => c.projectId === activeProject.id),
     [characters, activeProject.id],
   );
+  const { plan2d, videoUrl2d, plan3d, videoUrl3d } = useMemo(() => {
+    const is2d = (p?: VideoReelPlan | null) =>
+      Boolean(
+        p &&
+          ["comic_explainer", "2d_cartoon", "2d_anime", "storybook_2d"].includes(
+            (p.visual_style || "").toLowerCase(),
+          ),
+      );
+    const active = videoReelPlan;
+    const activeIs2d = is2d(active);
+    const v2d = active?.variants?.["2d"] ?? (activeIs2d ? active : null) ?? null;
+    const v3d = active?.variants?.["3d"] ?? (active && !activeIs2d ? active : null) ?? null;
+    return {
+      plan2d: v2d,
+      videoUrl2d:
+        v2d?.video_url || (activeIs2d ? renderedVideoUrl : undefined) || undefined,
+      plan3d: v3d,
+      videoUrl3d:
+        v3d?.video_url || (!activeIs2d ? renderedVideoUrl : undefined) || undefined,
+    };
+  }, [videoReelPlan, renderedVideoUrl]);
   const charactersWithImages = useMemo(
     () => storyCharacters.filter((c) => Boolean(c.imageUrl)).length,
     [storyCharacters],
@@ -1749,6 +1771,11 @@ function ProductionStudioInner({
                   }`}
                 >
                   3D Video (Kaggle · Lip-Sync)
+                  {videoUrl3d ? (
+                    <span className="ml-1.5 inline-block size-1.5 rounded-full bg-emerald-500 align-middle" title="3D video ready" />
+                  ) : plan3d ? (
+                    <span className="ml-1.5 inline-block size-1.5 rounded-full bg-amber-400 align-middle" title="3D video in progress" />
+                  ) : null}
                 </button>
                 <button
                   type="button"
@@ -1760,6 +1787,11 @@ function ProductionStudioInner({
                   }`}
                 >
                   2D Video (Colab · Wan 2.1)
+                  {videoUrl2d ? (
+                    <span className="ml-1.5 inline-block size-1.5 rounded-full bg-emerald-500 align-middle" title="2D video ready" />
+                  ) : plan2d ? (
+                    <span className="ml-1.5 inline-block size-1.5 rounded-full bg-amber-400 align-middle" title="2D video in progress" />
+                  ) : null}
                 </button>
                 <button
                   type="button"
@@ -1897,27 +1929,20 @@ function ProductionStudioInner({
                   </div>
                 </div>
 
-                {videoReelPlan ? (
-                  <div className="space-y-2">
-                    {!["comic_explainer", "2d_cartoon", "2d_anime", "storybook_2d"].includes(
-                      videoReelPlan.visual_style || "",
-                    ) && (
-                      <p className="text-[11.5px] text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
-                        The reel currently loaded on this story is a <strong>3D / live-action</strong> video. Clicking <strong>Generate 2D video (Colab Wan 2.1)</strong> will queue a new 2D reel for Colab.
-                      </p>
-                    )}
+                {plan2d ? (
+                  <div className="space-y-3">
                     <VideoReelPlayer
                       storyId={activeProject.backendId}
-                      plan={videoReelPlan}
+                      plan={plan2d}
                       audioUrl={
-                        (videoReelPlan.episode_number
+                        (plan2d.episode_number
                           ? activeProject.episodes.find(
-                              (e) => e.number === videoReelPlan.episode_number,
+                              (e) => e.number === plan2d.episode_number,
                             )?.audioUrl
                           : undefined) || activeProject.audioUrl
                       }
-                      renderedVideoUrl={renderedVideoUrl}
-                      title={activeProject.title}
+                      renderedVideoUrl={videoUrl2d}
+                      title={`${activeProject.title} (2D)`}
                       includeSubtitles={vidSubtitles}
                       onToggleSubtitles={setVidSubtitles}
                       onRenderMp4={() => void handleRenderFinalMp4()}
@@ -1927,6 +1952,16 @@ function ProductionStudioInner({
                       onResume={() => void handleResumeAiVideo()}
                       resuming={resumingVideo}
                     />
+                    {videoUrl2d && activeProject.backendId && (
+                      <DirectPublishBar
+                        storyId={activeProject.backendId}
+                        videoUrl={videoUrl2d}
+                        defaultTitle={`${activeProject.title} (2D)`}
+                        defaultDescription={activeProject.tagline || activeProject.prompt || ""}
+                        label="2D Video"
+                        onNotify={notify}
+                      />
+                    )}
                   </div>
                 ) : (
                   <div className="rounded-xl border border-dashed border-sv-border-strong bg-sv-surface-subtle/50 p-10 text-center space-y-2">
@@ -2192,28 +2227,40 @@ function ProductionStudioInner({
                   );
                 })()}
 
-                {videoReelPlan ? (
-                  <VideoReelPlayer
-                    storyId={activeProject.backendId}
-                    plan={videoReelPlan}
-                    audioUrl={
-                      (videoReelPlan.episode_number
-                        ? activeProject.episodes.find(
-                            (e) => e.number === videoReelPlan.episode_number,
-                          )?.audioUrl
-                        : undefined) || activeProject.audioUrl
-                    }
-                    renderedVideoUrl={renderedVideoUrl}
-                    title={activeProject.title}
-                    includeSubtitles={vidSubtitles}
-                    onToggleSubtitles={setVidSubtitles}
-                    onRenderMp4={() => void handleRenderFinalMp4()}
-                    renderingMp4={renderingFinalMp4}
-                    onRegenerateShot={(n) => void handleRegenerateVideoShot(n)}
-                    regeneratingShot={regeneratingShot}
-                    onResume={() => void handleResumeAiVideo()}
-                    resuming={resumingVideo}
-                  />
+                {plan3d ? (
+                  <div className="space-y-3">
+                    <VideoReelPlayer
+                      storyId={activeProject.backendId}
+                      plan={plan3d}
+                      audioUrl={
+                        (plan3d.episode_number
+                          ? activeProject.episodes.find(
+                              (e) => e.number === plan3d.episode_number,
+                            )?.audioUrl
+                          : undefined) || activeProject.audioUrl
+                      }
+                      renderedVideoUrl={videoUrl3d}
+                      title={`${activeProject.title} (3D)`}
+                      includeSubtitles={vidSubtitles}
+                      onToggleSubtitles={setVidSubtitles}
+                      onRenderMp4={() => void handleRenderFinalMp4()}
+                      renderingMp4={renderingFinalMp4}
+                      onRegenerateShot={(n) => void handleRegenerateVideoShot(n)}
+                      regeneratingShot={regeneratingShot}
+                      onResume={() => void handleResumeAiVideo()}
+                      resuming={resumingVideo}
+                    />
+                    {videoUrl3d && activeProject.backendId && (
+                      <DirectPublishBar
+                        storyId={activeProject.backendId}
+                        videoUrl={videoUrl3d}
+                        defaultTitle={`${activeProject.title} (3D)`}
+                        defaultDescription={activeProject.tagline || activeProject.prompt || ""}
+                        label="3D Video"
+                        onNotify={notify}
+                      />
+                    )}
+                  </div>
                 ) : (
                   <div className="rounded-xl border border-dashed border-sv-border-strong bg-sv-surface-subtle/50 p-10 text-center space-y-2">
                     <p className="font-editorial text-2xl text-sv-text">

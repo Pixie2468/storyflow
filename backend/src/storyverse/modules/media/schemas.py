@@ -351,6 +351,7 @@ class VideoReelPlanResponse(BaseModel):
     auto_started_kaggle: bool = False
     can_resume: bool = False
     failures: list[str] = Field(default_factory=list)
+    variants: dict[str, Any] = Field(default_factory=dict)
 
 
 class VideoReelGenerateRequest(BaseModel):

@@ -18,6 +18,7 @@ from storyverse.core.logging import configure_logging
 from storyverse.db.session import create_tables, engine
 from storyverse.integrations.storage import resolve_local_media_dir
 from storyverse.modules.characters.router import router as characters_router
+from storyverse.modules.distribution.router import router as distribution_router
 from storyverse.modules.jobs.router import router as jobs_router
 from storyverse.modules.media.router import router as media_router
 from storyverse.modules.scripts.router import router as scripts_router
@@ -79,6 +80,7 @@ def create_app() -> FastAPI:
     app.include_router(scripts_router, prefix=api_prefix)
     app.include_router(characters_router, prefix=api_prefix)
     app.include_router(media_router, prefix=api_prefix)
+    app.include_router(distribution_router, prefix=api_prefix)
     app.include_router(jobs_router, prefix=api_prefix)
 
     # Serve locally generated media files during development (Vercel uses Supabase Storage).

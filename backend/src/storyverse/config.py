@@ -88,6 +88,16 @@ class Settings(BaseSettings):
     deepgram_api_key: str = ""
     deepgram_tts_model: str = "aura-2-thalia-en"
     gemini_audio_model: str = "gemini-2.5-flash-preview-tts"
+
+    # Direct Social Publishing (YouTube Data API v3 + Meta Graph API for Instagram Reels & Facebook Video)
+    youtube_client_id: str = ""
+    youtube_client_secret: str = ""
+    youtube_refresh_token: str = ""
+    meta_access_token: str = ""
+    meta_ig_user_id: str = ""
+    meta_page_id: str = ""
+    meta_page_access_token: str = ""
+    meta_graph_version: str = "v21.0"
     audio_timeout_seconds: float = Field(default=60.0, gt=0.0)
     audio_max_chars_per_chunk: int = Field(default=1800, ge=200, le=2000)
 

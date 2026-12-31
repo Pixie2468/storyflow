@@ -138,6 +138,10 @@ export interface VideoReelPlan {
   auto_started_kaggle?: boolean;
   can_resume?: boolean;
   thumbnail_approved_url?: string | null;
+  variants?: {
+    "2d"?: VideoReelPlan;
+    "3d"?: VideoReelPlan;
+  };
 }
 
 export type StoryLanguage = "English" | "Hindi" | "Gujarati";

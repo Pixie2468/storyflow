@@ -1750,7 +1750,8 @@ async def render_story_video_mp4(
                 for s in ready_shots
             ],
         )
-        storage_path = f"stories/{story.id}/video/final.mp4"
+        storage_bucket_name = _reel_bucket(plan)
+        storage_path = f"stories/{story.id}/video/final-{storage_bucket_name}.mp4"
         public_url = _with_cache_bust(
             await storage.upload_bytes(
                 path=storage_path,
@@ -1764,6 +1765,12 @@ async def render_story_video_mp4(
         raise
 
     story.video_url = public_url
+    story.video_reel_plan = _with_preserved_variants(
+        dict(story.video_reel_plan or {}),
+        dict(story.video_reel_plan or {}),
+        existing_video_url=public_url,
+        new_video_url=public_url,
+    )
     total_dur = round(sum(d for _b, d, _e in shot_clips), 2)
     await db.flush()
 
@@ -2022,6 +2029,7 @@ def _to_video_plan_response(
         auto_started_kaggle=bool(plan.get("auto_started_kaggle", False)),
         can_resume=can_resume,
         failures=failures or [],
+        variants=dict(plan.get("variants") or {}) if isinstance(plan.get("variants"), dict) else {},
     )
 
 
@@ -2767,6 +2775,57 @@ async def _advance_race_plan(
     return plan, changed, failures
 
 
+_REEL_STYLES_2D = {"comic_explainer", "2d_cartoon", "2d_anime", "storybook_2d"}
+
+
+def _reel_bucket(style_or_plan: str | dict[str, Any] | None) -> str:
+    """Return `'2d'` or `'3d'` for a visual style string or video reel plan dict."""
+    if isinstance(style_or_plan, dict):
+        raw = str(style_or_plan.get("visual_style") or "comic_explainer")
+    else:
+        raw = str(style_or_plan or "comic_explainer")
+    return "2d" if raw.strip().lower() in _REEL_STYLES_2D else "3d"
+
+
+def _strip_variants(plan: dict[str, Any]) -> dict[str, Any]:
+    return {k: v for k, v in plan.items() if k != "variants"}
+
+
+def _with_preserved_variants(
+    existing_plan: dict[str, Any] | None,
+    new_plan: dict[str, Any],
+    *,
+    existing_video_url: str | None = None,
+    new_video_url: str | None = None,
+) -> dict[str, Any]:
+    """Keep both `variants['2d']` and `variants['3d']` snapshots inside `video_reel_plan` JSONB."""
+    variants: dict[str, Any] = {}
+    if isinstance(existing_plan, dict):
+        raw_variants = existing_plan.get("variants")
+        if isinstance(raw_variants, dict):
+            for k in ("2d", "3d"):
+                if isinstance(raw_variants.get(k), dict):
+                    variants[k] = _strip_variants(dict(raw_variants[k]))
+        if existing_plan.get("shots") or existing_video_url or existing_plan.get("video_url"):
+            old_bucket = _reel_bucket(existing_plan)
+            old_snap = _strip_variants(dict(existing_plan))
+            if existing_video_url:
+                old_snap["video_url"] = existing_video_url
+            variants[old_bucket] = old_snap
+
+    new_bucket = _reel_bucket(new_plan)
+    new_snap = _strip_variants(dict(new_plan))
+    if new_video_url:
+        new_snap["video_url"] = new_video_url
+    variants[new_bucket] = new_snap
+
+    merged = dict(new_plan)
+    merged["variants"] = variants
+    if new_video_url:
+        merged["video_url"] = new_video_url
+    return merged
+
+
 async def submit_ai_video_shots(
     db: AsyncSession,
     *,
@@ -3207,7 +3266,13 @@ async def submit_ai_video_shots(
         active_story_id=story.id,
         reason=f"Paused — GPU worker switched to newer story '{story.title}'.",
     )
-    story.video_reel_plan = plan
+    existing_plan = dict(story.video_reel_plan or {})
+    existing_video_url = story.video_url
+    story.video_reel_plan = _with_preserved_variants(
+        existing_plan,
+        plan,
+        existing_video_url=existing_video_url,
+    )
     story.video_url = None
     await db.flush()
 
@@ -3936,8 +4001,9 @@ async def claim_next_worker_shot(
         public_upload_url: str | None = None
         if isinstance(storage, SupabaseMediaStorage):
             try:
+                stitch_bucket = _reel_bucket(plan)
                 signed_upload_url, public_upload_url = await storage.create_signed_upload_url(
-                    path=f"stories/{story.id}/video/final.mp4",
+                    path=f"stories/{story.id}/video/final-{stitch_bucket}.mp4",
                 )
                 public_upload_url = _with_cache_bust(public_upload_url)
             except Exception as sign_exc:
@@ -4153,20 +4219,22 @@ async def complete_worker_stitch(
     if story is None:
         raise DomainValidationError(f"Story '{story_id}' not found.")
 
+    plan = dict(story.video_reel_plan or {})
+    stitch_bucket = _reel_bucket(plan)
     public_url = _with_cache_bust(
         await storage.upload_bytes(
-            path=f"stories/{story.id}/video/final.mp4",
+            path=f"stories/{story.id}/video/final-{stitch_bucket}.mp4",
             data=mp4_bytes,
             content_type="video/mp4",
         )
     )
-    plan = dict(story.video_reel_plan or {})
     shots = list(plan.get("shots") or [])
     ready_count = sum(1 for s in shots if s.get("clip_url") or s.get("gif_url"))
     all_done = bool(shots) and ready_count >= len(shots)
     story.video_url = public_url
-    story.video_reel_plan = {
+    updated_plan = {
         **plan,
+        "video_url": public_url,
         "stitch_status": "completed",
         "pipeline_status": "completed" if all_done else "running",
         "status_message": (
@@ -4175,6 +4243,12 @@ async def complete_worker_stitch(
             else f"Partial .MP4 ready ({ready_count}/{len(shots)} clips)! Remaining clips are still generating."
         ),
     }
+    story.video_reel_plan = _with_preserved_variants(
+        plan,
+        updated_plan,
+        existing_video_url=public_url,
+        new_video_url=public_url,
+    )
     await db.flush()
     return {"status": "completed", "story_id": str(story.id), "video_url": public_url}
 
@@ -4199,8 +4273,9 @@ async def complete_worker_stitch_from_url(
     ready_count = sum(1 for s in shots if s.get("clip_url") or s.get("gif_url"))
     all_done = bool(shots) and ready_count >= len(shots)
     story.video_url = cleaned_url
-    story.video_reel_plan = {
+    updated_plan = {
         **plan,
+        "video_url": cleaned_url,
         "stitch_status": "completed",
         "pipeline_status": "completed" if all_done else "running",
         "status_message": (
@@ -4209,6 +4284,12 @@ async def complete_worker_stitch_from_url(
             else f"Partial .MP4 ready ({ready_count}/{len(shots)} clips)! Remaining clips are still generating."
         ),
     }
+    story.video_reel_plan = _with_preserved_variants(
+        plan,
+        updated_plan,
+        existing_video_url=cleaned_url,
+        new_video_url=cleaned_url,
+    )
     await db.flush()
     return {"status": "completed", "story_id": str(story.id), "video_url": cleaned_url}
 
