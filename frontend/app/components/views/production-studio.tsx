@@ -193,7 +193,41 @@ function ProductionStudioInner({
   const [showScriptInVideo, setShowScriptInVideo] = useState(false);
   const [brokenImgIds, setBrokenImgIds] = useState<Record<string, boolean>>({});
   // Separate tabs: 3D Video (Kaggle MiniMax H3) vs 2D Video (Colab Wan 2.1) vs Comic Strip (FLUX).
-  const [freeFormat, setFreeFormat] = useState<"video_3d" | "video_2d" | "comic_strip">("video_3d");
+  // Persist the active tab per story so navigating away and returning to Board never resets to 3D.
+  const boardTabKey = `sv-board-tab-${activeProject.backendId || activeProject.id}`;
+  const [freeFormat, setFreeFormat] = useState<"video_3d" | "video_2d" | "comic_strip">(() => {
+    if (typeof window !== "undefined") {
+      const saved = window.localStorage.getItem(boardTabKey);
+      if (saved === "video_3d" || saved === "video_2d" || saved === "comic_strip") {
+        return saved;
+      }
+    }
+    const existingStyle = (activeProject.videoReelPlan?.visual_style || "").toLowerCase();
+    if (["comic_explainer", "2d_cartoon", "2d_anime", "storybook_2d"].includes(existingStyle)) {
+      return "video_2d";
+    }
+    return "video_3d";
+  });
+  const selectFreeFormat = (next: "video_3d" | "video_2d" | "comic_strip") => {
+    setFreeFormat(next);
+    if (typeof window !== "undefined") {
+      window.localStorage.setItem(boardTabKey, next);
+    }
+  };
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const saved = window.localStorage.getItem(boardTabKey);
+    if (saved === "video_3d" || saved === "video_2d" || saved === "comic_strip") {
+      setFreeFormat(saved);
+    } else {
+      const existingStyle = (activeProject.videoReelPlan?.visual_style || "").toLowerCase();
+      setFreeFormat(
+        ["comic_explainer", "2d_cartoon", "2d_anime", "storybook_2d"].includes(existingStyle)
+          ? "video_2d"
+          : "video_3d",
+      );
+    }
+  }, [boardTabKey, activeProject.videoReelPlan?.visual_style]);
   const [style2d, setStyle2d] = useState<"2d_cartoon" | "comic_explainer" | "2d_anime">(() => {
     const existing = activeProject.videoReelPlan?.visual_style;
     if (existing === "2d_cartoon" || existing === "comic_explainer" || existing === "2d_anime") {
@@ -1763,7 +1797,7 @@ function ProductionStudioInner({
               <div className="inline-flex flex-wrap items-center p-1 rounded-full bg-sv-surface-subtle border border-sv-border">
                 <button
                   type="button"
-                  onClick={() => setFreeFormat("video_3d")}
+                  onClick={() => selectFreeFormat("video_3d")}
                   className={`px-3.5 py-1.5 rounded-full text-xs font-medium transition-colors cursor-pointer ${
                     freeFormat === "video_3d"
                       ? "bg-sv-surface text-sv-text shadow-xs"
@@ -1779,7 +1813,7 @@ function ProductionStudioInner({
                 </button>
                 <button
                   type="button"
-                  onClick={() => setFreeFormat("video_2d")}
+                  onClick={() => selectFreeFormat("video_2d")}
                   className={`px-3.5 py-1.5 rounded-full text-xs font-medium transition-colors cursor-pointer ${
                     freeFormat === "video_2d"
                       ? "bg-sv-surface text-sv-text shadow-xs"
@@ -1795,7 +1829,7 @@ function ProductionStudioInner({
                 </button>
                 <button
                   type="button"
-                  onClick={() => setFreeFormat("comic_strip")}
+                  onClick={() => selectFreeFormat("comic_strip")}
                   className={`px-3.5 py-1.5 rounded-full text-xs font-medium transition-colors cursor-pointer ${
                     freeFormat === "comic_strip"
                       ? "bg-sv-surface text-sv-text shadow-xs"

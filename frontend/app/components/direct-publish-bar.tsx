@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { IconFacebook, IconInstagram, IconYouTube } from "~/components/icons";
 import {
   getDistributionChannelsStatusApi,
   publishVideoDirectApi,
@@ -18,10 +19,14 @@ interface DirectPublishBarProps {
   onNotify?: (message: string, tone?: "success" | "info") => void;
 }
 
-const PLATFORM_META: { id: DirectSocialPlatform; label: string }[] = [
-  { id: "youtube", label: "YouTube" },
-  { id: "instagram", label: "Instagram" },
-  { id: "facebook", label: "Facebook" },
+const PLATFORM_META: {
+  id: DirectSocialPlatform;
+  label: string;
+  renderIcon: (cls?: string) => React.ReactNode;
+}[] = [
+  { id: "youtube", label: "YouTube", renderIcon: (cls) => <IconYouTube className={cls} /> },
+  { id: "instagram", label: "Instagram", renderIcon: (cls) => <IconInstagram className={cls} /> },
+  { id: "facebook", label: "Facebook", renderIcon: (cls) => <IconFacebook className={cls} /> },
 ];
 
 export function DirectPublishBar({
@@ -131,6 +136,7 @@ export function DirectPublishBar({
                       : "bg-sv-surface-subtle text-sv-text-secondary border-sv-border"
                   }`}
                 >
+                  {p.renderIcon("size-3.5")}
                   <span>{p.label}</span>
                   {status && (
                     <span

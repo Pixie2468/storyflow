@@ -3264,7 +3264,8 @@ async def submit_ai_video_shots(
         db,
         owner_id=owner_id,
         active_story_id=story.id,
-        reason=f"Paused — GPU worker switched to newer story '{story.title}'.",
+        style_bucket=_reel_bucket(payload.visual_style),
+        reason=f"Paused — {_reel_bucket(payload.visual_style).upper()} worker switched to newer story '{story.title}'.",
     )
     existing_plan = dict(story.video_reel_plan or {})
     existing_video_url = story.video_url
@@ -3890,11 +3891,11 @@ async def _supersede_other_gpu_queues(
     owner_id: str,
     active_story_id: uuid.UUID,
     reason: str,
+    style_bucket: str | None = None,
 ) -> int:
-    """Pause/cancel unfinished GPU & stitch queues on a user's older stories.
+    """Pause/cancel unfinished GPU & stitch queues on a user's older stories in the SAME bucket (2d or 3d).
 
-    Preserves all already-completed clips and MP4s; clicking Resume on an older story
-    later will re-queue its remaining shots cleanly.
+    Keeping buckets separate lets a Colab 2D story and a Kaggle 3D story run simultaneously.
     """
     stmt = select(Story).where(
         Story.owner_id == owner_id,
@@ -3905,6 +3906,8 @@ async def _supersede_other_gpu_queues(
     superseded_count = 0
     for old in others:
         old_plan = dict(old.video_reel_plan or {})
+        if style_bucket in {"2d", "3d"} and _reel_bucket(old_plan) != style_bucket:
+            continue
         old_shots = [dict(s) for s in (old_plan.get("shots") or [])]
         dirty = False
         if old_plan.get("stitch_status") == "pending":
