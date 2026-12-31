@@ -1745,6 +1745,10 @@ async def render_story_video_mp4(
             aspect_ratio=aspect_ratio,
             include_subtitles=payload.include_subtitles,
             audio_start_sec=audio_start_sec,
+            clip_meta=[
+                {"speaker": str(s.get("speaker") or ""), "caption": str(s.get("caption") or "")}
+                for s in ready_shots
+            ],
         )
         storage_path = f"stories/{story.id}/video/final.mp4"
         public_url = _with_cache_bust(
@@ -2340,6 +2344,10 @@ async def _maybe_auto_render_mp4(
             aspect_ratio=aspect_ratio,
             include_subtitles=True,
             audio_start_sec=audio_start_sec,
+            clip_meta=[
+                {"speaker": str(s.get("speaker") or ""), "caption": str(s.get("caption") or "")}
+                for s in shots
+            ],
         )
         public_url = _with_cache_bust(
             await storage.upload_bytes(
@@ -3944,6 +3952,8 @@ async def claim_next_worker_shot(
                     url=str(s["clip_url"]) if s.get("clip_url") else str(s["gif_url"]),
                     duration_sec=float(s.get("duration_sec") or 4.5),
                     ext="mp4" if s.get("clip_url") else "gif",
+                    speaker=str(s.get("speaker") or ""),
+                    caption=str(s.get("caption") or ""),
                 )
                 for s in ready_shots
             ],

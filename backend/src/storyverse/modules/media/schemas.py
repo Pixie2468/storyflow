@@ -254,6 +254,7 @@ class Director2DShotResponse(BaseModel):
     banner_text: str | None = None
     image_url: str | None = None
     image_prompt: str = ""
+    story_props: list[str] = Field(default_factory=list)
     overlay_effect: str = "none"
     stamp_text: str | None = None
     stamp_tone: Literal["red", "gold", "green"] = "red"
@@ -446,6 +447,8 @@ class WorkerStitchClip(BaseModel):
     url: str
     duration_sec: float = 4.5
     ext: str = "mp4"
+    speaker: str = ""
+    caption: str = ""
 
 
 class WorkerStitchJob(BaseModel):

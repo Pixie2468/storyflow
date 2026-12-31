@@ -701,6 +701,17 @@ export function VectorComicStudio({
         </div>
       </div>
 
+      {/* Helpful status notice when still on procedural fallback instead of illustrated 2D frames */}
+      {!plan.shots.some((s) => Boolean(s.image_url)) && (
+        <div className="rounded-xl border border-amber-300 bg-amber-50 px-4 py-2.5 text-xs text-amber-900 flex flex-wrap items-center justify-between gap-2">
+          <span>
+            Showing <strong>procedural fallback</strong> with auto-drawn story props — click{" "}
+            <strong>Direct &amp; Draw 2D Film</strong> to generate story-matched 2D webcomic illustrations.
+            {plan.visual_failures?.[0] ? ` (Last error: ${plan.visual_failures[0]})` : ""}
+          </span>
+        </div>
+      )}
+
       {/* Real Rendered Filmstrip Timeline */}
       <div className="flex items-stretch gap-2.5 overflow-x-auto pb-2 border-b border-sv-border">
         {plan.shots.map((sh, idx) => {

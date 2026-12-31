@@ -177,6 +177,7 @@ export interface DirectorShot {
   banner_text?: string | null;
   image_url?: string | null;
   image_prompt?: string;
+  story_props?: string[];
   overlay_effect?: "none" | "stamp_slam" | "dust_puff" | "sparkles" | "shake" | "dizzy";
   stamp_text?: string | null;
   stamp_tone?: "red" | "gold" | "green";
@@ -3235,6 +3236,210 @@ function drawLiveLipSyncBadge(
   ctx.restore();
 }
 
+function drawStoryContextProps(
+  ctx: CanvasRenderingContext2D,
+  w: number,
+  h: number,
+  floorY: number,
+  shot: DirectorShot,
+  t: number,
+) {
+  const hay = `${shot.scene_context || ""} ${shot.dialogue || ""} ${shot.visual_prompt || ""} ${(shot.story_props || []).join(" ")}`.toLowerCase();
+  const isFoodStall = /\b(chole|bhature|bhatura|kadhai|karahi|fry|frying|oil|stall|cart|plate|onion|curry|spicy|snack|food|cook|chef|kitchen|chai|tea|coffee|bakery|bread|dough|flour|pan|wok)\b/.test(hay);
+  const isMathStudy = /\b(math|mathematics|calculus|equation|algebra|formula|ratio|number|calculate|calculation|journal|university|professor|teacher|class|exam|test|book|study)\b/.test(hay);
+  const isMoneyShop = /\b(rupee|rs|money|cash|bill|price|tax|profit|change|coin|counter|shop|market|customer|₹|\$)\b/.test(hay);
+  const isSciFi = /\b(space|spaceship|orbit|lab|hologram|robot|sensor|signal|portal|cyber|screen|console)\b/.test(hay);
+  const isFantasyMystery = /\b(lantern|compass|map|key|sword|castle|dragon|scroll|clue|secret|diary|letter|magic)\b/.test(hay);
+
+  const unit = Math.min(w, h) / 720;
+  ctx.save();
+  ctx.lineJoin = "round";
+  ctx.lineCap = "round";
+
+  // 1. Cooking / street-food stall props (kadhai/wok + rising steam + puffed flatbread + curry bowl + plates)
+  if (isFoodStall) {
+    const tableX = w * 0.5;
+    const tableY = floorY - 56 * unit;
+    const tw = 216 * unit;
+    const th = 62 * unit;
+
+    // Wooden cart counter table
+    ctx.fillStyle = "#b57449";
+    ctx.strokeStyle = "#1e222a";
+    ctx.lineWidth = 3 * unit;
+    roundRect(ctx, tableX - tw / 2, tableY, tw, th, 8 * unit);
+    ctx.fill();
+    ctx.stroke();
+
+    // Counter top slab
+    ctx.fillStyle = "#e8c499";
+    roundRect(ctx, tableX - tw / 2 - 8 * unit, tableY - 10 * unit, tw + 16 * unit, 14 * unit, 6 * unit);
+    ctx.fill();
+    ctx.stroke();
+
+    // Sizzling iron wok (kadhai) on left side of counter
+    const wokX = tableX - 48 * unit;
+    const wokY = tableY - 12 * unit;
+    ctx.fillStyle = "#3a3f47";
+    ctx.beginPath();
+    ctx.arc(wokX, wokY - 10 * unit, 34 * unit, 0.05 * Math.PI, 0.95 * Math.PI);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    // Golden oil surface
+    ctx.fillStyle = "#f2b84b";
+    ctx.beginPath();
+    ctx.ellipse(wokX, wokY - 10 * unit, 31 * unit, 8 * unit, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    // Puffed golden flatbread / bhatura rising from oil
+    const puffY = wokY - 16 * unit - Math.sin(t * 2.8) * 3 * unit;
+    ctx.fillStyle = "#f6d591";
+    ctx.beginPath();
+    ctx.ellipse(wokX, puffY, 20 * unit, 12 * unit, -0.06, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    // Handles
+    ctx.lineWidth = 3.5 * unit;
+    ctx.beginPath();
+    ctx.arc(wokX - 35 * unit, wokY - 10 * unit, 6 * unit, Math.PI * 0.5, Math.PI * 1.5);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(wokX + 35 * unit, wokY - 10 * unit, 6 * unit, -Math.PI * 0.5, Math.PI * 0.5);
+    ctx.stroke();
+
+    // Animated steam wisps
+    ctx.strokeStyle = "rgba(255,255,255,0.72)";
+    ctx.lineWidth = 2.6 * unit;
+    for (let i = 0; i < 3; i++) {
+      const sy = ((t * 28 + i * 18) % 44) * unit;
+      const sx = wokX + (i - 1) * 14 * unit;
+      ctx.globalAlpha = Math.max(0, 1 - sy / (44 * unit));
+      ctx.beginPath();
+      ctx.moveTo(sx, wokY - 28 * unit - sy);
+      ctx.quadraticCurveTo(sx + 8 * unit, wokY - 40 * unit - sy, sx, wokY - 52 * unit - sy);
+      ctx.stroke();
+    }
+    ctx.globalAlpha = 1;
+
+    // Plate of spicy curry / chole + onion garnish on right side
+    const plateX = tableX + 48 * unit;
+    const plateY = tableY - 12 * unit;
+    ctx.fillStyle = "#e5e7eb";
+    ctx.strokeStyle = "#1e222a";
+    ctx.lineWidth = 2.6 * unit;
+    ctx.beginPath();
+    ctx.ellipse(plateX, plateY, 30 * unit, 8 * unit, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    // Curry bowl
+    ctx.fillStyle = "#c95b2b";
+    ctx.beginPath();
+    ctx.ellipse(plateX - 8 * unit, plateY - 4 * unit, 16 * unit, 9 * unit, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    // Puffed side bread
+    ctx.fillStyle = "#f2c879";
+    ctx.beginPath();
+    ctx.ellipse(plateX + 12 * unit, plateY - 6 * unit, 13 * unit, 8 * unit, 0.2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    // Green cilantro + onion dots
+    ctx.fillStyle = "#3f8f4e";
+    ctx.beginPath();
+    ctx.arc(plateX - 8 * unit, plateY - 6 * unit, 2.5 * unit, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = "#e8d5e5";
+    ctx.beginPath();
+    ctx.arc(plateX - 13 * unit, plateY - 3 * unit, 2.5 * unit, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Small stack of extra steel plates on counter edge
+    for (let i = 0; i < 3; i++) {
+      ctx.fillStyle = "#d1d5db";
+      ctx.strokeStyle = "#1e222a";
+      ctx.lineWidth = 1.8 * unit;
+      roundRect(ctx, tableX + tw / 2 - 28 * unit, tableY - 14 * unit - i * 5 * unit, 24 * unit, 5 * unit, 2 * unit);
+      ctx.fill();
+      ctx.stroke();
+    }
+  }
+
+  // 2. Math / study / academic props (floating slate chalkboard with math symbols + stack of books)
+  if (isMathStudy) {
+    const bx = w * 0.72;
+    const by = h * 0.23;
+    const bw = 152 * unit;
+    const bh = 96 * unit;
+    ctx.fillStyle = "#1f4a3b";
+    ctx.strokeStyle = "#8c5a32";
+    ctx.lineWidth = 6 * unit;
+    roundRect(ctx, bx - bw / 2, by - bh / 2, bw, bh, 8 * unit);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = "rgba(255,253,245,0.92)";
+    ctx.font = `700 ${Math.round(18 * unit)}px "Courier New", monospace`;
+    ctx.textAlign = "center";
+    ctx.fillText("∑ x² + π", bx, by - 12 * unit);
+    ctx.font = `700 ${Math.round(15 * unit)}px "Courier New", monospace`;
+    ctx.fillText("43 × 30 = ?", bx, by + 18 * unit);
+  }
+
+  // 3. Money / shop props (floating crisp bills + gold coins)
+  if (isMoneyShop) {
+    const mx = w * 0.16;
+    const my = h * 0.34;
+    for (let i = 0; i < 2; i++) {
+      ctx.save();
+      ctx.translate(mx + i * 16 * unit, my + Math.sin(t * 2.4 + i) * 5 * unit);
+      ctx.rotate(-0.18 + i * 0.22);
+      ctx.fillStyle = "#67a37c";
+      ctx.strokeStyle = "#1e222a";
+      ctx.lineWidth = 2.4 * unit;
+      roundRect(ctx, -20 * unit, -11 * unit, 40 * unit, 22 * unit, 3 * unit);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = "#e8f5ec";
+      ctx.beginPath();
+      ctx.arc(0, 0, 5.5 * unit, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+  }
+
+  // 4. Sci-fi / lab hologram ring
+  if (isSciFi) {
+    const hx = w * 0.5;
+    const hy = h * 0.3;
+    ctx.strokeStyle = "rgba(56, 189, 248, 0.78)";
+    ctx.lineWidth = 2.5 * unit;
+    ctx.beginPath();
+    ctx.arc(hx, hy, (38 + Math.sin(t * 3) * 4) * unit, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.ellipse(hx, hy, 56 * unit, 16 * unit, t * 0.6, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+
+  // 5. Mystery / fantasy glowing lantern
+  if (isFantasyMystery && !isFoodStall) {
+    const lx = w * 0.16;
+    const ly = h * 0.36;
+    ctx.fillStyle = "rgba(255, 214, 102, 0.25)";
+    ctx.beginPath();
+    ctx.arc(lx, ly, 42 * unit, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = "#f7cf6a";
+    ctx.strokeStyle = "#1e222a";
+    ctx.lineWidth = 2.6 * unit;
+    roundRect(ctx, lx - 12 * unit, ly - 16 * unit, 24 * unit, 32 * unit, 6 * unit);
+    ctx.fill();
+    ctx.stroke();
+  }
+
+  ctx.restore();
+}
+
 export function renderDirectorFrame(
   ctx: CanvasRenderingContext2D,
   w: number,
@@ -3564,6 +3769,8 @@ export function renderDirectorFrame(
   }
   drawEnvironment(ctx, w, h, shot.environment, grade, localSec, panX);
   ctx.filter = "none";
+  // Draw story-specific objects/props (food stall wok/plates, chalkboard, cash, hologram, lantern, etc.)
+  drawStoryContextProps(ctx, w, h, h * 0.81, shot, localSec);
 
   // ── Layer 2: Character Staging per Camera Composition ──
   const baseUnit = Math.min(w, h) / 720;
@@ -3791,9 +3998,16 @@ export function renderDirectorFrame(
       });
       ctx.textAlign = "center";
     } else {
-      const lines = wrapText(ctx, shot.dialogue, maxW).slice(0, 2);
+      let procFontSz = fontSz;
+      let lines = wrapText(ctx, shot.dialogue, maxW);
+      while (lines.length > 3 && procFontSz > 18) {
+        procFontSz -= 2;
+        ctx.font = `700 ${procFontSz}px Inter, system-ui, sans-serif`;
+        lines = wrapText(ctx, shot.dialogue, maxW);
+      }
+      const procLh = procFontSz * 1.24;
       lines.forEach((line, i) => {
-        const ly = h - (isPortrait ? 48 : 34) - (lines.length - 1 - i) * lh;
+        const ly = h - (isPortrait ? 44 : 30) - (lines.length - 1 - i) * procLh;
         ctx.strokeStyle = "rgba(0,0,0,0.85)";
         ctx.lineWidth = 6;
         ctx.lineJoin = "round";
@@ -4089,6 +4303,7 @@ export async function exportDirectorFilmBlob(options: {
   });
 
   recorder.start(350);
+  const startAudioSec = audioCtx.currentTime;
   const startWall = performance.now();
 
   const fmt = (sec: number) => {
@@ -4103,7 +4318,11 @@ export async function exportDirectorFilmBlob(options: {
           reject(new Error("Export cancelled."));
           return;
         }
-        const elapsed = (performance.now() - startWall) / 1000;
+        // Drive canvas strictly from audioCtx.currentTime when voiceover is playing so
+        // exported video duration & lip-sync stay locked to audio even if frames drop!
+        const elapsed = hasVoiceover
+          ? Math.max(0, audioCtx.currentTime - startAudioSec)
+          : (performance.now() - startWall) / 1000;
         let cursor = 0;
         let activeShot = plan.shots[plan.shots.length - 1];
         let localSec = 0;

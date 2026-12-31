@@ -209,6 +209,7 @@ DIRECTOR_2D_STYLE_GUIDE = (
 
 class _LLMShotSpec(BaseModel):
     shot_number: int = Field(ge=1)
+    story_props: list[str] = Field(default_factory=list, max_length=6)
     visual_prompt: str = Field(min_length=12, max_length=260)
     image_prompt: str = Field(default="", max_length=420)
     environment: DirectorEnvironment
@@ -241,6 +242,7 @@ class _LLMDirectorPlan(BaseModel):
 
 
 class _LLMSingleShotSpec(BaseModel):
+    story_props: list[str] = Field(default_factory=list, max_length=6)
     visual_prompt: str = Field(min_length=10, max_length=260)
     image_prompt: str = Field(default="", max_length=420)
     environment: DirectorEnvironment
@@ -292,22 +294,104 @@ def build_director_character_style_sheet(cast: list[dict[str, Any]]) -> str:
     return "; ".join(parts)
 
 
+_PROP_STOPWORDS = frozenset({
+    "the", "and", "for", "with", "that", "this", "from", "your", "into", "over", "just",
+    "have", "like", "what", "when", "where", "here", "there", "very", "more", "some",
+    "will", "would", "could", "should", "they", "them", "their", "then", "than", "also",
+    "back", "right", "left", "only", "make", "know", "said", "says", "tell", "told",
+    "give", "gave", "take", "took", "come", "came", "going", "gone", "been", "being",
+    "about", "after", "before", "under", "again", "every", "even", "still", "never",
+    "always", "really", "extra", "boss", "bhai", "arre", "okay", "sure", "look", "wait",
+    "stop", "come", "good", "nice", "best", "true", "false", "yes", "nah", "yeah",
+})
+
+_DOMAIN_PROP_HINTS: tuple[tuple[str, str], ...] = (
+    ("chole", "bowl of spicy chickpeas curry"),
+    ("bhature", "puffed golden fried flatbread"),
+    ("bhatura", "puffed golden fried flatbread"),
+    ("kadhai", "sizzling iron wok pan"),
+    ("karahi", "sizzling iron wok pan"),
+    ("frying", "sizzling frying pan with rising steam"),
+    ("stall", "wooden street food stall with striped awning"),
+    ("cart", "street vendor cart with wheels"),
+    ("chai", "steaming clay tea cups and kettle"),
+    ("tea", "steaming tea kettle and cups"),
+    ("coffee", "steaming coffee mug on counter"),
+    ("onion", "sliced red onion garnish bowl"),
+    ("plate", "stacked serving plates"),
+    ("bakery", "wooden bakery oven and bread trays"),
+    ("cake", "decorated cake on stand"),
+    ("flour", "mixing bowl and rolling pin"),
+    ("dough", "wooden rolling pin and dough board"),
+    ("math", "chalkboard with simple math symbols"),
+    ("calculus", "open notebook with graphs and formulas"),
+    ("equation", "chalkboard with equations"),
+    ("algebra", "chalkboard with symbols"),
+    ("journal", "thick academic journal book"),
+    ("university", "university library books and desk"),
+    ("book", "open hardcover book"),
+    ("rupee", "stack of paper currency notes"),
+    ("money", "wooden cash box with coins"),
+    ("cash", "stack of bills and coins"),
+    ("change", "small tray of coins"),
+    ("shop", "shop counter with shelves"),
+    ("train", "railway platform and train carriage"),
+    ("station", "platform clock and luggage"),
+    ("spaceship", "spaceship cockpit console and starry window"),
+    ("hologram", "glowing blue floating hologram"),
+    ("portal", "glowing swirling portal"),
+    ("forest", "tall trees and glowing fireflies"),
+    ("dragon", "dramatic dragon silhouette"),
+    ("castle", "distant stone castle towers"),
+    ("sword", "gleaming sword"),
+    ("lantern", "warm glowing lantern"),
+    ("compass", "brass compass and rolled map"),
+    ("map", "unrolled treasure map"),
+    ("key", "ornate brass key"),
+    ("phone", "glowing smartphone"),
+    ("letter", "sealed envelope letter"),
+    ("rain", "umbrella and falling raindrops"),
+    ("ocean", "rolling ocean waves and lighthouse"),
+    ("boat", "small wooden boat on water"),
+)
+
+
+def extract_story_props(text: str, *, limit: int = 5) -> list[str]:
+    """Extract concrete visual story objects/props from ANY story text (genre-agnostic)."""
+    low = (text or "").lower()
+    found: list[str] = []
+    seen: set[str] = set()
+    for kw, visual_obj in _DOMAIN_PROP_HINTS:
+        if re.search(rf"\b{re.escape(kw)}s?\b", low) and visual_obj not in seen:
+            seen.add(visual_obj)
+            found.append(visual_obj)
+            if len(found) >= limit:
+                return found
+    return found
+
+
 def format_director_shot_image_prompt(
     scene_description: str,
     *,
     genre: str,
     character_style_sheet: str,
+    story_props: list[str] | None = None,
 ) -> str:
     """Assemble the final text-to-image prompt for one story-matched 2D webcomic shot."""
     cleaned = re.sub(r"\s+", " ", (scene_description or "").strip()).rstrip(".")
-    # Strip instructions that accidentally ask the image model to render text
+    props_list = [p.strip() for p in (story_props or []) if p and p.strip()][:5]
+    props_clause = (
+        f" Must clearly show these story objects in frame: {', '.join(props_list)}."
+        if props_list
+        else ""
+    )
     char_clause = (
         f" Recurring characters (keep exact outfits, hair/headwear & colors): {character_style_sheet}."
         if character_style_sheet
         else ""
     )
     return (
-        f"{cleaned}.{char_clause} "
+        f"{cleaned}.{props_clause}{char_clause} "
         f"Story mood: {genre}. "
         f"Art direction: {DIRECTOR_2D_STYLE_GUIDE}."
     )
@@ -901,11 +985,13 @@ def _build_base_shots(
         elif emo in {"worried", "thinking"}:
             overlay_effect = "dizzy" if emo == "worried" else "none"
 
+        extracted_props = extract_story_props(f"{story.title} {sc_ctx} {dialogue}")
         raw_visual = (
             f"{cam.replace('_', ' ').title()} illustration: "
             f"{speaker if sp_role != 'narrator' else cast[0]['name']} {act.replace('_', ' ')} "
             f"with a {emo} expression"
             + (f" holding a {prop.replace('_', ' ')}" if prop != "none" else "")
+            + (f" with {', '.join(extracted_props[:3])}" if extracted_props else "")
             + (f". Story beat: {sc_ctx[:140]}" if sc_ctx else f". Moment: {dialogue[:120]}")
         )
 
@@ -921,6 +1007,7 @@ def _build_base_shots(
                 "speaker_role": sp_role,
                 "dialogue": dialogue[:240],
                 "scene_context": sc_ctx[:280],
+                "story_props": extracted_props,
                 "visual_prompt": raw_visual[:280],
                 "image_prompt": raw_visual[:400],
                 "image_url": None,
@@ -992,14 +1079,14 @@ async def plan_director_2d_reel(
                     "cartoon style (smooth round pale-cream heads, clean dark ink outlines, flat pastel colors, "
                     "plenty of plain off-white whitespace).\n\n"
                     "CRITICAL RULES FOR CLEAN, CONSISTENT, BUG-FREE ART:\n"
-                    "1. Keep `image_prompt` SHORT and LITERAL (15–28 words max!). Describe at most 1–2 full-body "
-                    "characters, ONE clear pose/expression, and 1–2 simple props. NEVER pack multiple overlapping "
-                    "actions or people inside objects (causes broken anatomy!).\n"
-                    "   - Good: 'Young vendor in tan apron happily flipping a flatbread on a simple flat skillet, clean off-white background.'\n"
-                    "   - Good: 'Side-profile cartoon head with a glowing yellow lightbulb floating inside the brain, clean white background.'\n"
-                    "   - Good: 'Old professor with round glasses holding a small open brown book, surprised smile, plain off-white background.'\n"
-                    "2. Match the story's literal action and props — use simple visual metaphors (lightbulb/brain for "
-                    "ideas, stopwatch/calendar for time, coin box for money, doorway for leaving, stormy cloud for conflict).\n"
+                    "1. STORY OBJECTS ARE MANDATORY: For EVERY shot, fill `story_props` with 2–4 concrete physical "
+                    "objects/setting items literally mentioned in the story title, synopsis, CONTEXT, or LINE "
+                    "(for ANY genre — e.g. food stall/wok/plates/steam for a cooking story, chalkboard/books/equations "
+                    "for a math story, spaceship console/hologram for sci-fi, lantern/map/key for mystery, castle/sword "
+                    "for fantasy). Explicitly include those exact objects in `image_prompt`!\n"
+                    "2. Keep `image_prompt` clear, literal, and visual (22–40 words). Describe 1–2 full-body "
+                    "characters, ONE clear pose/expression, and the exact `story_props` in frame. NEVER pack "
+                    "characters inside pots/objects or leave bodies headless!\n"
                     "3. NEVER put text, letters, numbers, labels, speech bubbles, or stamps inside `image_prompt`.\n"
                     "4. Keep `character_style_sheet` concise (1 line: exact outfit color, apron/coat, glasses/hair for each character) "
                     "so Shot 1's style anchor keeps every character identical across all shots.\n"
@@ -1039,9 +1126,11 @@ async def plan_director_2d_reel(
                 if d is None:
                     continue
                 raw_img = (d.image_prompt or d.visual_prompt).strip()
+                merged_props = list(dict.fromkeys([*(d.story_props or []), *(s.get("story_props") or [])]))[:5]
                 s.update(
                     {
                         "visual_prompt": d.visual_prompt.strip()[:280],
+                        "story_props": merged_props,
                         "image_prompt": raw_img[:420],
                         "environment": d.environment,
                         "time_of_day": d.time_of_day,
@@ -1071,13 +1160,16 @@ async def plan_director_2d_reel(
         except Exception as exc:
             logger.warning("LLM 2D director planning failed (%s); using heuristic staging.", exc)
 
-    # Expand every shot's image_prompt with the locked character style sheet + crisp 2D webcomic guide
+    # Expand every shot's image_prompt with story props + locked character style sheet + crisp 2D webcomic guide
     for s in shots:
         base_desc = str(s.get("image_prompt") or s.get("visual_prompt") or s.get("dialogue") or "")
+        s_props = list(s.get("story_props") or extract_story_props(f"{story.title} {s.get('scene_context', '')} {s.get('dialogue', '')}"))
+        s["story_props"] = s_props
         s["image_prompt"] = format_director_shot_image_prompt(
             base_desc,
             genre=story.genre.value,
             character_style_sheet=style_sheet,
+            story_props=s_props,
         )
 
     total_dur = round(shots[-1]["end_sec"] if shots else 0.0, 2)
@@ -1106,10 +1198,13 @@ async def redirect_single_shot_from_prompt(
     """Re-stage ONE shot from a user-edited prompt (LLM first, deterministic fallback)."""
     updated = parse_prompt_to_shot_spec(prompt, current_shot=shot, genre=story_genre)
     style_sheet = build_director_character_style_sheet(cast)
+    shot_props = extract_story_props(f"{prompt} {shot.get('scene_context', '')} {shot.get('dialogue', '')}")
+    updated["story_props"] = shot_props
     updated["image_prompt"] = format_director_shot_image_prompt(
         prompt.strip(),
         genre=story_genre,
         character_style_sheet=style_sheet,
+        story_props=shot_props,
     )
     if llm is None or not settings.ai_model.strip():
         return updated
@@ -1144,13 +1239,16 @@ async def redirect_single_shot_from_prompt(
             temperature=0.35,
         )
         raw_img = (d.image_prompt or d.visual_prompt).strip()
+        merged_props = list(dict.fromkeys([*(d.story_props or []), *shot_props]))[:5]
         updated.update(
             {
                 "visual_prompt": d.visual_prompt.strip()[:280],
+                "story_props": merged_props,
                 "image_prompt": format_director_shot_image_prompt(
                     raw_img,
                     genre=story_genre,
                     character_style_sheet=style_sheet,
+                    story_props=merged_props,
                 ),
                 "environment": d.environment,
                 "time_of_day": d.time_of_day,

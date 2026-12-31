@@ -643,6 +643,41 @@ def build_ass_subtitles(
     return header + "\n".join(lines) + "\n"
 
 
+def _has_audio_stream(path: Path) -> bool:
+    proc = subprocess.run(
+        [
+            "ffprobe", "-v", "error",
+            "-select_streams", "a:0",
+            "-show_entries", "stream=codec_type",
+            "-of", "csv=p=0",
+            str(path),
+        ],
+        capture_output=True,
+        text=True,
+    )
+    return proc.returncode == 0 and bool(proc.stdout.strip())
+
+
+def _probe_duration(path: Path) -> float | None:
+    proc = subprocess.run(
+        [
+            "ffprobe", "-v", "error",
+            "-show_entries", "format=duration",
+            "-of", "csv=p=0",
+            str(path),
+        ],
+        capture_output=True,
+        text=True,
+    )
+    if proc.returncode != 0:
+        return None
+    try:
+        val = float(proc.stdout.strip())
+        return val if val > 0.1 else None
+    except ValueError:
+        return None
+
+
 def _render_full_mp4_sync(
     *,
     shot_clips: list[tuple[bytes, float, str]],  # (bytes, duration_sec, ext "mp4"|"gif")
@@ -652,52 +687,100 @@ def _render_full_mp4_sync(
     height: int,
     include_subtitles: bool,
     audio_start_sec: float = 0.0,
+    clip_meta: list[dict[str, str]] | None = None,
 ) -> bytes:
-    """Assemble AI MP4 clips (or GIF shots) + exact ASS subtitles + trimmed audio -> H.264 MP4."""
+    """Assemble AI MP4 clips (or GIF shots) + exact ASS subtitles + audio -> H.264 MP4.
+
+    Preserves native lip-synced audio when EVERY clip is an MP4 with its own audio stream
+    (e.g. MiniMax H3 / ZSky), and resets PTS to 0.000s via concat filter for zero voice lag.
+    """
     with tempfile.TemporaryDirectory(prefix="storyverse-render-") as tmp:
         tmp_dir = Path(tmp)
-        segment_paths: list[Path] = []
-        total_video_dur = 0.0
+        raw_entries: list[tuple[Path, float, str, bool, float]] = []
+        all_have_native_audio = bool(shot_clips)
 
         for idx, (clip_bytes, dur, ext) in enumerate(shot_clips):
             clean_ext = "mp4" if ext.lower().lstrip(".") == "mp4" else "gif"
             in_path = tmp_dir / f"shot_{idx:02d}.{clean_ext}"
-            seg_path = tmp_dir / f"seg_{idx:02d}.mp4"
             in_path.write_bytes(clip_bytes)
+            has_aud = (clean_ext == "mp4") and _has_audio_stream(in_path)
+            if not has_aud:
+                all_have_native_audio = False
             safe_dur = max(0.8, round(dur, 3))
-            total_video_dur += safe_dur
-            cmd = [
-                "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
-                "-stream_loop", "-1",
-                "-i", str(in_path),
-                "-t", str(safe_dur),
-                "-vf",
-                (
-                    f"scale={width}:{height}:force_original_aspect_ratio=increase,"
-                    f"crop={width}:{height},fps=24,format=yuv420p,setsar=1"
-                ),
-                "-c:v", "libx264",
-                "-preset", "veryfast",
-                "-crf", "23",
-                "-pix_fmt", "yuv420p",
-                "-vsync", "cfr",
-                "-an",
-                str(seg_path),
-            ]
+            actual_dur = _probe_duration(in_path) or safe_dur
+            raw_entries.append((in_path, safe_dur, clean_ext, has_aud, actual_dur if has_aud else safe_dur))
+
+        vf_norm = (
+            f"scale={width}:{height}:force_original_aspect_ratio=increase,"
+            f"crop={width}:{height},fps=24,format=yuv420p,setsar=1,setpts=PTS-STARTPTS"
+        )
+        af_norm = "aresample=async=1:first_pts=0,asetpts=PTS-STARTPTS"
+
+        segment_paths: list[Path] = []
+        clip_spans: list[dict[str, Any]] = []
+        cursor = 0.0
+        for idx, (in_path, safe_dur, _clean_ext, has_aud, actual_dur) in enumerate(raw_entries):
+            seg_path = tmp_dir / f"seg_{idx:02d}.mp4"
+            use_dur = actual_dur if all_have_native_audio else safe_dur
+            if has_aud and all_have_native_audio:
+                cmd = [
+                    "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
+                    "-fflags", "+genpts",
+                    "-i", str(in_path),
+                    "-vf", vf_norm,
+                    "-af", af_norm,
+                    "-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-pix_fmt", "yuv420p", "-vsync", "cfr",
+                    "-c:a", "aac", "-ar", "48000", "-ac", "2", "-b:a", "128k",
+                    "-shortest",
+                    str(seg_path),
+                ]
+            else:
+                cmd = [
+                    "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
+                    "-stream_loop", "-1",
+                    "-i", str(in_path),
+                    "-f", "lavfi", "-i", "anullsrc=channel_layout=stereo:sample_rate=48000",
+                    "-t", str(round(use_dur, 3)),
+                    "-map", "0:v:0", "-map", "1:a:0",
+                    "-vf", vf_norm,
+                    "-af", af_norm,
+                    "-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-pix_fmt", "yuv420p", "-vsync", "cfr",
+                    "-c:a", "aac", "-ar", "48000", "-ac", "2", "-b:a", "128k",
+                    str(seg_path),
+                ]
             subprocess.run(cmd, check=True, capture_output=True)
+            seg_dur = _probe_duration(seg_path) or use_dur
+            meta = clip_meta[idx] if clip_meta and idx < len(clip_meta) else {}
+            clip_spans.append({
+                "start_sec": cursor,
+                "end_sec": cursor + seg_dur,
+                "speaker": str(meta.get("speaker") or ""),
+                "text": str(meta.get("caption") or ""),
+            })
+            cursor += seg_dur
             segment_paths.append(seg_path)
 
-        concat_list = tmp_dir / "concat.txt"
-        concat_list.write_text(
-            "\n".join(f"file '{p.as_posix()}'" for p in segment_paths),
-            encoding="utf-8",
+        total_video_dur = cursor
+        filter_inputs: list[str] = []
+        concat_refs: list[str] = []
+        for idx, p in enumerate(segment_paths):
+            filter_inputs.extend(["-i", str(p)])
+            concat_refs.append(f"[{idx}:v:0][{idx}:a:0]")
+        filter_complex = (
+            f"{''.join(concat_refs)}concat=n={len(segment_paths)}:v=1:a=1[outv][outa];"
+            "[outv]setpts=PTS-STARTPTS[v];"
+            "[outa]aresample=async=1:first_pts=0,asetpts=PTS-STARTPTS[a]"
         )
+
         merged_video = tmp_dir / "merged.mp4"
         subprocess.run(
             [
                 "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
-                "-f", "concat", "-safe", "0", "-i", str(concat_list),
-                "-c", "copy",
+                *filter_inputs,
+                "-filter_complex", filter_complex,
+                "-map", "[v]", "-map", "[a]",
+                "-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-pix_fmt", "yuv420p", "-vsync", "cfr",
+                "-c:a", "aac", "-ar", "48000", "-ac", "2", "-b:a", "128k",
                 str(merged_video),
             ],
             check=True,
@@ -706,21 +789,31 @@ def _render_full_mp4_sync(
 
         final_mp4 = tmp_dir / "final.mp4"
         inputs = ["-i", str(merged_video)]
-        audio_map: list[str] = []
-        if audio_bytes:
+        audio_map: list[str] = ["-c:a", "copy"]
+        if not all_have_native_audio and audio_bytes:
             audio_path = tmp_dir / "audio.mp3"
             audio_path.write_bytes(audio_bytes)
             if audio_start_sec > 0.05:
                 inputs.extend(["-ss", str(round(audio_start_sec, 3))])
             inputs.extend(["-t", str(round(total_video_dur, 3)), "-i", str(audio_path)])
-            audio_map = ["-map", "0:v:0", "-map", "1:a:0", "-c:a", "aac", "-b:a", "128k", "-shortest"]
+            audio_map = [
+                "-map", "0:v:0", "-map", "1:a:0",
+                "-af", af_norm,
+                "-c:a", "aac", "-ar", "48000", "-ac", "2", "-b:a", "128k",
+                "-shortest",
+            ]
 
+        sub_timeline = (
+            clip_spans
+            if all_have_native_audio and any(sp["text"].strip() for sp in clip_spans)
+            else timeline
+        )
         vf_args: list[str] = []
         vcodec_args = ["-c:v", "copy"]
-        if include_subtitles and timeline:
+        if include_subtitles and sub_timeline:
             ass_path = tmp_dir / "subs.ass"
-            ass_path.write_text(build_ass_subtitles(timeline, width=width, height=height), encoding="utf-8")
-            vf_args = ["-vf", f"ass={ass_path.as_posix()}"]
+            ass_path.write_text(build_ass_subtitles(sub_timeline, width=width, height=height), encoding="utf-8")
+            vf_args = ["-vf", f"ass={ass_path.as_posix()},setpts=PTS-STARTPTS"]
             vcodec_args = ["-c:v", "libx264", "-preset", "veryfast", "-crf", "22", "-pix_fmt", "yuv420p"]
 
         cmd = [
@@ -745,6 +838,7 @@ async def render_full_mp4(
     aspect_ratio: VideoAspectRatio,
     include_subtitles: bool = True,
     audio_start_sec: float = 0.0,
+    clip_meta: list[dict[str, str]] | None = None,
 ) -> bytes:
     """Async wrapper for full-bleed synced MP4 rendering (supports MP4 clips and GIFs)."""
     normalized: list[tuple[bytes, float, str]] = (
@@ -762,4 +856,5 @@ async def render_full_mp4(
         height=height,
         include_subtitles=include_subtitles,
         audio_start_sec=audio_start_sec,
+        clip_meta=clip_meta,
     )
