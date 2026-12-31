@@ -5,7 +5,6 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
 import { ComicReelPlayer } from "~/components/comic-reel-player";
-import { VectorComicStudio } from "~/components/vector-comic-studio";
 import { VideoReelPlayer } from "~/components/video-reel-player";
 import { EmptyProjectState } from "~/components/empty-project-state";
 import { FrameArtwork } from "~/components/frame-artwork";
@@ -192,8 +191,15 @@ function ProductionStudioInner({
   const [scriptScope, setScriptScope] = useState<"all" | number>("all");
   const [showScriptInVideo, setShowScriptInVideo] = useState(false);
   const [brokenImgIds, setBrokenImgIds] = useState<Record<string, boolean>>({});
-  // Default to the real AI Video + Lip-Sync pipeline for BOTH 2D & 3D animated stories!
-  const [freeFormat, setFreeFormat] = useState<"vector_2d" | "comic_strip" | "gif_video">("gif_video");
+  // Separate tabs: 3D Video (Kaggle MiniMax H3) vs 2D Video (Colab Wan 2.1) vs Comic Strip (FLUX).
+  const [freeFormat, setFreeFormat] = useState<"video_3d" | "video_2d" | "comic_strip">("video_3d");
+  const [style2d, setStyle2d] = useState<"2d_cartoon" | "comic_explainer" | "2d_anime">(() => {
+    const existing = activeProject.videoReelPlan?.visual_style;
+    if (existing === "2d_cartoon" || existing === "comic_explainer" || existing === "2d_anime") {
+      return existing;
+    }
+    return "2d_cartoon";
+  });
   const [videoReelPlan, setVideoReelPlan] = useState<VideoReelPlan | null>(
     activeProject.videoReelPlan ?? null,
   );
@@ -309,9 +315,11 @@ function ProductionStudioInner({
         preferredProvider === "agnes"
           ? Math.max(8, Math.min(12, vidShotSeconds >= 8 ? vidShotSeconds : 10))
           : Math.min(5, vidShotSeconds);
+      const style3d: VideoReelVisualStyle =
+        vidStyle === "real_person" ? "real_person" : "3d_animation";
       const res = await submitAiVideoShotsApi(activeProject.backendId, {
         aspect_ratio: vidAspect,
-        visual_style: vidStyle,
+        visual_style: style3d,
         target_shot_seconds: effectiveShotSec,
         max_shots: 60,
         episode_number: vidEpisodeNum,
@@ -323,12 +331,43 @@ function ProductionStudioInner({
       await refreshBackendProject(activeProject.backendId);
       notify(
         res.status_message ||
-          `Locked story to ${res.locked_model || res.locked_provider} — clips are generating in the background!`,
+          `Locked story to ${res.locked_model || res.locked_provider} — 3D clips are generating in the background!`,
         res.failures.length > 0 ? "info" : "success",
       );
     } catch (err) {
       notify(
-        err instanceof Error ? err.message : "Failed to submit AI video jobs.",
+        err instanceof Error ? err.message : "Failed to submit 3D video jobs.",
+        "info",
+      );
+    } finally {
+      setSubmittingGpu(false);
+    }
+  };
+
+  const handleSubmitColab2dVideo = async () => {
+    if (!activeProject.backendId) return;
+    setSubmittingGpu(true);
+    try {
+      const res = await submitAiVideoShotsApi(activeProject.backendId, {
+        aspect_ratio: vidAspect,
+        visual_style: style2d,
+        target_shot_seconds: Math.min(5, vidShotSeconds),
+        max_shots: 60,
+        episode_number: vidEpisodeNum,
+        use_keyframe_i2v: false,
+        preferred_provider: "selfhost_gpu",
+      });
+      setVideoReelPlan(res);
+      if (res.video_url) setRenderedVideoUrl(res.video_url);
+      await refreshBackendProject(activeProject.backendId);
+      notify(
+        res.status_message ||
+          "Queued 2D video clips for your Colab Wan 2.1 worker (style_bucket=2d)!",
+        res.failures.length > 0 ? "info" : "success",
+      );
+    } catch (err) {
+      notify(
+        err instanceof Error ? err.message : "Failed to queue 2D video jobs.",
         "info",
       );
     } finally {
@@ -596,15 +635,6 @@ function ProductionStudioInner({
   const storyCharacters = useMemo(
     () => characters.filter((c) => c.projectId === activeProject.id),
     [characters, activeProject.id],
-  );
-  const directorCharacters = useMemo(
-    () =>
-      characters.filter(
-        (c) =>
-          c.projectId === activeProject.id ||
-          (Boolean(activeProject.backendId) && c.projectId === activeProject.backendId),
-      ),
-    [characters, activeProject.id, activeProject.backendId],
   );
   const charactersWithImages = useMemo(
     () => storyCharacters.filter((c) => Boolean(c.imageUrl)).length,
@@ -1669,10 +1699,10 @@ function ProductionStudioInner({
             </p>
             <h2 className="font-editorial text-[1.6rem] leading-tight text-sv-text mt-0.5">
               {videoPlanTier === "free"
-                ? freeFormat === "gif_video"
-                  ? "Animated Video Studio (2D / 3D · Real Lip-Sync)"
-                  : freeFormat === "vector_2d"
-                    ? "2D Comic Slideshow (Instant · $0)"
+                ? freeFormat === "video_3d"
+                  ? "3D Video Studio (Kaggle · Real Lip-Sync)"
+                  : freeFormat === "video_2d"
+                    ? "2D Video Studio (Colab · Wan 2.1)"
                     : "Comic Strip Studio (FLUX · $0)"
                 : "Creator Studio (Paid API Keys · Coming Soon)"}
             </h2>
@@ -1706,30 +1736,30 @@ function ProductionStudioInner({
 
         {videoPlanTier === "free" ? (
           <div className="space-y-5">
-            {/* Format Switch: Clean 2D Comic Explainer / Storybook (default) vs AI Video */}
+            {/* Format Switch: 3D Video (Kaggle) | 2D Video (Colab Wan 2.1) | Comic Strip (FLUX) */}
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="inline-flex flex-wrap items-center p-1 rounded-full bg-sv-surface-subtle border border-sv-border">
                 <button
                   type="button"
-                  onClick={() => setFreeFormat("gif_video")}
+                  onClick={() => setFreeFormat("video_3d")}
                   className={`px-3.5 py-1.5 rounded-full text-xs font-medium transition-colors cursor-pointer ${
-                    freeFormat === "gif_video"
+                    freeFormat === "video_3d"
                       ? "bg-sv-surface text-sv-text shadow-xs"
                       : "text-sv-text-secondary hover:text-sv-text"
                   }`}
                 >
-                  Animated Video (2D / 3D · Lip-Sync)
+                  3D Video (Kaggle · Lip-Sync)
                 </button>
                 <button
                   type="button"
-                  onClick={() => setFreeFormat("vector_2d")}
+                  onClick={() => setFreeFormat("video_2d")}
                   className={`px-3.5 py-1.5 rounded-full text-xs font-medium transition-colors cursor-pointer ${
-                    freeFormat === "vector_2d"
+                    freeFormat === "video_2d"
                       ? "bg-sv-surface text-sv-text shadow-xs"
                       : "text-sv-text-secondary hover:text-sv-text"
                   }`}
                 >
-                  2D Comic Slideshow (Instant · $0)
+                  2D Video (Colab · Wan 2.1)
                 </button>
                 <button
                   type="button"
@@ -1750,29 +1780,166 @@ function ProductionStudioInner({
               </span>
             </div>
 
-            {freeFormat === "vector_2d" ? (
-              <VectorComicStudio
-                project={activeProject}
-                episode={
-                  (vidEpisodeNum !== null
-                    ? activeProject.episodes.find((e) => e.number === vidEpisodeNum)
-                    : undefined) ?? activeProject.episodes[0]
-                }
-                audioUrl={
-                  (vidEpisodeNum !== null
-                    ? activeProject.episodes.find((e) => e.number === vidEpisodeNum)?.audioUrl
-                    : undefined) || activeProject.audioUrl
-                }
-                characters={directorCharacters}
-                defaultAspectRatio={reelAspect}
-                onNotify={notify}
-                onPlanSaved={() => {
-                  if (activeProject.backendId) {
-                    void refreshBackendProject(activeProject.backendId);
-                  }
-                }}
-              />
-            ) : freeFormat === "gif_video" ? (
+            {freeFormat === "video_2d" ? (
+              <div className="space-y-5">
+                <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                  <div>
+                    <label className="sv-mono-label text-[10px] block mb-1.5">
+                      Episode Scope
+                    </label>
+                    <select
+                      value={vidEpisodeNum === null ? "all" : String(vidEpisodeNum)}
+                      onChange={(e) =>
+                        setVidEpisodeNum(
+                          e.target.value === "all" ? null : Number(e.target.value),
+                        )
+                      }
+                      className="sv-input px-3 py-2 text-xs"
+                    >
+                      {activeProject.episodes.map((ep) => (
+                        <option key={ep.id} value={String(ep.number)}>
+                          EP {String(ep.number).padStart(2, "0")} · {ep.title.slice(0, 18)}
+                        </option>
+                      ))}
+                      <option value="all">Full story</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="sv-mono-label text-[10px] block mb-1.5">
+                      Video Ratio
+                    </label>
+                    <select
+                      value={vidAspect}
+                      onChange={(e) => setVidAspect(e.target.value as AspectRatio)}
+                      className="sv-input px-3 py-2 text-xs"
+                    >
+                      <option value="9:16">9:16 · Reels / Shorts</option>
+                      <option value="16:9">16:9 · YouTube</option>
+                      <option value="1:1">1:1 · Square</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="sv-mono-label text-[10px] block mb-1.5">
+                      2D Animation Style
+                    </label>
+                    <select
+                      value={style2d}
+                      onChange={(e) =>
+                        setStyle2d(
+                          e.target.value as "2d_cartoon" | "comic_explainer" | "2d_anime",
+                        )
+                      }
+                      className="sv-input px-3 py-2 text-xs"
+                    >
+                      <option value="2d_cartoon">2D Cartoon Series</option>
+                      <option value="comic_explainer">2D Flat Illustrated Short</option>
+                      <option value="2d_anime">2D Anime Film</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="sv-mono-label text-[10px] block mb-1.5">
+                      Shot Pacing
+                    </label>
+                    <select
+                      value={String(Math.min(4.5, vidShotSeconds))}
+                      onChange={(e) => setVidShotSeconds(Number(e.target.value))}
+                      className="sv-input px-3 py-2 text-xs"
+                    >
+                      <option value="4">Wan 2.1 Fast (~4s / clip)</option>
+                      <option value="4.5">Balanced (~4.5s / clip)</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div className="rounded-xl border border-sv-border bg-sv-surface-subtle/60 p-4 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-sv-border/70">
+                    <div className="flex flex-wrap items-center gap-2 text-[11.5px]">
+                      <span
+                        className={`size-2 rounded-full ${
+                          gpuStatus?.online ? "bg-emerald-500" : "bg-amber-400"
+                        }`}
+                      />
+                      <span className="font-medium text-sv-text">
+                        {gpuStatus?.online
+                          ? `Worker Online · ${gpuStatus.model}${gpuStatus.gpu_name ? ` (${gpuStatus.gpu_name})` : ""}`
+                          : "Colab Wan 2.1 2D Worker (waiting for heartbeat)"}
+                      </span>
+                      <span className="px-2 py-0.5 rounded-full font-mono text-[10px] uppercase tracking-[0.04em] border bg-sv-surface text-sv-text-secondary border-sv-border">
+                        style_bucket=2d
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => void checkGpuWorker()}
+                      disabled={checkingGpu}
+                      className="sv-btn-secondary py-1 px-2.5 text-[11px]"
+                    >
+                      {checkingGpu ? "Checking…" : "Refresh status"}
+                    </button>
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <p className="text-[12.5px] text-sv-text-secondary max-w-2xl">
+                      <strong>Colab T4 · Wan 2.1 1.3B (2D only):</strong> Keeps your Kaggle T4×2 quota free for 3D videos. Wan 2.1 outputs smooth silent 2D clips; <strong>GitHub Actions ffmpeg</strong> automatically stitches them with your voiceover MP3 and burned subtitles.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => void handleSubmitColab2dVideo()}
+                      disabled={submittingGpu || !activeProject.backendId}
+                      title="Queue 2D animated shots for your Google Colab Wan 2.1 worker"
+                      className="sv-btn-primary py-2.5 px-5 text-xs disabled:opacity-45 shrink-0"
+                    >
+                      <IconFilm className="size-3.5" />
+                      <span>
+                        {submittingGpu ? "Queueing 2D clips…" : "Generate 2D video (Colab Wan 2.1)"}
+                      </span>
+                    </button>
+                  </div>
+                </div>
+
+                {videoReelPlan ? (
+                  <div className="space-y-2">
+                    {!["comic_explainer", "2d_cartoon", "2d_anime", "storybook_2d"].includes(
+                      videoReelPlan.visual_style || "",
+                    ) && (
+                      <p className="text-[11.5px] text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
+                        The reel currently loaded on this story is a <strong>3D / live-action</strong> video. Clicking <strong>Generate 2D video (Colab Wan 2.1)</strong> will queue a new 2D reel for Colab.
+                      </p>
+                    )}
+                    <VideoReelPlayer
+                      storyId={activeProject.backendId}
+                      plan={videoReelPlan}
+                      audioUrl={
+                        (videoReelPlan.episode_number
+                          ? activeProject.episodes.find(
+                              (e) => e.number === videoReelPlan.episode_number,
+                            )?.audioUrl
+                          : undefined) || activeProject.audioUrl
+                      }
+                      renderedVideoUrl={renderedVideoUrl}
+                      title={activeProject.title}
+                      includeSubtitles={vidSubtitles}
+                      onToggleSubtitles={setVidSubtitles}
+                      onRenderMp4={() => void handleRenderFinalMp4()}
+                      renderingMp4={renderingFinalMp4}
+                      onRegenerateShot={(n) => void handleRegenerateVideoShot(n)}
+                      regeneratingShot={regeneratingShot}
+                      onResume={() => void handleResumeAiVideo()}
+                      resuming={resumingVideo}
+                    />
+                  </div>
+                ) : (
+                  <div className="rounded-xl border border-dashed border-sv-border-strong bg-sv-surface-subtle/50 p-10 text-center space-y-2">
+                    <p className="font-editorial text-2xl text-sv-text">
+                      Ready to generate your 2D animated video
+                    </p>
+                    <p className="text-[13px] text-sv-text-secondary max-w-md mx-auto">
+                      Click <strong>Generate 2D video (Colab Wan 2.1)</strong> to queue animated 2D shots for your Google Colab T4 notebook, then auto-stitch with voiceover & subtitles via GitHub Actions.
+                    </p>
+                  </div>
+                )}
+              </div>
+            ) : freeFormat === "video_3d" ? (
               <div className="space-y-5">
                 <div className="grid sm:grid-cols-2 lg:grid-cols-5 gap-3">
                   <div>
@@ -1815,16 +1982,13 @@ function ProductionStudioInner({
                       Animation Style
                     </label>
                     <select
-                      value={vidStyle}
+                      value={vidStyle === "real_person" ? "real_person" : "3d_animation"}
                       onChange={(e) =>
                         handleSelectVisualStyle(e.target.value as VideoReelVisualStyle)
                       }
                       className="sv-input px-3 py-2 text-xs"
                     >
                       <option value="3d_animation">3D Animated Film (Real Lip-Sync)</option>
-                      <option value="2d_cartoon">2D Cartoon Series (Real Lip-Sync)</option>
-                      <option value="comic_explainer">2D Flat Illustrated Short (Real Lip-Sync)</option>
-                      <option value="2d_anime">2D Anime Film (Real Lip-Sync)</option>
                       <option value="real_person">Live-Action Movie</option>
                     </select>
                   </div>
@@ -1956,7 +2120,7 @@ function ProductionStudioInner({
                             <option value="auto">Auto race (Agnes + ZSky + Kaggle MiniMax H3 / Wan)</option>
                             <option value="agnes">Agnes AI (720p · 12s · async)</option>
                             <option value="zsky">ZSky AI (720p · 5s · synced audio)</option>
-                            <option value="selfhost_gpu">Kaggle T4×2 · MiniMax H3 Turbo INT8 (Character refs + lip-sync)</option>
+                            <option value="selfhost_gpu">Kaggle T4×2 · MiniMax H3 Turbo INT8 (3D + lip-sync)</option>
                             <option value="flux_motion">FLUX Motion Clips ($0 instant)</option>
                           </select>
                         </div>
@@ -2053,10 +2217,10 @@ function ProductionStudioInner({
                 ) : (
                   <div className="rounded-xl border border-dashed border-sv-border-strong bg-sv-surface-subtle/50 p-10 text-center space-y-2">
                     <p className="font-editorial text-2xl text-sv-text">
-                      Ready to generate your synced GIF video
+                      Ready to generate your 3D animated video
                     </p>
                     <p className="text-[13px] text-sv-text-secondary max-w-md mx-auto">
-                      Click <strong>Generate animated GIF video</strong> to create consistent multi-pose animated GIF shots locked to your story audio, then render a downloadable <strong>.MP4</strong>.
+                      Click <strong>Generate story video (1 locked model)</strong> to render lip-synced 3D shots on Kaggle, then auto-stitch your downloadable <strong>.MP4</strong>.
                     </p>
                   </div>
                 )}
