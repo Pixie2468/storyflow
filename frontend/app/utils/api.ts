@@ -1350,6 +1350,7 @@ export function generateDirector2dReelApi(
     episode_number?: number | null;
     target_shot_seconds?: number;
     max_shots?: number;
+    generate_artwork?: boolean;
   },
 ) {
   return apiFetch<{
@@ -1361,6 +1362,9 @@ export function generateDirector2dReelApi(
     exact_sync: boolean;
     directed_by_llm: boolean;
     total_duration_seconds: number;
+    character_style_sheet?: string;
+    image_model?: string | null;
+    visual_failures?: string[];
     cast: Array<Record<string, unknown>>;
     shots: Array<Record<string, unknown>>;
   }>(`/stories/${encodeURIComponent(storyId)}/director-2d/generate`, {
@@ -1376,6 +1380,7 @@ export function redirectDirector2dShotApi(
     prompt: string;
     dialogue?: string;
     current_shot?: Record<string, unknown>;
+    generate_artwork?: boolean;
   },
 ) {
   return apiFetch<Record<string, unknown>>(

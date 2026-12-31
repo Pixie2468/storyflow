@@ -4315,15 +4315,25 @@ async def advance_all_active_video_plans(
     return {"advanced_stories": advanced, "errors": errors[:20]}
 
 
+def _director_shot_dimensions(aspect_ratio: str) -> tuple[int, int, str]:
+    if aspect_ratio == "9:16":
+        return 720, 1280, "9:16"
+    if aspect_ratio == "1:1":
+        return 1024, 1024, "1:1"
+    return 1280, 720, "16:9"
+
+
 async def generate_director_2d_reel(
     db: AsyncSession,
     *,
     llm: LLMProvider | None,
+    image_provider: ImageProvider | None = None,
+    storage: MediaStorage | None = None,
     story_id: uuid.UUID,
     payload: Director2DGenerateRequest,
     owner_id: str,
 ) -> Director2DReelPlanResponse:
-    """Plan a unique, LLM-directed, character-locked 2D Canvas film reel and persist it."""
+    """Plan a story-matched, character-locked 2D webcomic Canvas reel and generate shot artwork."""
     story = await stories_service.get_story(db, story_id, owner_id=owner_id)
     episodes = await scripts_service.list_episodes(db, story.id)
     characters = await characters_service.list_characters(
@@ -4343,6 +4353,50 @@ async def generate_director_2d_reel(
         max_shots=payload.max_shots,
     )
 
+    visual_failures: list[str] = []
+    used_models: list[str] = []
+    if payload.generate_artwork and image_provider is not None and storage is not None:
+        img_w, img_h, img_ar = _director_shot_dimensions(payload.aspect_ratio)
+        sem = asyncio.Semaphore(3)
+
+        async def _draw_shot(shot: dict[str, Any]) -> None:
+            async with sem:
+                prompt = str(shot.get("image_prompt") or shot.get("visual_prompt") or "").strip()
+                if not prompt:
+                    return
+                try:
+                    img = await image_provider.generate_image(
+                        ImageGenerationRequest(
+                            prompt=prompt,
+                            width=img_w,
+                            height=img_h,
+                            aspect_ratio=img_ar,
+                        )
+                    )
+                    used_models.append(img.model)
+                    storage_path = (
+                        f"stories/{story.id}/director-2d/shot-{int(shot['shot_number']):02d}.{img.extension}"
+                    )
+                    shot["image_url"] = _with_cache_bust(
+                        await storage.upload_bytes(
+                            path=storage_path,
+                            data=img.data,
+                            content_type=img.content_type,
+                        )
+                    )
+                except Exception as exc:
+                    logger.warning(
+                        "2D director shot %s artwork failed (%s); falling back to Canvas renderer.",
+                        shot.get("shot_number"),
+                        exc,
+                    )
+                    visual_failures.append(f"Shot {shot.get('shot_number')}: {exc}")
+
+        await asyncio.gather(*[_draw_shot(s) for s in plan.get("shots", [])])
+
+    plan["image_model"] = used_models[0] if used_models else None
+    plan["visual_failures"] = visual_failures
+
     existing = dict(story.comic_reel_plan or {}) if isinstance(story.comic_reel_plan, dict) else {}
     existing["director_reel"] = plan
     story.comic_reel_plan = existing
@@ -4357,6 +4411,9 @@ async def generate_director_2d_reel(
         exact_sync=bool(plan.get("exact_sync", False)),
         directed_by_llm=bool(plan.get("directed_by_llm", False)),
         total_duration_seconds=float(plan.get("total_duration_seconds") or 0.0),
+        character_style_sheet=str(plan.get("character_style_sheet") or ""),
+        image_model=plan.get("image_model"),
+        visual_failures=visual_failures,
         cast=[Director2DCastMember.model_validate(c) for c in plan.get("cast", [])],
         shots=[Director2DShotResponse.model_validate(s) for s in plan.get("shots", [])],
     )
@@ -4366,12 +4423,14 @@ async def redirect_director_2d_shot(
     db: AsyncSession,
     *,
     llm: LLMProvider | None,
+    image_provider: ImageProvider | None = None,
+    storage: MediaStorage | None = None,
     story_id: uuid.UUID,
     shot_number: int,
     payload: Director2DShotDirectRequest,
     owner_id: str,
 ) -> Director2DShotResponse:
-    """Re-stage ONE 2D Canvas film shot from the user's edited prompt."""
+    """Re-stage ONE 2D Canvas film shot (and redraw its webcomic artwork) from the edited prompt."""
     story = await stories_service.get_story(db, story_id, owner_id=owner_id)
     characters = await characters_service.list_characters(
         db,
@@ -4402,6 +4461,36 @@ async def redirect_director_2d_shot(
         cast=cast,
         llm=llm,
     )
+
+    if payload.generate_artwork and image_provider is not None and storage is not None:
+        aspect_ratio = str(director_reel.get("aspect_ratio") or "16:9")
+        img_w, img_h, img_ar = _director_shot_dimensions(aspect_ratio)
+        img_prompt = str(updated.get("image_prompt") or updated.get("visual_prompt") or "").strip()
+        if img_prompt:
+            try:
+                img = await image_provider.generate_image(
+                    ImageGenerationRequest(
+                        prompt=img_prompt,
+                        width=img_w,
+                        height=img_h,
+                        aspect_ratio=img_ar,
+                    )
+                )
+                storage_path = f"stories/{story.id}/director-2d/shot-{shot_number:02d}.{img.extension}"
+                updated["image_url"] = _with_cache_bust(
+                    await storage.upload_bytes(
+                        path=storage_path,
+                        data=img.data,
+                        content_type=img.content_type,
+                    )
+                )
+            except Exception as exc:
+                logger.warning(
+                    "2D director shot %s artwork redraw failed (%s); kept prior artwork/fallback.",
+                    shot_number,
+                    exc,
+                )
+
     if target_idx is not None:
         shots[target_idx] = updated
         director_reel["shots"] = shots

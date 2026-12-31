@@ -252,6 +252,13 @@ class Director2DShotResponse(BaseModel):
     transition_in: str = "fade"
     sfx_cue: str = "none"
     banner_text: str | None = None
+    image_url: str | None = None
+    image_prompt: str = ""
+    overlay_effect: str = "none"
+    stamp_text: str | None = None
+    stamp_tone: Literal["red", "gold", "green"] = "red"
+    speech_bubble: str | None = None
+    metric_text: str | None = None
 
 
 class Director2DReelPlanResponse(BaseModel):
@@ -263,6 +270,9 @@ class Director2DReelPlanResponse(BaseModel):
     exact_sync: bool = False
     directed_by_llm: bool = False
     total_duration_seconds: float = 0.0
+    character_style_sheet: str = ""
+    image_model: str | None = None
+    visual_failures: list[str] = Field(default_factory=list)
     cast: list[Director2DCastMember] = Field(default_factory=list)
     shots: list[Director2DShotResponse] = Field(default_factory=list)
 
@@ -272,12 +282,14 @@ class Director2DGenerateRequest(BaseModel):
     episode_number: int | None = Field(default=None, ge=1)
     target_shot_seconds: float = Field(default=4.5, ge=2.5, le=12.0)
     max_shots: int = Field(default=36, ge=2, le=40)
+    generate_artwork: bool = True
 
 
 class Director2DShotDirectRequest(BaseModel):
     prompt: str = Field(min_length=3, max_length=600)
     dialogue: str | None = Field(default=None, max_length=300)
     current_shot: dict[str, Any] | None = None
+    generate_artwork: bool = True
 
 
 class AudioTimelineBeatResponse(BaseModel):

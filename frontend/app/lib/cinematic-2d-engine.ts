@@ -175,6 +175,13 @@ export interface DirectorShot {
   transition_in: DirectorTransition;
   sfx_cue: DirectorSfx;
   banner_text?: string | null;
+  image_url?: string | null;
+  image_prompt?: string;
+  overlay_effect?: "none" | "stamp_slam" | "dust_puff" | "sparkles" | "shake" | "dizzy";
+  stamp_text?: string | null;
+  stamp_tone?: "red" | "gold" | "green";
+  speech_bubble?: string | null;
+  metric_text?: string | null;
   word_timings?: WordTiming[];
 }
 
@@ -186,6 +193,9 @@ export interface DirectorReelPlan {
   exact_sync: boolean;
   directed_by_llm: boolean;
   total_duration_seconds: number;
+  character_style_sheet?: string;
+  image_model?: string | null;
+  visual_failures?: string[];
   cast: DirectorCastMember[];
   shots: DirectorShot[];
 }
@@ -2824,6 +2834,423 @@ function getActiveWordAndViseme(
   return { activeIndex: -1, viseme: "closed", energy: 0 };
 }
 
+// ── Illustrated 2D Webcomic Image Cache & Hand-Drawn Overlays ─────────
+
+const _directorImageCache = new Map<string, HTMLImageElement>();
+const _directorImageFailed = new Set<string>();
+
+export function getCachedDirectorImage(url?: string | null): HTMLImageElement | null {
+  if (!url) return null;
+  const img = _directorImageCache.get(url);
+  if (img && img.complete && img.naturalWidth > 0) return img;
+  return null;
+}
+
+export function preloadDirectorImages(
+  shots: DirectorShot[],
+  onLoaded?: () => void,
+): void {
+  if (typeof window === "undefined") return;
+  for (const sh of shots) {
+    const url = sh.image_url;
+    if (!url || _directorImageCache.has(url) || _directorImageFailed.has(url)) continue;
+    const img = new Image();
+    img.crossOrigin = "anonymous";
+    img.onload = () => {
+      _directorImageCache.set(url, img);
+      onLoaded?.();
+    };
+    img.onerror = () => {
+      _directorImageFailed.add(url);
+    };
+    img.src = url;
+    _directorImageCache.set(url, img);
+  }
+}
+
+export async function preloadDirectorImagesAsync(shots: DirectorShot[]): Promise<void> {
+  if (typeof window === "undefined") return;
+  const urls = Array.from(new Set(shots.map((s) => s.image_url).filter((u): u is string => Boolean(u))));
+  await Promise.all(
+    urls.map(
+      (url) =>
+        new Promise<void>((resolve) => {
+          const existing = _directorImageCache.get(url);
+          if (existing && existing.complete && existing.naturalWidth > 0) {
+            resolve();
+            return;
+          }
+          if (_directorImageFailed.has(url)) {
+            resolve();
+            return;
+          }
+          const img = new Image();
+          img.crossOrigin = "anonymous";
+          img.onload = () => {
+            _directorImageCache.set(url, img);
+            resolve();
+          };
+          img.onerror = () => {
+            _directorImageFailed.add(url);
+            resolve();
+          };
+          img.src = url;
+          _directorImageCache.set(url, img);
+        }),
+    ),
+  );
+}
+
+function drawFourPointStarInk(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  size: number,
+  color: string,
+) {
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.fillStyle = color;
+  ctx.strokeStyle = "#1e222a";
+  ctx.lineWidth = Math.max(1.5, size * 0.14);
+  ctx.beginPath();
+  for (let i = 0; i < 8; i++) {
+    const r = i % 2 === 0 ? size : size * 0.28;
+    const angle = (i * Math.PI) / 4;
+    const px = Math.cos(angle) * r;
+    const py = Math.sin(angle) * r;
+    if (i === 0) ctx.moveTo(px, py);
+    else ctx.lineTo(px, py);
+  }
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+  ctx.restore();
+}
+
+function drawComicScrollBanner(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  cx: number,
+  y: number,
+  maxWidth: number,
+  fontSize: number,
+  time: number,
+) {
+  if (!text.trim()) return;
+  ctx.save();
+  ctx.font = `800 ${fontSize}px Inter, system-ui, sans-serif`;
+  const lines = wrapText(ctx, text.toUpperCase(), maxWidth - 52).slice(0, 2);
+  const lh = fontSize * 1.18;
+  const textW = Math.max(...lines.map((l) => ctx.measureText(l).width), 160);
+  const boxW = Math.min(maxWidth, textW + 52);
+  const boxH = lines.length * lh + 22;
+  const x = cx - boxW / 2;
+
+  // Scroll side curls
+  ctx.fillStyle = "#d9a63a";
+  ctx.strokeStyle = "#1e222a";
+  ctx.lineWidth = 3.2;
+  roundRect(ctx, x - 11, y + 6, 16, boxH - 12, 7);
+  ctx.fill();
+  ctx.stroke();
+  roundRect(ctx, x + boxW - 5, y + 6, 16, boxH - 12, 7);
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.shadowColor = "rgba(30,34,42,0.18)";
+  ctx.shadowBlur = 10;
+  ctx.shadowOffsetY = 4;
+  ctx.fillStyle = "#f7cf6a";
+  roundRect(ctx, x, y, boxW, boxH, 10);
+  ctx.fill();
+  ctx.shadowColor = "transparent";
+  ctx.strokeStyle = "#1e222a";
+  ctx.lineWidth = 3.6;
+  ctx.stroke();
+
+  ctx.strokeStyle = "rgba(255,255,255,0.45)";
+  ctx.lineWidth = 1.4;
+  roundRect(ctx, x + 4, y + 4, boxW - 8, boxH - 8, 7);
+  ctx.stroke();
+
+  ctx.fillStyle = "#1e222a";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  lines.forEach((line, i) => {
+    ctx.fillText(line, cx, y + 11 + lh * (i + 0.5));
+  });
+
+  drawFourPointStarInk(ctx, x - 12, y - 3, 10 + Math.sin(time * 5) * 2, "#ffe169");
+  drawFourPointStarInk(ctx, x + boxW + 12, y + boxH + 1, 8 + Math.cos(time * 5.3) * 2, "#ffe169");
+  ctx.restore();
+}
+
+function drawComicStampSlam(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  tone: "red" | "gold" | "green",
+  cx: number,
+  cy: number,
+  maxWidth: number,
+  tNorm: number,
+) {
+  if (!text.trim() || tNorm < 0.1) return;
+  const local = Math.min(1, (tNorm - 0.1) / 0.16);
+  const scale = local < 1 ? 1.85 - 0.9 * Math.sin((local * Math.PI) / 2) : 1.0;
+  const palette =
+    tone === "green"
+      ? { fg: "#14633a", bg: "rgba(20,99,58,0.12)" }
+      : tone === "gold"
+        ? { fg: "#9a6006", bg: "rgba(234,179,8,0.18)" }
+        : { fg: "#b91c1c", bg: "rgba(185,28,28,0.12)" };
+
+  ctx.save();
+  ctx.globalAlpha = Math.min(1, local * 1.6);
+  ctx.translate(cx, cy);
+  ctx.rotate(-0.11);
+  ctx.scale(scale, scale);
+
+  if (tone === "red") {
+    ctx.strokeStyle = palette.fg;
+    ctx.lineWidth = 5.5;
+    ctx.lineCap = "round";
+    ctx.beginPath();
+    ctx.moveTo(-12, -52);
+    ctx.lineTo(12, -28);
+    ctx.moveTo(12, -52);
+    ctx.lineTo(-12, -28);
+    ctx.stroke();
+  }
+
+  const fontSz = Math.max(20, Math.min(34, maxWidth * 0.052));
+  ctx.font = `900 ${fontSz}px Inter, system-ui, sans-serif`;
+  const lines = wrapText(ctx, text.toUpperCase(), maxWidth * 0.62).slice(0, 2);
+  const lh = fontSz * 1.15;
+  const sw = Math.max(...lines.map((l) => ctx.measureText(l).width), 148) + 38;
+  const sh = lines.length * lh + 22;
+
+  ctx.fillStyle = palette.bg;
+  roundRect(ctx, -sw / 2, -sh / 2, sw, sh, 8);
+  ctx.fill();
+  ctx.strokeStyle = palette.fg;
+  ctx.lineWidth = 4.6;
+  ctx.stroke();
+  ctx.lineWidth = 1.8;
+  roundRect(ctx, -sw / 2 + 6, -sh / 2 + 6, sw - 12, sh - 12, 4);
+  ctx.stroke();
+
+  ctx.fillStyle = palette.fg;
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  lines.forEach((line, i) => {
+    ctx.fillText(line, 0, -sh / 2 + 11 + lh * (i + 0.5));
+  });
+  ctx.restore();
+}
+
+function drawComicSpeechBubble(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  x: number,
+  y: number,
+  maxWidth: number,
+  fontSize: number,
+) {
+  if (!text.trim()) return;
+  ctx.save();
+  ctx.font = `700 ${fontSize}px Inter, system-ui, sans-serif`;
+  const lines = wrapText(ctx, text, maxWidth - 36).slice(0, 2);
+  const lh = fontSize * 1.24;
+  const bw = Math.min(maxWidth, Math.max(...lines.map((l) => ctx.measureText(l).width), 96) + 34);
+  const bh = lines.length * lh + 20;
+
+  ctx.shadowColor = "rgba(30,34,42,0.14)";
+  ctx.shadowBlur = 8;
+  ctx.shadowOffsetY = 3;
+  ctx.fillStyle = "#fffdf8";
+  roundRect(ctx, x, y, bw, bh, 16);
+  ctx.fill();
+  ctx.shadowColor = "transparent";
+  ctx.strokeStyle = "#1e222a";
+  ctx.lineWidth = 3;
+  ctx.stroke();
+
+  // Tail triangle
+  ctx.fillStyle = "#fffdf8";
+  ctx.beginPath();
+  ctx.moveTo(x + 26, y + bh - 2);
+  ctx.lineTo(x + 14, y + bh + 14);
+  ctx.lineTo(x + 42, y + bh - 2);
+  ctx.closePath();
+  ctx.fill();
+  ctx.strokeStyle = "#1e222a";
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.moveTo(x + 26, y + bh);
+  ctx.lineTo(x + 14, y + bh + 14);
+  ctx.lineTo(x + 42, y + bh);
+  ctx.stroke();
+
+  ctx.fillStyle = "#1e222a";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  lines.forEach((line, i) => {
+    ctx.fillText(line, x + bw / 2, y + 10 + lh * (i + 0.5));
+  });
+  ctx.restore();
+}
+
+function drawComicMetricBadge(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  cx: number,
+  cy: number,
+  fontSize: number,
+  time: number,
+) {
+  if (!text.trim()) return;
+  const pop = 1 + Math.sin(time * 4.5) * 0.035;
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.scale(pop, pop);
+  ctx.rotate(0.06);
+  ctx.font = `900 ${fontSize}px Inter, system-ui, sans-serif`;
+  const bw = Math.max(58, ctx.measureText(text).width + 30);
+  const bh = fontSize + 20;
+  ctx.fillStyle = "#e14817";
+  roundRect(ctx, -bw / 2, -bh / 2, bw, bh, 999);
+  ctx.fill();
+  ctx.strokeStyle = "#1e222a";
+  ctx.lineWidth = 3.2;
+  ctx.stroke();
+  ctx.fillStyle = "#ffffff";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillText(text, 0, 1);
+  ctx.restore();
+}
+
+function drawComicOverlayFx(
+  ctx: CanvasRenderingContext2D,
+  effect: DirectorShot["overlay_effect"],
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  tNorm: number,
+  time: number,
+) {
+  if (!effect || effect === "none") return;
+  if (effect === "dust_puff") {
+    const fade = Math.max(0, 1 - tNorm * 0.85);
+    ctx.save();
+    ctx.globalAlpha = 0.88 * fade;
+    const puffs = [
+      [x + w * 0.16, y + h * 0.8, 30],
+      [x + w * 0.23, y + h * 0.84, 21],
+      [x + w * 0.84, y + h * 0.78, 30],
+      [x + w * 0.76, y + h * 0.83, 21],
+    ];
+    for (const [px, py, baseR] of puffs) {
+      ctx.fillStyle = "#faf8f2";
+      ctx.strokeStyle = "#1e222a";
+      ctx.lineWidth = 2.4;
+      ctx.beginPath();
+      ctx.arc(px, py - tNorm * 22, baseR * (0.72 + tNorm * 0.65), 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    }
+    ctx.restore();
+  } else if (effect === "sparkles") {
+    const stars = [
+      [x + w * 0.1, y + h * 0.2, 14],
+      [x + w * 0.9, y + h * 0.19, 16],
+      [x + w * 0.88, y + h * 0.74, 13],
+      [x + w * 0.12, y + h * 0.72, 11],
+    ];
+    stars.forEach(([sx, sy, sz], idx) => {
+      const pulse = 0.68 + 0.34 * Math.sin(time * 5.2 + idx * 1.7);
+      drawFourPointStarInk(ctx, sx, sy, sz * pulse, idx % 2 === 0 ? "#ffda55" : "#fffdf6");
+    });
+  } else if (effect === "dizzy") {
+    for (let i = 0; i < 3; i++) {
+      const a = time * 4 + (i * Math.PI * 2) / 3;
+      const sx = x + w * 0.5 + Math.cos(a) * w * 0.14;
+      const sy = y + h * 0.2 + Math.sin(a) * 16;
+      drawFourPointStarInk(ctx, sx, sy, 10, "#ffda55");
+    }
+  }
+}
+
+function drawLiveLipSyncBadge(
+  ctx: CanvasRenderingContext2D,
+  member: DirectorCastMember,
+  x: number,
+  y: number,
+  lipOpen: number,
+  isSpeaking: boolean,
+  scale: number,
+) {
+  ctx.save();
+  const r = 24 * scale;
+  const label = member.name.toUpperCase().slice(0, 14);
+  ctx.font = `800 ${Math.round(11.5 * scale)}px monospace`;
+  const pillW = Math.max(122 * scale, ctx.measureText(label).width + 92 * scale);
+  const pillH = r * 2 + 6 * scale;
+
+  ctx.fillStyle = "rgba(255, 253, 248, 0.94)";
+  roundRect(ctx, x, y, pillW, pillH, 999);
+  ctx.fill();
+  ctx.strokeStyle = "#1e222a";
+  ctx.lineWidth = 2.6 * scale;
+  ctx.stroke();
+
+  // Mini animated round-head speaking face with real lipOpen energy
+  const cx = x + r + 3 * scale;
+  const cy = y + pillH / 2;
+  ctx.fillStyle = member.outfit_color;
+  ctx.beginPath();
+  ctx.arc(cx, cy, r - 2 * scale, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = member.skin_tone || "#f3dec6";
+  ctx.beginPath();
+  ctx.arc(cx, cy + 1 * scale, r * 0.72, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = "#1e222a";
+  ctx.lineWidth = 2 * scale;
+  ctx.stroke();
+
+  // Dot eyes
+  ctx.fillStyle = "#1e222a";
+  ctx.beginPath();
+  ctx.arc(cx - 4.5 * scale, cy - 2 * scale, 1.8 * scale, 0, Math.PI * 2);
+  ctx.arc(cx + 4.5 * scale, cy - 2 * scale, 1.8 * scale, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Lip-synced mouth driven directly by audio amplitude / word timings
+  const openH = isSpeaking ? Math.max(2, Math.min(8.5, lipOpen * 9)) * scale : 1.5 * scale;
+  ctx.fillStyle = isSpeaking && openH > 2.5 * scale ? "#6e1e1e" : "#1e222a";
+  ctx.beginPath();
+  ctx.ellipse(cx, cy + 6 * scale, 4.8 * scale, openH * 0.55, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Speaker name + 4-bar waveform
+  ctx.fillStyle = "#1e222a";
+  ctx.textAlign = "left";
+  ctx.textBaseline = "middle";
+  ctx.fillText(label, x + pillH + 2 * scale, cy - 6 * scale);
+
+  for (let i = 0; i < 4; i++) {
+    const hFactor = isSpeaking ? Math.max(0.25, Math.min(1, lipOpen * (0.7 + ((i * 37) % 10) / 14))) : 0.18;
+    const bh = (4 + hFactor * 11) * scale;
+    ctx.fillStyle = isSpeaking ? "#e14817" : "#9ca3af";
+    roundRect(ctx, x + pillH + 2 * scale + i * 7 * scale, cy + 9 * scale - bh / 2, 4 * scale, bh, 2);
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
 export function renderDirectorFrame(
   ctx: CanvasRenderingContext2D,
   w: number,
@@ -2845,7 +3272,255 @@ export function renderDirectorFrame(
   const lead = cast.find((c) => c.role === "lead") ?? cast[0];
   const other = cast.find((c) => c.role === "other") ?? cast[1] ?? lead;
 
-  // Camera zoom / pan transform driven by camera_motion
+  // Live audio lip energy (shared by both illustrated & procedural renderers)
+  const speakingLead = shot.speaker_role === "lead" || shot.speaker_role === "narrator";
+  const speakingOther = shot.speaker_role === "other";
+  const timedWord = getActiveWordAndViseme(shot, localSec);
+  const lipLevel =
+    typeof options?.liveLipOpen === "number"
+      ? shot.word_timings && shot.word_timings.length > 0
+        ? Math.max(options.liveLipOpen * 0.72, timedWord.energy * 0.92)
+        : options.liveLipOpen
+      : shot.word_timings && shot.word_timings.length > 0
+        ? timedWord.energy
+        : estimateSyllableLipOpen(shot.dialogue, localSec, dur);
+  const activeViseme: MouthViseme =
+    shot.word_timings && shot.word_timings.length > 0 ? timedWord.viseme : "wide_a";
+  const activeSpeakerMember = speakingOther ? other : lead;
+
+  // ── ILLUSTRATED 2D WEBCOMIC MODE (when story-matched artwork is loaded) ──
+  const artImg = getCachedDirectorImage(shot.image_url);
+  if (artImg) {
+    ctx.save();
+    // Clean warm paper background matching minimalist webcomic style
+    ctx.fillStyle = "#faf8f2";
+    ctx.fillRect(0, 0, w, h);
+
+    const pad = Math.round(Math.min(w, h) * 0.032);
+    const hasBanner = Boolean(shot.banner_text?.trim());
+    const topReserve = hasBanner ? Math.round(h * (isPortrait ? 0.13 : 0.145)) : pad;
+    const subReserve = options?.showSubtitles !== false && shot.dialogue?.trim() ? Math.round(h * (isPortrait ? 0.14 : 0.165)) : pad;
+    const panelX = pad;
+    const panelY = topReserve;
+    const panelW = w - pad * 2;
+    const panelH = Math.max(120, h - topReserve - subReserve);
+
+    const shakeX = shot.overlay_effect === "shake" ? Math.sin(localSec * 36) * 4 * (1 - tNorm * 0.6) : 0;
+    const shakeY = shot.overlay_effect === "shake" ? Math.cos(localSec * 31) * 3 * (1 - tNorm * 0.6) : 0;
+
+    // Subtle crisp drop shadow under comic frame
+    ctx.fillStyle = "rgba(30,34,42,0.08)";
+    roundRect(ctx, panelX + 5 + shakeX, panelY + 6 + shakeY, panelW, panelH, 14);
+    ctx.fill();
+
+    // Clipped illustrated comic panel with smooth Ken Burns camera motion
+    ctx.save();
+    roundRect(ctx, panelX + shakeX, panelY + shakeY, panelW, panelH, 14);
+    ctx.clip();
+    ctx.fillStyle = "#fffdf9";
+    ctx.fillRect(panelX + shakeX, panelY + shakeY, panelW, panelH);
+
+    const imgRatio = artImg.naturalWidth / Math.max(1, artImg.naturalHeight);
+    const boxRatio = panelW / Math.max(1, panelH);
+    let drawW = panelW;
+    let drawH = panelH;
+    if (imgRatio > boxRatio) {
+      drawH = panelH;
+      drawW = panelH * imgRatio;
+    } else {
+      drawW = panelW;
+      drawH = panelW / imgRatio;
+    }
+    let scale = 1.03;
+    let tx = 0;
+    let ty = 0;
+    switch (shot.camera_motion) {
+      case "push_in":
+        scale = 1.0 + eased * 0.085;
+        break;
+      case "pull_out":
+        scale = 1.09 - eased * 0.08;
+        break;
+      case "pan_left":
+        scale = 1.08;
+        tx = lerp(panelW * 0.03, -panelW * 0.03, eased);
+        break;
+      case "pan_right":
+        scale = 1.08;
+        tx = lerp(-panelW * 0.03, panelW * 0.03, eased);
+        break;
+      case "handheld":
+        scale = 1.05;
+        tx = Math.sin(localSec * 1.9) * 8;
+        ty = Math.cos(localSec * 1.5) * 6;
+        break;
+      default:
+        scale = 1.01 + eased * 0.03;
+        break;
+    }
+    // Micro breathing energy on active speech peaks
+    scale += lipLevel * 0.008;
+    const fw = drawW * scale;
+    const fh = drawH * scale;
+    const dx = panelX + shakeX + (panelW - fw) / 2 + tx;
+    const dy = panelY + shakeY + (panelH - fh) / 2 + ty;
+    ctx.drawImage(artImg, dx, dy, fw, fh);
+
+    // Subtle atmosphere & comic FX inside panel
+    drawComicOverlayFx(ctx, shot.overlay_effect, panelX, panelY, panelW, panelH, tNorm, localSec);
+    if (shot.atmosphere === "rain" || shot.atmosphere === "sparkles" || shot.atmosphere === "fireflies" || shot.atmosphere === "snow" || shot.atmosphere === "ember") {
+      drawAtmosphere(ctx, w, h, shot.atmosphere, localSec, shot.shot_number * 131 + 17);
+    }
+    ctx.restore();
+
+    // Bold dark-ink comic border
+    ctx.strokeStyle = "#1e222a";
+    ctx.lineWidth = Math.max(3, Math.round(Math.min(w, h) * 0.0055));
+    roundRect(ctx, panelX + shakeX, panelY + shakeY, panelW, panelH, 14);
+    ctx.stroke();
+
+    // Top scroll banner (hook / payoff)
+    if (shot.banner_text?.trim()) {
+      drawComicScrollBanner(
+        ctx,
+        shot.banner_text,
+        w / 2,
+        Math.round(h * 0.022),
+        w - pad * 3,
+        isPortrait ? 24 : 26,
+        localSec,
+      );
+    }
+
+    // Speech bubble reaction overlay
+    if (shot.speech_bubble?.trim()) {
+      drawComicSpeechBubble(
+        ctx,
+        shot.speech_bubble,
+        panelX + Math.round(panelW * 0.04),
+        panelY + Math.round(panelH * 0.06),
+        Math.min(340, panelW * 0.44),
+        isPortrait ? 20 : 21,
+      );
+    }
+
+    // Floating metric callout badge
+    if (shot.metric_text?.trim()) {
+      drawComicMetricBadge(
+        ctx,
+        shot.metric_text,
+        panelX + panelW - Math.round(panelW * 0.13),
+        panelY + Math.round(panelH * 0.14),
+        isPortrait ? 22 : 24,
+        localSec,
+      );
+    }
+
+    // Rubber stamp slam
+    if (shot.stamp_text?.trim()) {
+      drawComicStampSlam(
+        ctx,
+        shot.stamp_text,
+        shot.stamp_tone || "red",
+        panelX + panelW * 0.5,
+        panelY + panelH * 0.46,
+        panelW,
+        tNorm,
+      );
+    }
+
+    // Live lip-sync speaker chip driven by real Web Audio RMS & word timings
+    if (shot.speaker_role !== "narrator" && options?.showSubtitles !== false) {
+      const badgeScale = Math.min(1.08, Math.max(0.75, Math.min(w, h) / 720));
+      drawLiveLipSyncBadge(
+        ctx,
+        activeSpeakerMember,
+        panelX + 14,
+        panelY + panelH - Math.round(62 * badgeScale),
+        lipLevel,
+        lipLevel > 0.05,
+        badgeScale,
+      );
+    }
+
+    // Crisp editorial comic captions along bottom paper margin
+    if (options?.showSubtitles !== false && shot.dialogue?.trim()) {
+      const fontSz = isPortrait ? 24 : 26;
+      const maxW = w - pad * 3;
+      const activeWords = shot.word_timings;
+      ctx.font = `800 ${fontSz}px Inter, system-ui, sans-serif`;
+      const lh = fontSz * 1.24;
+
+      if (activeWords && activeWords.length > 0 && timedWord.activeIndex >= 0) {
+        const wrappedTokens: Array<Array<{ word: string; idx: number }>> = [];
+        let curLine: Array<{ word: string; idx: number }> = [];
+        let curWidth = 0;
+        const spaceW = ctx.measureText(" ").width;
+        activeWords.forEach((wt, idx) => {
+          const ww = ctx.measureText(wt.word).width;
+          if (curLine.length > 0 && curWidth + spaceW + ww > maxW) {
+            wrappedTokens.push(curLine);
+            curLine = [{ word: wt.word, idx }];
+            curWidth = ww;
+          } else {
+            curWidth += (curLine.length > 0 ? spaceW : 0) + ww;
+            curLine.push({ word: wt.word, idx });
+          }
+        });
+        if (curLine.length > 0) wrappedTokens.push(curLine);
+        const activeLineIdx = Math.max(
+          0,
+          wrappedTokens.findIndex((ln) => ln.some((tok) => tok.idx === timedWord.activeIndex)),
+        );
+        const winStart = Math.max(0, Math.min(wrappedTokens.length - 2, activeLineIdx));
+        const visibleLines = wrappedTokens.slice(winStart, winStart + 2);
+        const startY = panelY + panelH + Math.max(26, (h - (panelY + panelH) - visibleLines.length * lh) / 2 + fontSz * 0.72);
+        ctx.textAlign = "left";
+        ctx.textBaseline = "alphabetic";
+        visibleLines.forEach((lineTokens, li) => {
+          const ly = startY + li * lh;
+          const totalW =
+            lineTokens.reduce((a, tok) => a + ctx.measureText(tok.word).width, 0) +
+            Math.max(0, lineTokens.length - 1) * spaceW;
+          let xCur = w / 2 - totalW / 2;
+          lineTokens.forEach((tok) => {
+            const ww = ctx.measureText(tok.word).width;
+            if (tok.idx === timedWord.activeIndex) {
+              ctx.fillStyle = "#f7cf6a";
+              roundRect(ctx, xCur - 5, ly - fontSz + 2, ww + 10, fontSz + 7, 6);
+              ctx.fill();
+            }
+            ctx.fillStyle = tok.idx <= timedWord.activeIndex ? "#1e222a" : "rgba(30,34,42,0.42)";
+            ctx.fillText(tok.word, xCur, ly);
+            xCur += ww + spaceW;
+          });
+        });
+      } else {
+        const lines = wrapText(ctx, shot.dialogue, maxW).slice(0, 2);
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillStyle = "#1e222a";
+        const centerY = panelY + panelH + (h - (panelY + panelH)) / 2;
+        lines.forEach((line, i) => {
+          ctx.fillText(line, w / 2, centerY + (i - (lines.length - 1) / 2) * lh);
+        });
+      }
+    }
+
+    // Shot entry transition on paper background
+    if (shot.transition_in === "fade" && localSec < 0.24) {
+      ctx.fillStyle = `rgba(250,248,242,${(1 - localSec / 0.24) * 0.9})`;
+      ctx.fillRect(0, 0, w, h);
+    } else if ((shot.transition_in === "whip_left" || shot.transition_in === "whip_right") && localSec < 0.2) {
+      ctx.fillStyle = `rgba(255,253,248,${(1 - localSec / 0.2) * 0.45})`;
+      ctx.fillRect(0, 0, w, h);
+    }
+
+    ctx.restore();
+    return;
+  }
+
+  // Camera zoom / pan transform driven by camera_motion (procedural fallback)
   let camZoom = 1.0;
   let panX = 0;
   let panY = 0;
@@ -2897,20 +3572,6 @@ export function renderDirectorFrame(
   // ── Layer 2: Character Staging per Camera Composition ──
   const baseUnit = Math.min(w, h) / 720;
   const floorY = h * 0.81;
-
-  const speakingLead = shot.speaker_role === "lead" || shot.speaker_role === "narrator";
-  const speakingOther = shot.speaker_role === "other";
-  const timedWord = getActiveWordAndViseme(shot, localSec);
-  const lipLevel =
-    typeof options?.liveLipOpen === "number"
-      ? shot.word_timings && shot.word_timings.length > 0
-        ? Math.max(options.liveLipOpen * 0.72, timedWord.energy * 0.92)
-        : options.liveLipOpen
-      : shot.word_timings && shot.word_timings.length > 0
-        ? timedWord.energy
-        : estimateSyllableLipOpen(shot.dialogue, localSec, dur);
-  const activeViseme: MouthViseme =
-    shot.word_timings && shot.word_timings.length > 0 ? timedWord.viseme : "wide_a";
 
   // Movement offsets for walk_in / walk_out / run_across
   const actorSlide = (act: DirectorAction, facing: 1 | -1): number => {
@@ -3292,6 +3953,7 @@ export async function exportDirectorSingleShotBlob(options: {
   onProgress?: (pct: number) => void;
 }): Promise<{ blob: Blob; extension: "mp4" | "webm" }> {
   const { shot, cast, aspectRatio, showSubtitles, includeSfx, onProgress } = options;
+  await preloadDirectorImagesAsync([shot]);
   const { w, h } = getDirectorCanvasSize(aspectRatio);
   const totalSec = Math.max(1.5, shot.duration_sec);
 
@@ -3361,6 +4023,7 @@ export async function exportDirectorFilmBlob(options: {
   onProgress?: (pct: number, label: string) => void;
 }): Promise<{ blob: Blob; extension: "mp4" | "webm" }> {
   const { plan, audioUrl, showSubtitles, includeSfx, signal, onProgress } = options;
+  await preloadDirectorImagesAsync(plan.shots);
   const { w, h } = getDirectorCanvasSize(plan.aspect_ratio);
   const totalSec = Math.max(
     2,

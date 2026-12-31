@@ -36,6 +36,7 @@ import {
   exportDirectorSingleShotBlob,
   getDirectorCanvasSize,
   playDirectorSfx,
+  preloadDirectorImages,
   renderDirectorFrame,
   renderShotThumbnail,
   type DirectorAccentFx,
@@ -135,6 +136,7 @@ export function VectorComicStudio({
 
   const [directingAll, setDirectingAll] = useState(false);
   const [directingOne, setDirectingOne] = useState(false);
+  const [artVersion, setArtVersion] = useState(0);
   const [exportState, setExportState] = useState<{ pct: number; label: string } | null>(null);
   const [convertingMp4, setConvertingMp4] = useState(false);
 
@@ -200,10 +202,18 @@ export function VectorComicStudio({
 
   const globalElapsed = Math.min(totalDuration, shotOffsetSec + elapsed);
 
-  // Build crisp filmstrip thumbnails whenever cast or shot settings change
+  // Preload story-matched 2D webcomic artwork frames whenever shots change
+  useEffect(() => {
+    preloadDirectorImages(plan.shots, () => {
+      setArtVersion((v) => v + 1);
+    });
+  }, [plan.shots]);
+
+  // Build crisp filmstrip thumbnails whenever cast, artwork, or shot settings change
   const thumbnails = useMemo(() => {
     return plan.shots.map((sh) => renderShotThumbnail(sh, plan.cast, 224, 126));
-  }, [plan.shots, plan.cast]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [plan.shots, plan.cast, artVersion]);
 
   // Connect Web Audio AnalyserNode for REAL voiceover amplitude lip-sync
   const ensureAudioAnalyser = () => {
@@ -278,7 +288,7 @@ export function VectorComicStudio({
       showSubtitles,
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeShot, plan.cast, elapsed, w, h, showSubtitles]);
+  }, [activeShot, plan.cast, elapsed, w, h, showSubtitles, artVersion]);
 
   // 60fps Film Playback Loop
   useEffect(() => {
@@ -377,7 +387,8 @@ export function VectorComicStudio({
         aspect_ratio: aspectRatio,
         episode_number: episode?.number ?? null,
         target_shot_seconds: 4.5,
-        max_shots: 32,
+        max_shots: 24,
+        generate_artwork: true,
       });
       setPlan({
         title: res.title,
@@ -387,17 +398,27 @@ export function VectorComicStudio({
         exact_sync: res.exact_sync,
         directed_by_llm: res.directed_by_llm,
         total_duration_seconds: res.total_duration_seconds,
+        character_style_sheet: res.character_style_sheet,
+        image_model: res.image_model,
+        visual_failures: res.visual_failures,
         cast: res.cast as unknown as DirectorCastMember[],
         shots: res.shots as unknown as DirectorShot[],
+      });
+      preloadDirectorImages(res.shots as unknown as DirectorShot[], () => {
+        setArtVersion((v) => v + 1);
       });
       setSelectedIdx(0);
       setElapsed(0);
       firedSfxRef.current.clear();
+      const drawnCount = (res.shots as Array<{ image_url?: string | null }>).filter((s) => Boolean(s.image_url)).length;
+      const failCount = res.visual_failures?.length ?? 0;
       onNotify?.(
-        res.directed_by_llm
-          ? `LLM directed ${res.shots.length} unique 2D shots with locked cast!`
-          : `Staged ${res.shots.length} unique 2D shots from your script!`,
-        "success",
+        drawnCount > 0
+          ? `Illustrated ${drawnCount}/${res.shots.length} story-matched 2D webcomic frames!${failCount ? ` (${failCount} fell back to Canvas)` : ""}`
+          : res.directed_by_llm
+            ? `LLM directed ${res.shots.length} unique 2D shots with locked cast!`
+            : `Staged ${res.shots.length} unique 2D shots from your script!`,
+        failCount > 0 ? "info" : "success",
       );
     } catch (err) {
       const fallback = compileDirectorReelFromProject(project, episode, characters, aspectRatio);
@@ -437,11 +458,22 @@ export function VectorComicStudio({
           prompt: promptDraft.trim(),
           dialogue: activeShot.dialogue,
           current_shot: localUpdated as unknown as Record<string, unknown>,
+          generate_artwork: true,
         },
       )) as unknown as Partial<DirectorShot>;
       updateShot({ ...localUpdated, ...remote, dialogue: activeShot.dialogue });
+      if (remote.image_url) {
+        preloadDirectorImages([{ ...localUpdated, ...remote } as DirectorShot], () => {
+          setArtVersion((v) => v + 1);
+        });
+      }
       setElapsed(0);
-      onNotify?.(`Shot #${activeShot.shot_number} re-directed from your prompt!`, "success");
+      onNotify?.(
+        remote.image_url
+          ? `Redrew Shot #${activeShot.shot_number} comic frame from your prompt!`
+          : `Shot #${activeShot.shot_number} re-directed from your prompt!`,
+        "success",
+      );
     } catch {
       onNotify?.(`Applied prompt locally to Shot #${activeShot.shot_number}.`, "info");
     } finally {
@@ -602,16 +634,22 @@ export function VectorComicStudio({
             className="sv-btn-accent py-2 px-4 text-xs"
           >
             <IconSparkles className="size-3.5" />
-            <span>{directingAll ? "Directing unique shots…" : "AI Direct All Shots"}</span>
+            <span>{directingAll ? "Drawing story-matched 2D frames…" : "Direct & Draw 2D Film"}</span>
           </button>
           <span
             className={`px-2.5 py-1 rounded-full font-mono text-[10px] uppercase tracking-[0.05em] border ${
-              plan.directed_by_llm
+              plan.shots.some((s) => Boolean(s.image_url))
                 ? "bg-sv-success-soft text-sv-success border-sv-success-border"
-                : "bg-sv-surface-subtle text-sv-text-muted border-sv-border"
+                : plan.directed_by_llm
+                  ? "bg-sv-success-soft text-sv-success border-sv-success-border"
+                  : "bg-sv-surface-subtle text-sv-text-muted border-sv-border"
             }`}
           >
-            {plan.directed_by_llm ? "LLM Directed" : "Auto-Staged"}
+            {plan.shots.some((s) => Boolean(s.image_url))
+              ? `${plan.shots.filter((s) => Boolean(s.image_url)).length}/${plan.shots.length} Illustrated`
+              : plan.directed_by_llm
+                ? "LLM Directed"
+                : "Auto-Staged"}
           </span>
           <span
             className={`px-2.5 py-1 rounded-full font-mono text-[10px] uppercase tracking-[0.05em] border ${
@@ -1097,10 +1135,63 @@ export function VectorComicStudio({
                   <input
                     type="text"
                     value={activeShot.banner_text ?? ""}
-                    placeholder="Optional top title pill"
+                    placeholder="Optional top scroll banner"
                     onChange={(e) => updateShot({ banner_text: e.target.value || null })}
                     className="sv-input px-2 py-1 text-[11px] w-[170px]"
                   />
+                </div>
+                <div className="grid grid-cols-2 gap-2 pt-2 border-t border-sv-border">
+                  <div>
+                    <label className="sv-mono-label text-[9px] block mb-0.5">Rubber Stamp</label>
+                    <input
+                      type="text"
+                      value={activeShot.stamp_text ?? ""}
+                      placeholder="e.g. BIG MISTAKE!"
+                      onChange={(e) => updateShot({ stamp_text: e.target.value || null })}
+                      className="sv-input px-2 py-1 text-[11px]"
+                    />
+                  </div>
+                  <div>
+                    <label className="sv-mono-label text-[9px] block mb-0.5">Comic Effect</label>
+                    <select
+                      value={activeShot.overlay_effect ?? "none"}
+                      onChange={(e) =>
+                        updateShot({
+                          overlay_effect: e.target.value as NonNullable<DirectorShot["overlay_effect"]>,
+                        })
+                      }
+                      className="sv-input px-2 py-1 text-[11px]"
+                    >
+                      <option value="none">None</option>
+                      <option value="sparkles">Sparkles</option>
+                      <option value="dust_puff">Dust Puffs</option>
+                      <option value="stamp_slam">Stamp Slam</option>
+                      <option value="dizzy">Dizzy Stars</option>
+                      <option value="shake">Screen Shake</option>
+                    </select>
+                  </div>
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <label className="sv-mono-label text-[9px] block mb-0.5">Speech Bubble</label>
+                    <input
+                      type="text"
+                      value={activeShot.speech_bubble ?? ""}
+                      placeholder="Short bubble text"
+                      onChange={(e) => updateShot({ speech_bubble: e.target.value || null })}
+                      className="sv-input px-2 py-1 text-[11px]"
+                    />
+                  </div>
+                  <div>
+                    <label className="sv-mono-label text-[9px] block mb-0.5">Callout Badge</label>
+                    <input
+                      type="text"
+                      value={activeShot.metric_text ?? ""}
+                      placeholder="e.g. 5 MIN or ?"
+                      onChange={(e) => updateShot({ metric_text: e.target.value || null })}
+                      className="sv-input px-2 py-1 text-[11px]"
+                    />
+                  </div>
                 </div>
               </div>
             </div>

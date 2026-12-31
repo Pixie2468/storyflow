@@ -337,13 +337,17 @@ async def generate_director_2d_reel_endpoint(
     user: CurrentUser,
     db: Annotated[AsyncSession, Depends(get_db)],
     llm: Annotated[LLMProvider, Depends(get_llm_provider)],
+    image_provider: Annotated[ImageProvider, Depends(get_image_provider)],
+    storage: Annotated[MediaStorage, Depends(get_media_storage)],
     payload: Director2DGenerateRequest | None = None,
 ) -> Director2DReelPlanResponse:
-    """Direct a unique, character-locked 2D Canvas film shot list using the LLM."""
+    """Direct a story-matched, character-locked 2D webcomic Canvas film reel with artwork."""
     await stories_service.assert_guest_job_quota(db, user)
     return await service.generate_director_2d_reel(
         db,
         llm=llm,
+        image_provider=image_provider,
+        storage=storage,
         story_id=story_id,
         payload=payload or Director2DGenerateRequest(),
         owner_id=user.sub,
@@ -360,13 +364,17 @@ async def redirect_director_2d_shot_endpoint(
     user: CurrentUser,
     db: Annotated[AsyncSession, Depends(get_db)],
     llm: Annotated[LLMProvider, Depends(get_llm_provider)],
+    image_provider: Annotated[ImageProvider, Depends(get_image_provider)],
+    storage: Annotated[MediaStorage, Depends(get_media_storage)],
     payload: Director2DShotDirectRequest,
 ) -> Director2DShotResponse:
-    """Re-stage a single 2D Canvas film shot from an edited visual prompt."""
+    """Re-stage (and optionally redraw artwork for) a single 2D Canvas film shot."""
     await stories_service.assert_guest_job_quota(db, user)
     return await service.redirect_director_2d_shot(
         db,
         llm=llm,
+        image_provider=image_provider,
+        storage=storage,
         story_id=story_id,
         shot_number=shot_number,
         payload=payload,

@@ -183,9 +183,36 @@ _OUTFIT_PALETTE = (
 _HAIR_COLORS = ("#1f1b18", "#3b261b", "#181d26", "#543222", "#2b211c")
 
 
+DirectorOverlayEffect = Literal[
+    "none",
+    "stamp_slam",
+    "dust_puff",
+    "sparkles",
+    "shake",
+    "dizzy",
+]
+DirectorStampTone = Literal["red", "gold", "green"]
+
+# Clean, charming hand-drawn minimalist 2D webcomic / explainer illustration style
+# (pure cream/white ground, bold charcoal-ink outlines, expressive round-head characters,
+# soft desaturated pastel flat fills, story-specific visual metaphors, zero baked-in text).
+DIRECTOR_2D_STYLE_GUIDE = (
+    "clean flat 2D minimalist webcomic illustration on a pure warm-white cream paper background, "
+    "charming expressive round pale-cream-head cartoon characters with bold dark charcoal-ink "
+    "outlines, tiny dot or curved eyes, clear expressive eyebrows and mouths, simple thin black "
+    "ink arms and legs, flat solid-color clothing with zero gradients or 3D shading, soft muted "
+    "pastel background props (terracotta, sage green, warm beige, dusty mustard, soft grey linework) "
+    "with generous clean negative space around the main visual metaphor and action, hand-drawn "
+    "editorial explainer comic quality, crisp vector-like ink clarity, NO text, NO letters, "
+    "NO numbers, NO speech bubbles, NO captions, NO stamps, NO watermarks, NO photorealism, "
+    "NO anime shading, NO 3D render"
+)
+
+
 class _LLMShotSpec(BaseModel):
     shot_number: int = Field(ge=1)
     visual_prompt: str = Field(min_length=12, max_length=260)
+    image_prompt: str = Field(default="", max_length=420)
     environment: DirectorEnvironment
     time_of_day: DirectorTimeOfDay
     camera_shot: DirectorCameraShot
@@ -200,17 +227,24 @@ class _LLMShotSpec(BaseModel):
     lead_prop: DirectorProp = "none"
     other_prop: DirectorProp = "none"
     accent_fx: DirectorAccentFx = "none"
+    overlay_effect: DirectorOverlayEffect = "none"
+    stamp_text: str | None = Field(default=None, max_length=44)
+    stamp_tone: DirectorStampTone = "red"
+    speech_bubble: str | None = Field(default=None, max_length=48)
+    metric_text: str | None = Field(default=None, max_length=20)
     transition_in: DirectorTransition = "fade"
     sfx_cue: DirectorSfx = "none"
     banner_text: str | None = Field(default=None, max_length=60)
 
 
 class _LLMDirectorPlan(BaseModel):
+    character_style_sheet: str = Field(default="", max_length=400)
     shots: list[_LLMShotSpec] = Field(min_length=1, max_length=40)
 
 
 class _LLMSingleShotSpec(BaseModel):
     visual_prompt: str = Field(min_length=10, max_length=260)
+    image_prompt: str = Field(default="", max_length=420)
     environment: DirectorEnvironment
     time_of_day: DirectorTimeOfDay
     camera_shot: DirectorCameraShot
@@ -225,9 +259,60 @@ class _LLMSingleShotSpec(BaseModel):
     lead_prop: DirectorProp = "none"
     other_prop: DirectorProp = "none"
     accent_fx: DirectorAccentFx = "none"
+    overlay_effect: DirectorOverlayEffect = "none"
+    stamp_text: str | None = Field(default=None, max_length=44)
+    stamp_tone: DirectorStampTone = "red"
+    speech_bubble: str | None = Field(default=None, max_length=48)
+    metric_text: str | None = Field(default=None, max_length=20)
     transition_in: DirectorTransition = "cut"
     sfx_cue: DirectorSfx = "none"
     banner_text: str | None = Field(default=None, max_length=60)
+
+
+def build_director_character_style_sheet(cast: list[dict[str, Any]]) -> str:
+    """Build a concise 1-line locked visual sheet so 2D webcomic art keeps outfits consistent."""
+    parts: list[str] = []
+    for c in cast[:3]:
+        name = str(c.get("name") or "Character").strip()
+        hair = str(c.get("hair_style") or "short_spiky").replace("_", " ")
+        outfit = str(c.get("outfit_color") or "#d95b38")
+        accent = str(c.get("accent_color") or "#f3c15b")
+        extras: list[str] = []
+        if c.get("glasses"):
+            extras.append("round glasses")
+        if c.get("mustache"):
+            extras.append("mustache")
+        if c.get("beard"):
+            extras.append("short beard")
+        if c.get("has_scarf"):
+            extras.append(f"scarf ({accent})")
+        extra_str = f", {', '.join(extras)}" if extras else ""
+        parts.append(
+            f"{name}: minimalist round pale-cream-head 2D cartoon figure with {hair}, "
+            f"flat {outfit} outfit{extra_str}"
+        )
+    return "; ".join(parts)
+
+
+def format_director_shot_image_prompt(
+    scene_description: str,
+    *,
+    genre: str,
+    character_style_sheet: str,
+) -> str:
+    """Assemble the final text-to-image prompt for one story-matched 2D webcomic shot."""
+    cleaned = re.sub(r"\s+", " ", (scene_description or "").strip()).rstrip(".")
+    # Strip instructions that accidentally ask the image model to render text
+    char_clause = (
+        f" Recurring characters (keep exact outfits, hair/headwear & colors): {character_style_sheet}."
+        if character_style_sheet
+        else ""
+    )
+    return (
+        f"{cleaned}.{char_clause} "
+        f"Story mood: {genre}. "
+        f"Art direction: {DIRECTOR_2D_STYLE_GUIDE}."
+    )
 
 
 def _guess_hair_style(name: str, desc: str, idx: int) -> DirectorHairStyle:
@@ -803,6 +888,29 @@ def _build_base_shots(
         other_emo: DirectorEmotion = "thinking" if sp_role == "lead" else emo
         lead_emo: DirectorEmotion = emo if sp_role != "other" else "neutral"
 
+        overlay_effect: DirectorOverlayEffect = "none"
+        stamp_text: str | None = None
+        stamp_tone: DirectorStampTone = "red"
+        if fx in {"impact_flash", "lightning"} or emo in {"angry", "shocked"} and idx > 0 and idx % 2 == 1:
+            overlay_effect = "stamp_slam"
+            stamp_text = "DON'T MISS IT!" if emo == "shocked" else "BIG MISTAKE!"
+            stamp_tone = "red"
+        elif act == "run_across":
+            overlay_effect = "dust_puff"
+        elif emo == "happy" or act == "celebrate" or idx == len(buckets) - 1:
+            overlay_effect = "sparkles"
+            stamp_tone = "green"
+        elif emo in {"worried", "thinking"}:
+            overlay_effect = "dizzy" if emo == "worried" else "none"
+
+        raw_visual = (
+            f"{cam.replace('_', ' ').title()} illustration: "
+            f"{speaker if sp_role != 'narrator' else cast[0]['name']} {act.replace('_', ' ')} "
+            f"with a {emo} expression"
+            + (f" holding a {prop.replace('_', ' ')}" if prop != "none" else "")
+            + (f". Story beat: {sc_ctx[:140]}" if sc_ctx else f". Moment: {dialogue[:120]}")
+        )
+
         shots.append(
             {
                 "shot_number": idx + 1,
@@ -815,11 +923,9 @@ def _build_base_shots(
                 "speaker_role": sp_role,
                 "dialogue": dialogue[:240],
                 "scene_context": sc_ctx[:280],
-                "visual_prompt": (
-                    f"{cam.replace('_', ' ').title()} in {env.replace('_', ' ')} ({tod.replace('_', ' ')}). "
-                    f"{speaker if sp_role != 'narrator' else cast[0]['name']} {act.replace('_', ' ')} with {emo} expression"
-                    + (f" holding {prop.replace('_', ' ')}." if prop != "none" else ".")
-                ),
+                "visual_prompt": raw_visual[:280],
+                "image_prompt": raw_visual[:400],
+                "image_url": None,
                 "environment": env,
                 "time_of_day": tod,
                 "camera_shot": cam,
@@ -834,9 +940,14 @@ def _build_base_shots(
                 "lead_prop": prop if sp_role != "other" else "none",
                 "other_prop": prop if sp_role == "other" else "none",
                 "accent_fx": fx,
+                "overlay_effect": overlay_effect,
+                "stamp_text": stamp_text,
+                "stamp_tone": stamp_tone,
+                "speech_bubble": None,
+                "metric_text": None,
                 "transition_in": transition,
                 "sfx_cue": sfx,
-                "banner_text": None,
+                "banner_text": story.title.upper()[:46] if idx == 0 else None,
             }
         )
 
@@ -866,37 +977,63 @@ async def plan_director_2d_reel(
     )
 
     used_llm = False
+    style_sheet = build_director_character_style_sheet(cast)
     if llm is not None and settings.ai_model.strip() and shots:
         listing = "\n".join(
             f"Shot {s['shot_number']} ({s['duration_sec']:.1f}s, scene={s['scene_number']}, "
             f"speaker={s['speaker']} [{s['speaker_role']}]): "
-            f"CONTEXT=\"{s.get('scene_context', '')[:160]}\" | LINE=\"{s['dialogue'][:180]}\""
+            f"CONTEXT=\"{s.get('scene_context', '')[:180]}\" | LINE=\"{s['dialogue'][:200]}\""
             for s in shots
         )
-        cast_desc = "; ".join(f"{c['role']}={c['name']} ({c['hair_style']}, {c['outfit_color']})" for c in cast[:2])
+        cast_desc = "; ".join(f"{c['role']}={c['name']} ({c['hair_style']}, outfit {c['outfit_color']})" for c in cast[:3])
         messages = [
             LLMMessage(
                 role="system",
                 content=(
-                    "You are a 2D anime/film director staging EVERY shot individually for a procedural 2D Canvas "
-                    "animation engine. Make every shot visually distinct, emotionally expressive, and true to the story "
-                    "setting — NEVER repeat the same camera framing back-to-back!\n"
-                    f"Allowed environments: {list(ENVIRONMENTS)}\n"
-                    "Match `environment` strictly to the scene CONTEXT/slugline (only use `cafe_shop` if the scene is actually a shop/cafe!).\n"
-                    "Vary `camera_shot` ('wide_establishing', 'medium_two_shot', 'close_up_lead', 'close_up_other', 'over_shoulder_lead', 'dramatic_low_angle', 'dolly_push_in').\n"
-                    "Vary `camera_motion` ('push_in', 'pull_out', 'pan_left', 'pan_right', 'handheld', 'none').\n"
-                    "Write a vivid, concrete `visual_prompt` (1 sentence) describing lighting, pose, camera angle, and emotion.\n"
-                    "Pick fitting `lead_emotion`/`other_emotion`, `lead_action`/`other_action`, `lead_prop`/`other_prop`, `atmosphere`, `accent_fx`, `transition_in`, and `sfx_cue`.\n"
-                    "Leave `banner_text` null on normal dialogue shots — only use a short 2-5 word banner on opening hook or climax."
+                    "You are an acclaimed 2D minimalist webcomic film director crafting EVERY shot specifically "
+                    "for the story — in the crisp, charming editorial comic-explainer aesthetic (clean warm-white "
+                    "paper background, round pale-cream-head characters with thin black ink limbs, bold charcoal "
+                    "outlines, soft muted pastel props, generous negative space, and clever visual metaphors).\n\n"
+                    "CRITICAL STORY-ACCURACY RULES:\n"
+                    "1. Depict what the dialogue and scene CONTEXT literally mean — NEVER fall back to generic "
+                    "talking heads in a plain room! Use concrete, clever visual storytelling & metaphors:\n"
+                    "   - Ideas/realizations -> cutaway side-profile head showing a glowing brain or lightbulb.\n"
+                    "   - Waiting/time passing -> big desk calendar flipping pages, clock/stopwatch with loop arrow.\n"
+                    "   - Money/stakes/loss -> open wooden chest or stack of bills with coins floating in/out.\n"
+                    "   - Conflict/mistake -> dramatic panicked pose, tilted object, dust clouds, flying prop.\n"
+                    "   - Farewells/arrivals -> expressive doorway silhouette, waving hand, long warm shadow.\n"
+                    "   - Mystery/danger/sci-fi/fantasy -> illustrate the ACTUAL objects from the line (lantern, "
+                    "star map, dragon shadow, glowing portal, spaceship console, rainy alley, letter, key).\n"
+                    "2. Write `image_prompt` as a vivid, literal 1–2 sentence visual scene description for an "
+                    "image generator. Describe exact character pose, facial expression, clothing, props, framing, "
+                    "and pastel background elements. NEVER put text, letters, numbers, labels, speech bubbles, "
+                    "or stamps inside `image_prompt` (we draw all crisp text overlays cleanly on Canvas!).\n"
+                    "3. Lock `character_style_sheet` in 1 line so every recurring character keeps the exact same "
+                    "outfit color, hair/headwear, glasses, and silhouette across all shots.\n"
+                    "4. Use comic-layer overlays intentionally (sparingly so frames stay clean & cinematic):\n"
+                    "   - `banner_text`: short 3–7 word uppercase scroll headline ONLY on Shot 1 (hook) and/or "
+                    "the climax/payoff shot (same language as the story). Leave null on normal dialogue shots.\n"
+                    "   - `stamp_text`: short 2–4 word rubber-stamp ONLY on mistake/warning/twist/win beats "
+                    "(e.g. 'BIG MISTAKE!', 'DON'T STOP!', 'GAME OVER', 'GENIUS MOVE!'), with `stamp_tone` "
+                    "('red' for mistakes/warnings, 'green' for wins/approvals, 'gold' for twists/payoffs).\n"
+                    "   - `speech_bubble`: optional punchy 2–6 word reaction bubble (<=42 chars), else null.\n"
+                    "   - `metric_text`: optional crisp callout badge (e.g. '5 MIN', '30 DAYS', '?'), else null.\n"
+                    "   - `overlay_effect`: 'none', 'stamp_slam', 'dust_puff', 'sparkles', 'shake', or 'dizzy'.\n"
+                    "5. Vary `camera_shot` ('wide_establishing', 'medium_two_shot', 'close_up_lead', 'close_up_other', "
+                    "'over_shoulder_lead', 'dramatic_low_angle', 'dolly_push_in') and `camera_motion` ('push_in', "
+                    "'pull_out', 'pan_left', 'pan_right', 'handheld', 'none') so no two consecutive shots repeat!\n"
+                    f"6. Also pick closest procedural fallback `environment` from {list(ENVIRONMENTS)}."
                 ),
             ),
             LLMMessage(
                 role="user",
                 content=(
-                    f"Story: {story.title} ({story.genre.value}, {story.language})\n"
+                    f"Story Title: {story.title}\n"
+                    f"Genre: {story.genre.value} | Language: {story.language}\n"
+                    f"Synopsis: {(story.synopsis or story.user_prompt or '')[:600]}\n"
                     f"Aspect ratio: {aspect_ratio}\n"
                     f"Locked Cast: {cast_desc}\n\n"
-                    f"Shots to direct:\n{listing}"
+                    f"Shots to direct (make EVERY shot unmistakably specific to its LINE & CONTEXT):\n{listing}"
                 ),
             ),
         ]
@@ -904,16 +1041,20 @@ async def plan_director_2d_reel(
             llm_plan = await llm.generate_structured(
                 messages,
                 response_model=_LLMDirectorPlan,
-                temperature=0.5,
+                temperature=0.55,
             )
+            if llm_plan.character_style_sheet.strip():
+                style_sheet = llm_plan.character_style_sheet.strip()
             by_num = {item.shot_number: item for item in llm_plan.shots}
             for s in shots:
                 d = by_num.get(int(s["shot_number"]))
                 if d is None:
                     continue
+                raw_img = (d.image_prompt or d.visual_prompt).strip()
                 s.update(
                     {
                         "visual_prompt": d.visual_prompt.strip()[:280],
+                        "image_prompt": raw_img[:420],
                         "environment": d.environment,
                         "time_of_day": d.time_of_day,
                         "camera_shot": d.camera_shot,
@@ -928,6 +1069,11 @@ async def plan_director_2d_reel(
                         "lead_prop": d.lead_prop,
                         "other_prop": d.other_prop,
                         "accent_fx": d.accent_fx,
+                        "overlay_effect": d.overlay_effect,
+                        "stamp_text": d.stamp_text.strip() if d.stamp_text else None,
+                        "stamp_tone": d.stamp_tone,
+                        "speech_bubble": d.speech_bubble.strip() if d.speech_bubble else None,
+                        "metric_text": d.metric_text.strip() if d.metric_text else None,
                         "transition_in": d.transition_in,
                         "sfx_cue": d.sfx_cue,
                         "banner_text": d.banner_text.strip() if d.banner_text else None,
@@ -935,7 +1081,16 @@ async def plan_director_2d_reel(
                 )
             used_llm = True
         except Exception as exc:
-            logger.warning("LLM 2D director planning failed (%s); using rich heuristic staging.", exc)
+            logger.warning("LLM 2D director planning failed (%s); using heuristic staging.", exc)
+
+    # Expand every shot's image_prompt with the locked character style sheet + crisp 2D webcomic guide
+    for s in shots:
+        base_desc = str(s.get("image_prompt") or s.get("visual_prompt") or s.get("dialogue") or "")
+        s["image_prompt"] = format_director_shot_image_prompt(
+            base_desc,
+            genre=story.genre.value,
+            character_style_sheet=style_sheet,
+        )
 
     total_dur = round(shots[-1]["end_sec"] if shots else 0.0, 2)
     return {
@@ -946,6 +1101,7 @@ async def plan_director_2d_reel(
         "exact_sync": exact_sync,
         "directed_by_llm": used_llm,
         "total_duration_seconds": total_dur,
+        "character_style_sheet": style_sheet,
         "cast": cast,
         "shots": shots,
     }
@@ -961,18 +1117,27 @@ async def redirect_single_shot_from_prompt(
 ) -> dict[str, Any]:
     """Re-stage ONE shot from a user-edited prompt (LLM first, deterministic fallback)."""
     updated = parse_prompt_to_shot_spec(prompt, current_shot=shot, genre=story_genre)
+    style_sheet = build_director_character_style_sheet(cast)
+    updated["image_prompt"] = format_director_shot_image_prompt(
+        prompt.strip(),
+        genre=story_genre,
+        character_style_sheet=style_sheet,
+    )
     if llm is None or not settings.ai_model.strip():
         return updated
 
-    cast_desc = "; ".join(f"{c.get('role')}={c.get('name')}" for c in cast[:2])
+    cast_desc = "; ".join(f"{c.get('role')}={c.get('name')} ({c.get('outfit_color', '')})" for c in cast[:3])
     messages = [
         LLMMessage(
             role="system",
             content=(
-                "You are a 2D animation film director. Translate the user's edited shot prompt into exact "
-                "visual parameters for a procedural 2D Canvas engine. Preserve dialogue/timing; change "
-                "environment, time_of_day, camera_shot, camera_motion, atmosphere, actor emotions/actions/props, "
-                f"accent_fx, transition_in, and sfx_cue to faithfully match the prompt. Environments: {list(ENVIRONMENTS)}."
+                "You are a 2D minimalist webcomic film director. Translate the user's edited shot prompt into "
+                "a vivid, text-free `image_prompt` matching the clean warm-white cream paper webcomic style "
+                "(round pale-cream-head figures, thin black ink limbs, soft pastel props, generous negative space, "
+                "NO text/letters/numbers/speech bubbles/stamps in the image) plus matching Canvas overlay fields "
+                "(`overlay_effect`, optional short `stamp_text`, `stamp_tone`, `speech_bubble`, `metric_text`, "
+                "`banner_text`) and fallback procedural parameters. Preserve dialogue/timing. "
+                f"Environments: {list(ENVIRONMENTS)}."
             ),
         ),
         LLMMessage(
@@ -990,9 +1155,15 @@ async def redirect_single_shot_from_prompt(
             response_model=_LLMSingleShotSpec,
             temperature=0.35,
         )
+        raw_img = (d.image_prompt or d.visual_prompt).strip()
         updated.update(
             {
                 "visual_prompt": d.visual_prompt.strip()[:280],
+                "image_prompt": format_director_shot_image_prompt(
+                    raw_img,
+                    genre=story_genre,
+                    character_style_sheet=style_sheet,
+                ),
                 "environment": d.environment,
                 "time_of_day": d.time_of_day,
                 "camera_shot": d.camera_shot,
@@ -1007,6 +1178,11 @@ async def redirect_single_shot_from_prompt(
                 "lead_prop": d.lead_prop,
                 "other_prop": d.other_prop,
                 "accent_fx": d.accent_fx,
+                "overlay_effect": d.overlay_effect,
+                "stamp_text": d.stamp_text.strip() if d.stamp_text else None,
+                "stamp_tone": d.stamp_tone,
+                "speech_bubble": d.speech_bubble.strip() if d.speech_bubble else None,
+                "metric_text": d.metric_text.strip() if d.metric_text else None,
                 "transition_in": d.transition_in,
                 "sfx_cue": d.sfx_cue,
                 "banner_text": d.banner_text.strip() if d.banner_text else None,
