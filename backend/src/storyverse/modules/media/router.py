@@ -625,9 +625,14 @@ async def worker_claim_job_endpoint(
     db: Annotated[AsyncSession, Depends(get_db)],
     storage: Annotated[MediaStorage, Depends(get_media_storage)],
     _: Annotated[None, Depends(_verify_worker_secret)],
+    style_bucket: str = "all",
 ) -> WorkerClaimResponse:
-    """Atomically claim the next pending headless-Kaggle shot across all stories."""
-    return await service.claim_next_worker_shot(db, storage=storage)
+    """Atomically claim the next pending headless GPU shot (`style_bucket`: all|2d|3d)."""
+    return await service.claim_next_worker_shot(
+        db,
+        storage=storage,
+        style_bucket=style_bucket,
+    )
 
 
 @router.post("/media/worker/stitch/claim", response_model=WorkerClaimResponse)

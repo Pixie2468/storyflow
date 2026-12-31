@@ -3878,6 +3878,7 @@ async def claim_next_worker_shot(
     storage: MediaStorage | None = None,
     stitch_only: bool = False,
     target_story_id: uuid.UUID | None = None,
+    style_bucket: str = "all",
 ) -> WorkerClaimResponse:
     """Claim the next pending work item strictly honoring newest explicit submission priority."""
     stmt = select(Story).where(Story.video_reel_plan.isnot(None)).order_by(Story.updated_at.desc())
@@ -3969,6 +3970,8 @@ async def claim_next_worker_shot(
         return WorkerClaimResponse(stitch_job=None, pending_count=0)
 
     # 2. Otherwise claim the next pending Kaggle/Colab (`selfhost_gpu` — ONE shared pool) clip shot.
+    normalized_bucket = (style_bucket or "all").strip().lower()
+    _styles_2d = {"comic_explainer", "2d_cartoon", "2d_anime", "storybook_2d"}
     claimed_job: WorkerClaimedJob | None = None
     for story in stories:
         plan = dict(story.video_reel_plan or {})
@@ -3976,6 +3979,11 @@ async def claim_next_worker_shot(
         is_race_with_gpu = bool(plan.get("race_mode")) and "selfhost_gpu" in (plan.get("racers") or [])
         is_locked_gpu = locked == "selfhost_gpu" and bool(plan.get("headless_kaggle"))
         if not (is_race_with_gpu or is_locked_gpu):
+            continue
+        plan_style = str(plan.get("visual_style") or "comic_explainer").strip().lower()
+        if normalized_bucket == "2d" and plan_style not in _styles_2d:
+            continue
+        if normalized_bucket == "3d" and plan_style in _styles_2d:
             continue
         shots = [dict(s) for s in (plan.get("shots") or [])]
         for shot in shots:

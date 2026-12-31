@@ -192,8 +192,8 @@ function ProductionStudioInner({
   const [scriptScope, setScriptScope] = useState<"all" | number>("all");
   const [showScriptInVideo, setShowScriptInVideo] = useState(false);
   const [brokenImgIds, setBrokenImgIds] = useState<Record<string, boolean>>({});
-  // Dedicated Pipeline Split: 2D Video (Canvas · $0) vs 3D Video (Agnes / Kaggle GPU) vs Static Comic Strip
-  const [freeFormat, setFreeFormat] = useState<"vector_2d" | "comic_strip" | "gif_video">("vector_2d");
+  // Default to the real AI Video + Lip-Sync pipeline for BOTH 2D & 3D animated stories!
+  const [freeFormat, setFreeFormat] = useState<"vector_2d" | "comic_strip" | "gif_video">("gif_video");
   const [videoReelPlan, setVideoReelPlan] = useState<VideoReelPlan | null>(
     activeProject.videoReelPlan ?? null,
   );
@@ -1669,7 +1669,11 @@ function ProductionStudioInner({
             </p>
             <h2 className="font-editorial text-[1.6rem] leading-tight text-sv-text mt-0.5">
               {videoPlanTier === "free"
-                ? "Free Comic Reel Studio ($0 / video)"
+                ? freeFormat === "gif_video"
+                  ? "Animated Video Studio (2D / 3D · Real Lip-Sync)"
+                  : freeFormat === "vector_2d"
+                    ? "2D Comic Slideshow (Instant · $0)"
+                    : "Comic Strip Studio (FLUX · $0)"
                 : "Creator Studio (Paid API Keys · Coming Soon)"}
             </h2>
           </div>
@@ -1707,17 +1711,6 @@ function ProductionStudioInner({
               <div className="inline-flex flex-wrap items-center p-1 rounded-full bg-sv-surface-subtle border border-sv-border">
                 <button
                   type="button"
-                  onClick={() => setFreeFormat("vector_2d")}
-                  className={`px-3.5 py-1.5 rounded-full text-xs font-medium transition-colors cursor-pointer ${
-                    freeFormat === "vector_2d"
-                      ? "bg-sv-surface text-sv-text shadow-xs"
-                      : "text-sv-text-secondary hover:text-sv-text"
-                  }`}
-                >
-                  2D Video (Canvas · $0)
-                </button>
-                <button
-                  type="button"
                   onClick={() => setFreeFormat("gif_video")}
                   className={`px-3.5 py-1.5 rounded-full text-xs font-medium transition-colors cursor-pointer ${
                     freeFormat === "gif_video"
@@ -1725,7 +1718,18 @@ function ProductionStudioInner({
                       : "text-sv-text-secondary hover:text-sv-text"
                   }`}
                 >
-                  3D Video (Agnes / Kaggle)
+                  Animated Video (2D / 3D · Lip-Sync)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setFreeFormat("vector_2d")}
+                  className={`px-3.5 py-1.5 rounded-full text-xs font-medium transition-colors cursor-pointer ${
+                    freeFormat === "vector_2d"
+                      ? "bg-sv-surface text-sv-text shadow-xs"
+                      : "text-sv-text-secondary hover:text-sv-text"
+                  }`}
+                >
+                  2D Comic Slideshow (Instant · $0)
                 </button>
                 <button
                   type="button"
@@ -1817,11 +1821,11 @@ function ProductionStudioInner({
                       }
                       className="sv-input px-3 py-2 text-xs"
                     >
-                      <option value="3d_animation">3D Animated Film (Recommended · Agnes / Kaggle)</option>
+                      <option value="3d_animation">3D Animated Film (Real Lip-Sync)</option>
+                      <option value="2d_cartoon">2D Cartoon Series (Real Lip-Sync)</option>
+                      <option value="comic_explainer">2D Flat Illustrated Short (Real Lip-Sync)</option>
+                      <option value="2d_anime">2D Anime Film (Real Lip-Sync)</option>
                       <option value="real_person">Live-Action Movie</option>
-                      <option value="2d_anime">2D Anime Film (Legacy)</option>
-                      <option value="2d_cartoon">2D Cartoon Series (Use Canvas 2D tab instead)</option>
-                      <option value="comic_explainer">2D Indian Cartoon (Legacy)</option>
                     </select>
                   </div>
                   <div>
