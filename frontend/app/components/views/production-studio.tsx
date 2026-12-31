@@ -317,7 +317,21 @@ function ProductionStudioInner({
     const id = window.setInterval(async () => {
       try {
         const updated = await pollAiVideoShotsApi(activeProject.backendId!);
-        setVideoReelPlan(updated);
+        setVideoReelPlan((prev) => {
+          const is2dStyle = (p?: VideoReelPlan | null) =>
+            Boolean(
+              p &&
+                ["comic_explainer", "2d_cartoon", "2d_anime", "storybook_2d"].includes(
+                  (p.visual_style || "").toLowerCase(),
+                ),
+            );
+          const mergedVariants = {
+            ...(prev?.variants || {}),
+            ...(updated.variants || {}),
+            [is2dStyle(updated) ? "2d" : "3d"]: { ...updated, variants: undefined },
+          };
+          return { ...updated, variants: mergedVariants };
+        });
         if (updated.video_url) setRenderedVideoUrl(updated.video_url);
         const stillPending =
           updated.pipeline_status === "stitching" ||
@@ -362,7 +376,23 @@ function ProductionStudioInner({
         use_keyframe_i2v: useKeyframeI2V,
         preferred_provider: preferredProvider,
       });
-      setVideoReelPlan(res);
+      setVideoReelPlan((prev) => {
+        const mergedVariants = {
+          ...(prev?.variants || {}),
+          ...(res.variants || {}),
+          "3d": { ...res, variants: undefined },
+        };
+        if (
+          prev &&
+          !mergedVariants["2d"] &&
+          ["comic_explainer", "2d_cartoon", "2d_anime", "storybook_2d"].includes(
+            (prev.visual_style || "").toLowerCase(),
+          )
+        ) {
+          mergedVariants["2d"] = { ...prev, variants: undefined };
+        }
+        return { ...res, variants: mergedVariants };
+      });
       if (res.video_url) setRenderedVideoUrl(res.video_url);
       await refreshBackendProject(activeProject.backendId);
       notify(
@@ -477,7 +507,23 @@ function ProductionStudioInner({
         poses_per_shot: vidPosesPerShot,
         episode_number: vidEpisodeNum,
       });
-      setVideoReelPlan(res);
+      setVideoReelPlan((prev) => {
+        const mergedVariants = {
+          ...(prev?.variants || {}),
+          ...(res.variants || {}),
+          "3d": { ...res, variants: undefined },
+        };
+        if (
+          prev &&
+          !mergedVariants["2d"] &&
+          ["comic_explainer", "2d_cartoon", "2d_anime", "storybook_2d"].includes(
+            (prev.visual_style || "").toLowerCase(),
+          )
+        ) {
+          mergedVariants["2d"] = { ...prev, variants: undefined };
+        }
+        return { ...res, variants: mergedVariants };
+      });
       if (res.video_url) setRenderedVideoUrl(res.video_url);
       await refreshBackendProject(activeProject.backendId);
       notify(
