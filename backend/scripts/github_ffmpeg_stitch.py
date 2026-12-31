@@ -200,7 +200,9 @@ def _stitch_job_to_mp4(job: dict[str, Any], workdir: Path) -> Path:
         actual_dur = _probe_duration(src) or target_dur
         downloaded.append((clip, src, ext, has_aud, actual_dur if has_aud else target_dur))
 
-    # Keep full natural duration for native lip-sync clips so speech is never cut mid-sentence.
+    # Keep full natural duration for native lip-sync clips (English/Hindi) so speech is never cut.
+    # For Gujarati (`force_external_audio=True`), H3 outputs music-only so we MUST overlay edge-tts!
+    use_native_audio = all_have_native_audio and not bool(job.get("force_external_audio"))
     vf_norm = (
         f"scale={width}:{height}:force_original_aspect_ratio=increase,"
         f"crop={width}:{height},fps=24,format=yuv420p,setsar=1,setpts=PTS-STARTPTS"
@@ -212,7 +214,7 @@ def _stitch_job_to_mp4(job: dict[str, Any], workdir: Path) -> Path:
     cursor = 0.0
     for idx, (clip, src, ext, has_aud, actual_dur) in enumerate(downloaded):
         target_dur = max(0.5, float(clip.get("duration_sec") or 4.5))
-        use_dur = actual_dur if all_have_native_audio else target_dur
+        use_dur = actual_dur if use_native_audio else target_dur
         out = workdir / f"norm_{idx:03d}.mp4"
 
         if ext == "gif":
@@ -297,7 +299,7 @@ def _stitch_job_to_mp4(job: dict[str, Any], workdir: Path) -> Path:
     ass_text: str | None = None
     if job.get("include_subtitles"):
         has_clip_captions = any(sp["caption"].strip() for sp in spans)
-        if all_have_native_audio and has_clip_captions:
+        if use_native_audio and has_clip_captions:
             ass_text = _build_ass_from_clip_spans(spans, width=width, height=height)
         elif isinstance(job.get("ass_subtitles"), str) and job["ass_subtitles"].strip():
             ass_text = str(job["ass_subtitles"])
@@ -319,7 +321,7 @@ def _stitch_job_to_mp4(job: dict[str, Any], workdir: Path) -> Path:
 
     final_mp4 = workdir / "final.mp4"
     audio_url = job.get("audio_url")
-    if all_have_native_audio:
+    if use_native_audio:
         # Keep the perfectly lip-synced native MiniMax H3 / ZSky stereo audio!
         print(f"Preserving native lip-synced audio across {len(norm_files)} clips ({total_dur:.2f}s).")
         _run_ffmpeg([
@@ -329,6 +331,7 @@ def _stitch_job_to_mp4(job: dict[str, Any], workdir: Path) -> Path:
             str(final_mp4),
         ])
     elif isinstance(audio_url, str) and audio_url.strip():
+        print(f"Overlaying external voiceover MP3 across {len(norm_files)} clips ({total_dur:.2f}s, force_external_audio={bool(job.get('force_external_audio'))}).")
         audio_path = workdir / "voiceover.mp3"
         _download_bytes(audio_url, audio_path)
         audio_start = max(0.0, float(job.get("audio_start_sec") or 0.0))

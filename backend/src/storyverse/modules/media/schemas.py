@@ -449,6 +449,7 @@ class WorkerClaimedJob(BaseModel):
     voice_sample_url: str | None = None
     voice_start_sec: float = 0.0
     voice_duration_sec: float = 0.0
+    story_title: str = ""
 
 
 class WorkerStitchClip(BaseModel):
@@ -471,6 +472,7 @@ class WorkerStitchJob(BaseModel):
     ass_subtitles: str | None = None
     upload_url: str | None = None
     public_url: str | None = None
+    force_external_audio: bool = False
 
 
 class WorkerStitchCompleteUrlRequest(BaseModel):

@@ -4000,7 +4000,8 @@ async def _supersede_other_gpu_queues(
                         s["attempts"] = attempts
                         dirty = True
                 if (s.get("status") or "pending") in {"pending", "queued", "running"}:
-                    s["status"] = "failed"
+                    s["status"] = "cancelled"
+                    s["claimed_at"] = None
                     s["error"] = reason
                     dirty = True
             if dirty:
@@ -4158,6 +4159,7 @@ async def claim_next_worker_shot(
             ass_subtitles=ass_text,
             upload_url=signed_upload_url,
             public_url=public_upload_url,
+            force_external_audio=str(story.language or "").strip().lower().startswith("gu"),
         )
         return WorkerClaimResponse(stitch_job=stitch_job, pending_count=0)
 
@@ -4170,6 +4172,8 @@ async def claim_next_worker_shot(
     claimed_job: WorkerClaimedJob | None = None
     for _prio, story, bkt, plan in candidates:
         if True:
+            if str(plan.get("pipeline_status") or "").lower() in {"paused", "cancelled"}:
+                continue
             top_plan = dict(story.video_reel_plan or {})
             locked = str(plan.get("locked_provider") or plan.get("provider") or "")
             is_race_with_gpu = bool(plan.get("race_mode")) and "selfhost_gpu" in (plan.get("racers") or [])
@@ -4381,6 +4385,7 @@ async def claim_next_worker_shot(
                         voice_sample_url=voice_sample_url,
                         voice_start_sec=round(voice_start, 3),
                         voice_duration_sec=round(voice_dur, 3),
+                        story_title=str(story.title or ""),
                     )
     return WorkerClaimResponse(job=claimed_job, pending_count=max(0, pending_total - (1 if claimed_job else 0)))
 
@@ -4581,6 +4586,14 @@ async def complete_worker_shot(
     target = next((s for s in shots if int(s.get("shot_number") or 0) == shot_number), None)
     if target is None:
         raise DomainValidationError(f"Shot {shot_number} not found in {target_bucket} lane.")
+
+    if str(plan.get("pipeline_status") or "").lower() in {"paused", "cancelled"} or target.get("status") == "cancelled":
+        return {
+            "status": "cancelled_superseded",
+            "story_id": str(story.id),
+            "style_bucket": target_bucket,
+            "shot_number": shot_number,
+        }
 
     # Race-safe guard: if Agnes or ZSky already WON this shot while Kaggle/Colab rendered, discard cleanly!
     if target.get("clip_url") and (plan.get("race_mode") or target.get("winner_provider")):
