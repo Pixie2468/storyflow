@@ -4192,12 +4192,15 @@ async def claim_next_worker_shot(
 
     def _has_unfinished_gpu_shot(p: dict[str, Any]) -> bool:
         for sh in (p.get("shots") or []):
+            if not isinstance(sh, dict):
+                continue
             if sh.get("clip_url") or sh.get("gif_url"):
                 continue
             if (sh.get("status") or "pending") in {"pending", "queued", "running"}:
                 return True
-            gpu_att = (sh.get("attempts") or {}).get("selfhost_gpu") or {}
-            if gpu_att.get("status") in {"pending", "queued", "running"}:
+            atts = sh.get("attempts")
+            gpu_att = atts.get("selfhost_gpu") if isinstance(atts, dict) else None
+            if isinstance(gpu_att, dict) and gpu_att.get("status") in {"pending", "queued", "running"}:
                 return True
         return False
 
@@ -4252,7 +4255,13 @@ async def claim_next_worker_shot(
             pruned_any = True
     if pruned_any:
         await db.flush()
-        candidates = _lane_candidates()
+        # Do NOT call `_lane_candidates()` after `db.flush()` because SQLAlchemy expires
+        # `onupdate=func.now()` (`updated_at`), which raises MissingGreenlet in async sessions!
+        candidates = [
+            (prio, st, bkt, pl)
+            for prio, st, bkt, pl in candidates
+            if str(pl.get("pipeline_status") or "").lower() not in {"paused", "cancelled"}
+        ]
 
     # 3. Claim the next pending shot strictly from the winning active story for each lane!
     claimed_job: WorkerClaimedJob | None = None
