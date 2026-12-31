@@ -324,23 +324,7 @@ function ProductionStudioInner({
     const id = window.setInterval(async () => {
       try {
         const updated = await pollAiVideoShotsApi(activeProject.backendId!);
-        setVideoReelPlan((prev) => {
-          const is2dStyle = (p?: VideoReelPlan | null) =>
-            Boolean(
-              p &&
-                ["comic_explainer", "2d_cartoon", "2d_anime", "storybook_2d"].includes(
-                  (p.visual_style || "").toLowerCase(),
-                ),
-            );
-          const mergedVariants = {
-            ...(prev?.variants || {}),
-            ...(updated.variants || {}),
-          };
-          const updatedBucket = is2dStyle(updated) ? "2d" : "3d";
-          mergedVariants[updatedBucket] =
-            updated.variants?.[updatedBucket] || { ...updated, variants: undefined };
-          return { ...updated, variants: mergedVariants };
-        });
+        setVideoReelPlan((prev) => mergeReelWithVariants(prev, updated));
         if (updated.video_url) setRenderedVideoUrl(updated.video_url);
         const stillPending = [
           updated,
@@ -487,18 +471,34 @@ function ProductionStudioInner({
             (p.visual_style || "").toLowerCase(),
           ),
       );
-    const mergedVariants = {
-      ...(prev?.variants || {}),
-      ...(next.variants || {}),
+    const countDone = (p?: VideoReelPlan | null) =>
+      (p?.shots || []).filter((s) => Boolean(s.clip_url || s.gif_url)).length;
+    const pickBest = (
+      existing?: VideoReelPlan | null,
+      incoming?: VideoReelPlan | null,
+    ): VideoReelPlan | undefined => {
+      if (!existing) return incoming || undefined;
+      if (!incoming) return existing;
+      if (countDone(existing) > countDone(incoming)) return existing;
+      if (existing.video_url && !incoming.video_url) return existing;
+      return incoming;
+    };
+    const mergedVariants: { "2d"?: VideoReelPlan; "3d"?: VideoReelPlan } = {
+      "2d": pickBest(prev?.variants?.["2d"], next.variants?.["2d"]),
+      "3d": pickBest(prev?.variants?.["3d"], next.variants?.["3d"]),
     };
     const nextBucket = is2dStyle(next) ? "2d" : "3d";
-    if (!mergedVariants[nextBucket]) {
-      mergedVariants[nextBucket] = { ...next, variants: undefined };
-    }
+    mergedVariants[nextBucket] = pickBest(
+      mergedVariants[nextBucket],
+      { ...next, variants: undefined },
+    );
     if (prev) {
       const prevBucket = is2dStyle(prev) ? "2d" : "3d";
-      if (!mergedVariants[prevBucket] && prev.shots?.length) {
-        mergedVariants[prevBucket] = { ...prev, variants: undefined };
+      if (prev.shots?.length) {
+        mergedVariants[prevBucket] = pickBest(
+          mergedVariants[prevBucket],
+          { ...prev, variants: undefined },
+        );
       }
     }
     return { ...next, variants: mergedVariants };

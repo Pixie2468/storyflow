@@ -3319,6 +3319,20 @@ async def submit_ai_video_shots(
         style_bucket=_reel_bucket(payload.visual_style),
         reason=f"Paused — {_reel_bucket(payload.visual_style).upper()} worker switched to newer story '{story.title}'.",
     )
+    # Re-read the freshest JSONB snapshot (with row lock) right before saving so clips
+    # completed by Kaggle/Colab while `submit_ai_video_shots` ran are NEVER overwritten!
+    try:
+        fresh_stmt = (
+            select(Story)
+            .where(Story.id == story.id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        fresh_story = (await db.execute(fresh_stmt)).scalar_one_or_none()
+        if fresh_story is not None:
+            story = fresh_story
+    except Exception:
+        pass
     existing_plan = dict(story.video_reel_plan or {})
     existing_video_url = story.video_url
     prev_top_bucket = _reel_bucket(existing_plan) if existing_plan.get("shots") else None
@@ -4437,7 +4451,7 @@ async def complete_worker_stitch(
     """Save the remotely stitched final/partial H.264/AAC MP4 uploaded by Kaggle."""
     if not mp4_bytes:
         raise DomainValidationError("Uploaded stitched MP4 file is empty.")
-    stmt = select(Story).where(Story.id == story_id)
+    stmt = select(Story).where(Story.id == story_id).with_for_update()
     story = (await db.execute(stmt)).scalar_one_or_none()
     if story is None:
         raise DomainValidationError(f"Story '{story_id}' not found.")
@@ -4491,7 +4505,7 @@ async def complete_worker_stitch_from_url(
     cleaned_url = video_url.strip()
     if not cleaned_url.startswith(("http://", "https://")):
         raise DomainValidationError("video_url must be an absolute HTTP(S) URL.")
-    stmt = select(Story).where(Story.id == story_id)
+    stmt = select(Story).where(Story.id == story_id).with_for_update()
     story = (await db.execute(stmt)).scalar_one_or_none()
     if story is None:
         raise DomainValidationError(f"Story '{story_id}' not found.")
@@ -4574,14 +4588,30 @@ async def complete_worker_shot(
     """Accept an uploaded MP4 clip into the worker's OWN lane (`2d` or `3d`) and auto-stitch when complete."""
     if not mp4_bytes:
         raise DomainValidationError("Uploaded MP4 file is empty.")
-    stmt = select(Story).where(Story.id == story_id)
+    stmt = select(Story).where(Story.id == story_id).with_for_update()
     story = (await db.execute(stmt)).scalar_one_or_none()
     if story is None:
         raise DomainValidationError(f"Story '{story_id}' not found.")
 
     top_plan = dict(story.video_reel_plan or {})
     normalized_bucket = (style_bucket or "all").strip().lower()
-    target_bucket = normalized_bucket if normalized_bucket in {"2d", "3d"} else _reel_bucket(top_plan)
+    if normalized_bucket in {"2d", "3d"}:
+        target_bucket = normalized_bucket
+    else:
+        # Back-compat guard for older notebooks without `?style_bucket=`:
+        # pick the lane where this exact shot is currently running.
+        target_bucket = _reel_bucket(top_plan)
+        for cand_bkt in ("3d", "2d"):
+            cand_plan = _get_bucket_plan(top_plan, cand_bkt)
+            if not cand_plan:
+                continue
+            cand_shot = next(
+                (s for s in (cand_plan.get("shots") or []) if int(s.get("shot_number") or 0) == shot_number),
+                None,
+            )
+            if cand_shot and not cand_shot.get("clip_url") and cand_shot.get("status") == "running":
+                target_bucket = cand_bkt
+                break
     plan = _get_bucket_plan(top_plan, target_bucket) or dict(top_plan)
     shots = [dict(s) for s in (plan.get("shots") or [])]
     target = next((s for s in shots if int(s.get("shot_number") or 0) == shot_number), None)
@@ -4651,7 +4681,7 @@ async def fail_worker_shot(
     style_bucket: str = "all",
 ) -> dict[str, Any]:
     """Record a shot failure from headless Kaggle/Colab inside its OWN lane (`2d` or `3d`)."""
-    stmt = select(Story).where(Story.id == story_id)
+    stmt = select(Story).where(Story.id == story_id).with_for_update()
     story = (await db.execute(stmt)).scalar_one_or_none()
     if story is None:
         raise DomainValidationError(f"Story '{story_id}' not found.")
