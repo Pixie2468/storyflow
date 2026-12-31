@@ -15,6 +15,7 @@ from storyverse.integrations.sfx import (
     is_ffmpeg_available,
     mix_scene_timeline,
 )
+from storyverse.integrations.sfx.mixer import normalize_speech_rms, trim_silence
 from storyverse.modules.media.sound_design import plan_scene_sounds_heuristic
 
 
@@ -82,6 +83,20 @@ class TestSoundDesign(unittest.IsolatedAsyncioTestCase):
         self.assertGreater(len(mp3), 5000)
         decoded = await decode_audio_bytes_to_pcm(mp3)
         self.assertGreater(len(decoded), SAMPLE_RATE * 3)
+
+    def test_trim_silence_and_normalize_speech_rms(self) -> None:
+        lead = [0.0] * (SAMPLE_RATE // 4)
+        speech = [0.04 if i % 2 == 0 else -0.04 for i in range(SAMPLE_RATE // 5)]
+        tail = [0.0] * (SAMPLE_RATE // 4)
+        raw = lead + speech + tail
+
+        trimmed = trim_silence(raw, threshold=0.008, pad_ms=20)
+        pad_samples = int(0.02 * SAMPLE_RATE)
+        self.assertEqual(len(trimmed), len(speech) + 2 * pad_samples)
+
+        leveled = normalize_speech_rms(trimmed, target_rms=0.16, max_gain=3.0)
+        self.assertTrue(all(-0.98 <= s <= 0.98 for s in leveled))
+        self.assertGreater(max(abs(s) for s in leveled), max(abs(s) for s in trimmed))
 
 
 if __name__ == "__main__":

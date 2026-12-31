@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import re
 from abc import ABC, abstractmethod
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from typing import Any
 
 _SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?])\s+")
 
@@ -50,6 +51,7 @@ class AudioSynthesisResult:
     estimated_duration_seconds: float
     character_count: int
     chunk_count: int
+    word_timings: list[dict[str, Any]] = field(default_factory=list)
 
 
 def split_text_into_chunks(text: str, max_chars: int = 1800) -> list[str]:

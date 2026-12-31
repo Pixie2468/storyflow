@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import uuid
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
@@ -206,6 +206,80 @@ class ComicReelPanelRegenerateRequest(BaseModel):
     steps: int | None = Field(default=None, ge=1, le=8)
 
 
+class Director2DCastMember(BaseModel):
+    id: str
+    name: str
+    role: Literal["lead", "other"] = "lead"
+    skin_tone: str = "#e0ae88"
+    hair_style: str = "short_spiky"
+    hair_color: str = "#1f1b18"
+    eye_color: str = "#243038"
+    outfit_color: str = "#d95b38"
+    accent_color: str = "#f3c15b"
+    glasses: bool = False
+    mustache: bool = False
+    beard: bool = False
+    has_scarf: bool = False
+    height_scale: float = 1.0
+
+
+class Director2DShotResponse(BaseModel):
+    shot_number: int
+    episode_number: int = 1
+    scene_number: int = 1
+    start_sec: float = 0.0
+    end_sec: float = 4.5
+    duration_sec: float = 4.5
+    speaker: str = "NARRATOR"
+    speaker_role: Literal["lead", "other", "narrator"] = "narrator"
+    dialogue: str = ""
+    scene_context: str = ""
+    visual_prompt: str = ""
+    environment: str = "home_living"
+    time_of_day: str = "golden_hour"
+    camera_shot: str = "medium_two_shot"
+    camera_motion: str = "push_in"
+    atmosphere: str = "none"
+    lead_visible: bool = True
+    other_visible: bool = True
+    lead_emotion: str = "neutral"
+    other_emotion: str = "neutral"
+    lead_action: str = "idle_talk"
+    other_action: str = "idle_talk"
+    lead_prop: str = "none"
+    other_prop: str = "none"
+    accent_fx: str = "none"
+    transition_in: str = "fade"
+    sfx_cue: str = "none"
+    banner_text: str | None = None
+
+
+class Director2DReelPlanResponse(BaseModel):
+    story_id: uuid.UUID
+    title: str
+    genre: str
+    aspect_ratio: Literal["9:16", "16:9", "1:1"] = "9:16"
+    episode_number: int | None = None
+    exact_sync: bool = False
+    directed_by_llm: bool = False
+    total_duration_seconds: float = 0.0
+    cast: list[Director2DCastMember] = Field(default_factory=list)
+    shots: list[Director2DShotResponse] = Field(default_factory=list)
+
+
+class Director2DGenerateRequest(BaseModel):
+    aspect_ratio: Literal["9:16", "16:9", "1:1"] = "9:16"
+    episode_number: int | None = Field(default=None, ge=1)
+    target_shot_seconds: float = Field(default=4.5, ge=2.5, le=12.0)
+    max_shots: int = Field(default=36, ge=2, le=40)
+
+
+class Director2DShotDirectRequest(BaseModel):
+    prompt: str = Field(min_length=3, max_length=600)
+    dialogue: str | None = Field(default=None, max_length=300)
+    current_shot: dict[str, Any] | None = None
+
+
 class AudioTimelineBeatResponse(BaseModel):
     beat_index: int
     episode_number: int = 1
@@ -268,7 +342,7 @@ class VideoReelPlanResponse(BaseModel):
 
 class VideoReelGenerateRequest(BaseModel):
     aspect_ratio: Literal["9:16", "16:9", "1:1"] = "9:16"
-    visual_style: Literal["comic_explainer", "2d_anime", "2d_cartoon", "3d_animation", "real_person"] = "comic_explainer"
+    visual_style: Literal["comic_explainer", "2d_anime", "2d_cartoon", "3d_animation", "real_person"] = "3d_animation"
     target_shot_seconds: float = Field(default=4.5, ge=2.5, le=12.0)
     max_shots: int = Field(default=60, ge=2, le=60)
     poses_per_shot: int = Field(default=2, ge=2, le=3)
@@ -317,7 +391,7 @@ class GPUWorkerStatusResponse(BaseModel):
 
 class AIVideoSubmitRequest(BaseModel):
     aspect_ratio: Literal["9:16", "16:9", "1:1"] = "9:16"
-    visual_style: Literal["comic_explainer", "2d_anime", "2d_cartoon", "3d_animation", "real_person"] = "comic_explainer"
+    visual_style: Literal["comic_explainer", "2d_anime", "2d_cartoon", "3d_animation", "real_person"] = "3d_animation"
     target_shot_seconds: float = Field(default=4.0, ge=3.0, le=12.0)
     max_shots: int = Field(default=60, ge=1, le=60)
     episode_number: int | None = Field(default=None, ge=1)

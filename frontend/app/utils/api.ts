@@ -1340,6 +1340,54 @@ export async function convertWebmToMp4Api(webmBlob: Blob): Promise<Blob> {
 }
 
 // ---------------------------------------------------------------------------
+// LLM-Directed Cinematic 2D Canvas Film API
+// ---------------------------------------------------------------------------
+
+export function generateDirector2dReelApi(
+  storyId: string,
+  payload?: {
+    aspect_ratio?: AspectRatio;
+    episode_number?: number | null;
+    target_shot_seconds?: number;
+    max_shots?: number;
+  },
+) {
+  return apiFetch<{
+    story_id: string;
+    title: string;
+    genre: string;
+    aspect_ratio: AspectRatio;
+    episode_number?: number | null;
+    exact_sync: boolean;
+    directed_by_llm: boolean;
+    total_duration_seconds: number;
+    cast: Array<Record<string, unknown>>;
+    shots: Array<Record<string, unknown>>;
+  }>(`/stories/${encodeURIComponent(storyId)}/director-2d/generate`, {
+    method: "POST",
+    body: JSON.stringify(payload ?? {}),
+  });
+}
+
+export function redirectDirector2dShotApi(
+  storyId: string,
+  shotNumber: number,
+  payload: {
+    prompt: string;
+    dialogue?: string;
+    current_shot?: Record<string, unknown>;
+  },
+) {
+  return apiFetch<Record<string, unknown>>(
+    `/stories/${encodeURIComponent(storyId)}/director-2d/shots/${shotNumber}/direct`,
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+    },
+  );
+}
+
+// ---------------------------------------------------------------------------
 // Synced Animated GIF Video Reel + Server ffmpeg MP4 Render API
 // ---------------------------------------------------------------------------
 

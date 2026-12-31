@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   IconArrowUpRight,
   IconPlus,
@@ -16,6 +16,14 @@ import type {
   CharacterSource,
   StoryCharacter,
 } from "~/data/seed";
+import {
+  deriveRigFromCharacter,
+  DIRECTOR_HAIR_STYLES,
+  randomizeDirectorRig,
+  renderCharacterPortraitCanvas,
+  type DirectorCastMember,
+  type DirectorHairStyle,
+} from "~/lib/cinematic-2d-engine";
 import {
   generateAllStoryCharacterImagesApi,
   generateCharacterImageApi,
@@ -57,6 +65,23 @@ function makeInitials(name: string) {
     .join("");
 }
 
+function CanvasRigPreview({
+  rig,
+  className = "w-full h-full object-cover",
+  showBadge = false,
+}: {
+  rig: DirectorCastMember;
+  className?: string;
+  showBadge?: boolean;
+}) {
+  const ref = useRef<HTMLCanvasElement | null>(null);
+  useEffect(() => {
+    if (!ref.current) return;
+    renderCharacterPortraitCanvas(ref.current, rig, { showBadge });
+  }, [rig, showBadge]);
+  return <canvas ref={ref} width={480} height={360} className={className} />;
+}
+
 function CastingPlate({ char, index }: { char: StoryCharacter; index: number }) {
   if (char.imageUrl) {
     return (
@@ -68,6 +93,33 @@ function CastingPlate({ char, index }: { char: StoryCharacter; index: number }) 
         />
         <span className="absolute top-2.5 left-2.5 px-2 py-0.5 rounded-sm bg-white/90 font-mono text-[10px] font-medium text-sv-text tabular-nums">
           CAST {pad2(index + 1)}
+        </span>
+      </div>
+    );
+  }
+
+  if (char.canvas2dRig) {
+    const rig = deriveRigFromCharacter(
+      {
+        id: char.id,
+        name: char.name,
+        description: char.description,
+        canvas2dRig: char.canvas2dRig,
+      },
+      "lead",
+      index,
+    );
+    return (
+      <div className="relative aspect-[4/3] w-full overflow-hidden bg-sv-surface-subtle border-b border-sv-border">
+        <CanvasRigPreview
+          rig={rig}
+          className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-[1.03]"
+        />
+        <span className="absolute top-2.5 left-2.5 px-2 py-0.5 rounded-sm bg-white/90 font-mono text-[10px] font-medium text-sv-text tabular-nums">
+          CAST {pad2(index + 1)}
+        </span>
+        <span className="absolute bottom-2.5 right-2.5 px-2 py-0.5 rounded-full bg-sv-ink/85 font-mono text-[9.5px] font-medium text-[#f4c54e]">
+          2D CANVAS SYNC
         </span>
       </div>
     );
@@ -139,6 +191,8 @@ export default function CharacterVault() {
   const [voices, setVoices] = useState<BackendVoiceOption[]>([]);
   const [generatingPortrait, setGeneratingPortrait] = useState(false);
   const [generatingAllPortraits, setGeneratingAllPortraits] = useState(false);
+  const [rigDraft, setRigDraft] = useState<DirectorCastMember | null>(null);
+  const [showRigDesigner, setShowRigDesigner] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -247,7 +301,7 @@ export default function CharacterVault() {
 
   const openCreateModal = () => {
     setIsNew(true);
-    setEditing({
+    const fresh: StoryCharacter = {
       id: `char-${Date.now()}`,
       projectId: activeProject?.id ?? "",
       initials: "NC",
@@ -256,12 +310,17 @@ export default function CharacterVault() {
       description: "",
       source: "ai-generated",
       avatarColor: "#e14817",
-    });
+    };
+    setEditing(fresh);
+    setRigDraft(deriveRigFromCharacter(fresh, "lead"));
+    setShowRigDesigner(false);
   };
 
   const openEditModal = (char: StoryCharacter) => {
     setIsNew(false);
     setEditing({ ...char });
+    setRigDraft(deriveRigFromCharacter(char, char.role === "PROTAGONIST" ? "lead" : "other"));
+    setShowRigDesigner(Boolean(char.canvas2dRig));
   };
 
   const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -283,6 +342,9 @@ export default function CharacterVault() {
   const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
     if (!editing || !editing.name.trim()) return;
+    const syncedRig = showRigDesigner && rigDraft
+      ? ({ ...rigDraft, name: editing.name.trim() } as unknown as Record<string, unknown>)
+      : editing.canvas2dRig ?? null;
     upsertCharacter({
       ...editing,
       name: editing.name.trim(),
@@ -290,6 +352,7 @@ export default function CharacterVault() {
       description:
         editing.description.trim() ||
         "Consistent character reference attached to this story.",
+      canvas2dRig: syncedRig,
     });
     setEditing(null);
   };
@@ -691,7 +754,7 @@ export default function CharacterVault() {
                   className="size-11 rounded object-cover"
                 />
                 <span className="text-xs text-sv-text-secondary flex-1">
-                  Portrait reference attached
+                  3D / Photo portrait reference attached
                 </span>
                 <button
                   type="button"
@@ -704,6 +767,112 @@ export default function CharacterVault() {
                 </button>
               </div>
             )}
+
+            {/* 2D Canvas Character Generator (100% synced into 2D Canvas Video!) */}
+            <div className="rounded-xl border border-sv-border bg-sv-surface-subtle p-3.5 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <p className="sv-mono-label text-[10px] text-sv-accent">
+                    2D Canvas Character (Synced with 2D Video)
+                  </p>
+                  <p className="text-[11.5px] text-sv-text-secondary">
+                    Zero API cost — locks this exact character across every shot in 2D Animated Film.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const next = randomizeDirectorRig(
+                      editing.name || "Character",
+                      editing.role === "PROTAGONIST" ? "lead" : "other",
+                      editing.description,
+                    );
+                    setRigDraft(next);
+                    setShowRigDesigner(true);
+                  }}
+                  className="sv-btn-accent py-1.5 px-3 text-xs shrink-0"
+                >
+                  <IconSparkles className="size-3.5" />
+                  <span>{showRigDesigner ? "Regenerate 2D" : "Generate 2D (Canvas)"}</span>
+                </button>
+              </div>
+
+              {showRigDesigner && rigDraft && (
+                <div className="grid sm:grid-cols-12 gap-3 pt-2 border-t border-sv-border items-center">
+                  <div className="sm:col-span-5 rounded-lg overflow-hidden border border-sv-border aspect-[4/3] bg-[#f4ede0]">
+                    <CanvasRigPreview
+                      rig={{ ...rigDraft, name: editing.name || rigDraft.name }}
+                      showBadge
+                    />
+                  </div>
+                  <div className="sm:col-span-7 space-y-2.5 text-xs">
+                    <div>
+                      <label className="sv-mono-label text-[9px] block mb-1">Hair / Headwear</label>
+                      <select
+                        value={rigDraft.hair_style}
+                        onChange={(e) =>
+                          setRigDraft({ ...rigDraft, hair_style: e.target.value as DirectorHairStyle })
+                        }
+                        className="sv-input px-2.5 py-1.5 text-xs"
+                      >
+                        {DIRECTOR_HAIR_STYLES.map((hs) => (
+                          <option key={hs.value} value={hs.value}>{hs.label}</option>
+                        ))}
+                      </select>
+                    </div>
+                    <div className="grid grid-cols-3 gap-2">
+                      <div>
+                        <label className="sv-mono-label text-[9px] block mb-1">Skin</label>
+                        <input
+                          type="color"
+                          value={rigDraft.skin_tone}
+                          onChange={(e) => setRigDraft({ ...rigDraft, skin_tone: e.target.value })}
+                          className="w-full h-7 rounded cursor-pointer border border-sv-border"
+                        />
+                      </div>
+                      <div>
+                        <label className="sv-mono-label text-[9px] block mb-1">Outfit</label>
+                        <input
+                          type="color"
+                          value={rigDraft.outfit_color}
+                          onChange={(e) => setRigDraft({ ...rigDraft, outfit_color: e.target.value })}
+                          className="w-full h-7 rounded cursor-pointer border border-sv-border"
+                        />
+                      </div>
+                      <div>
+                        <label className="sv-mono-label text-[9px] block mb-1">Accent</label>
+                        <input
+                          type="color"
+                          value={rigDraft.accent_color}
+                          onChange={(e) => setRigDraft({ ...rigDraft, accent_color: e.target.value })}
+                          className="w-full h-7 rounded cursor-pointer border border-sv-border"
+                        />
+                      </div>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-3 text-[11px] text-sv-text-secondary">
+                      {(
+                        [
+                          { k: "glasses", label: "Glasses" },
+                          { k: "mustache", label: "Mustache" },
+                          { k: "beard", label: "Beard" },
+                          { k: "has_scarf", label: "Scarf" },
+                        ] as const
+                      ).map((opt) => (
+                        <label key={opt.k} className="inline-flex items-center gap-1 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={rigDraft[opt.k]}
+                            onChange={(e) => setRigDraft({ ...rigDraft, [opt.k]: e.target.checked })}
+                            className="accent-sv-accent"
+                          />
+                          <span>{opt.label}</span>
+                        </label>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
 
             <div className="pt-4 border-t border-sv-border flex items-center justify-between gap-3">
               {!isNew ? (

@@ -60,10 +60,12 @@ _STYLE_DESC: dict[str, str] = {
         "NO 3D CGI, NO photorealism, NO text, NO subtitles, NO watermarks"
     ),
     "3d_animation": (
-        "WARM STYLIZED 3D ANIMATED BOLLYWOOD SHORT (Pixar-inspired soft 3D cartoon). Expressive rounded Indian "
-        "characters, smooth matte 3D surfaces, warm golden lighting, vibrant solid-color Indian outfits, "
-        "uncluttered Indian chai-stall/home/street setting, centered balanced framing, NO flat 2D outlines, "
-        "NO cropped edge characters, NO text, NO logos, NO signage, NO subtitles"
+        "FEATURE-FILM STYLIZED 3D ANIMATION (Pixar / DreamWorks / Blender Cycles 3D quality). "
+        "Expressive appealing 3D characters with soft subsurface skin shading, crisp cloth folds, "
+        "natural hair volume, volumetric rim lighting, soft global illumination, shallow depth of field, "
+        "richly detailed uncluttered 3D environment, grounded contact shadows, centered balanced framing, "
+        "NO flat 2D outlines, NO stick figures, NO anime line art, NO half-cropped edge characters, "
+        "NO extra limbs, NO text, NO logos, NO signage, NO subtitles"
     ),
     "real_person": (
         "Natural live-action Indian TV frame, soft even daylight, uncluttered background, authentic colors, "
@@ -74,9 +76,12 @@ _STYLE_DESC: dict[str, str] = {
 
 def get_style_lead_tag(visual_style: str) -> str:
     """Short unambiguous style prefix placed at token #1 so NO truncation ever removes the style."""
-    style = (visual_style or "comic_explainer").strip().lower()
+    style = (visual_style or "3d_animation").strip().lower()
     if style == "3d_animation":
-        return "Stylized 3D animated Bollywood short film (smooth 3D Pixar-like cartoon, warm lighting)."
+        return (
+            "Feature-film stylized 3D animated short (Pixar/Blender 3D render, subsurface soft skin, "
+            "warm volumetric rim lighting, global illumination, shallow depth of field, smooth natural motion)."
+        )
     if style == "real_person":
         return "Natural live-action Indian TV footage (real people, soft daylight)."
     if style == "2d_anime":
@@ -100,13 +105,16 @@ class _LLMShotMotionPlan(BaseModel):
 
 def get_negative_prompt_for_style(visual_style: str) -> str:
     """Return style-accurate negative prompt so 3D mode is never blocked by 2D exclusions."""
-    style = (visual_style or "comic_explainer").strip().lower()
+    style = (visual_style or "3d_animation").strip().lower()
     common = (
         "cluttered background, cropped character, cut-off person, logos, signage, painted letters, "
         "worst quality, blurry, jittery, distorted, deformed, text, letters, subtitles, speech bubbles, watermark, logo"
     )
     if style == "3d_animation":
-        return f"flat 2d, stick figure, line drawing, anime, manga, photorealistic real photo, {common}"
+        return (
+            "flat 2d, 2d cartoon, stick figure, line drawing, ink outline, anime, manga, "
+            f"cel shading, sketch, comic panel, photorealistic real photo, extra fingers, extra limbs, {common}"
+        )
     if style == "real_person":
         return f"cartoon, 2d drawing, anime, manga, cgi, plastic skin, {common}"
     if style == "2d_anime":
@@ -353,7 +361,7 @@ async def plan_shot_motion_prompts(
     episodes: list[Episode] | None = None,
 ) -> list[dict[str, Any]]:
     """Populate `base_prompt` + consistent-character motion prompts synced with scene visuals."""
-    style_desc = _STYLE_DESC.get(visual_style, _STYLE_DESC["comic_explainer"])
+    style_desc = _STYLE_DESC.get(visual_style, _STYLE_DESC["3d_animation"])
     char_hint = ", ".join(
         f"{c.name} ({(c.description or '').strip()[:110]})" if c.description else c.name
         for c in characters[:4]
@@ -419,22 +427,30 @@ async def plan_shot_motion_prompts(
     forbidden_words = (
         "cinematic, photorealistic, realistic, depth of field, 3D, CGI, glossy, volumetric, Pixar, Unreal"
         if is_2d
-        else "flat 2D, stick figure, ink outline, sketch, comic panel"
+        else "flat 2D, stick figure, ink outline, sketch, comic panel, cel-shaded, vector"
+    )
+    director_role = (
+        "You are a 3D animated film director (Pixar/Blender pipeline) for Agnes / ZSky / Kaggle GPU video models. "
+        "Write crisp, concrete 3D shot prompts (max 42 words per `base_prompt`) specifying: "
+        "(1) camera framing (wide shot / medium shot / close-up / over-the-shoulder), "
+        "(2) centered character name + locked outfit colors + ONE clear physical pose & facial emotion, "
+        "(3) detailed 3D setting + lighting (warm golden hour / moody night rim light / soft indoor key light), "
+        "(4) smooth cinematic camera movement (gentle push-in / tracking pan / subtle dolly).\n"
+        if not is_2d
+        else "You are a Bollywood-style Indian animation shot director. Write SHORT, CRYSTAL-CLEAR, CONCRETE "
+        "visual prompts (max 35 words per `base_prompt`) that video models execute accurately.\n"
     )
     messages = [
         LLMMessage(
             role="system",
             content=(
-                "You are a Bollywood-style Indian animation shot director. Write SHORT, CRYSTAL-CLEAR, CONCRETE "
-                "visual prompts (max 35 words per `base_prompt`) that video models execute accurately.\n"
-                f"- Mandatory visual style: {lead_tag}\n"
-                f"- NEVER use these words in ANY prompt: {forbidden_words}.\n"
-                "- Each `base_prompt` MUST name: (1) who is in the center of frame + their solid outfit color, "
-                "(2) the simple Indian setting (e.g. bright chai stall, home living room, sunny street), "
-                "(3) ONE clear physical pose & facial expression matching SPOKEN.\n"
-                "- NEVER write abstract thoughts, dialogue quotes inside visual prompt, text, logos, signs, or cropped edge people.\n"
-                "- Keep `pose_edit_2` under 20 words starting with 'Same exact character, outfit, and style. ' with ONE simple motion.\n"
-                f"- Locked cast sheet: {short_char_hint or story.title}."
+                director_role
+                + f"- Mandatory visual style: {lead_tag}\n"
+                + f"- NEVER use these words in ANY prompt: {forbidden_words}.\n"
+                + "- Vary camera framing across consecutive shots so the video feels like a real movie.\n"
+                + "- NEVER write abstract thoughts, dialogue quotes inside visual prompt, text, logos, signs, or cropped edge people.\n"
+                + "- Keep `pose_edit_2` under 20 words starting with 'Same exact character, outfit, and style. ' with ONE simple motion.\n"
+                + f"- Locked cast sheet: {short_char_hint or story.title}."
             ),
         ),
         LLMMessage(

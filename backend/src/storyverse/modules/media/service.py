@@ -40,6 +40,11 @@ from storyverse.modules.characters.schemas import CharacterResponse
 from storyverse.modules.jobs import service as jobs_service
 from storyverse.modules.jobs.models import JobType
 from storyverse.modules.media.comic_reel import plan_comic_reel
+from storyverse.modules.media.director_2d import (
+    build_director_cast_sheet,
+    plan_director_2d_reel,
+    redirect_single_shot_from_prompt,
+)
 from storyverse.modules.media.video_reel import (
     FREE_PLAN_MAX_VIDEO_SECONDS,
     VideoAspectRatio,
@@ -71,6 +76,11 @@ from storyverse.modules.media.schemas import (
     ComicReelPanelRegenerateRequest,
     ComicReelPanelResponse,
     ComicReelPlanResponse,
+    Director2DCastMember,
+    Director2DGenerateRequest,
+    Director2DReelPlanResponse,
+    Director2DShotDirectRequest,
+    Director2DShotResponse,
     EpisodeAudioGenerateRequest,
     EpisodeAudioGenerateResponse,
     EpisodeSoundCueResponse,
@@ -1088,6 +1098,9 @@ async def generate_comic_reel(
     model_used = used_models[0] if used_models else image_provider.model_name
     plan["provider"] = image_provider.provider_name
     plan["model"] = model_used
+    existing_reel = story.comic_reel_plan or {}
+    if isinstance(existing_reel, dict) and "director_reel" in existing_reel:
+        plan["director_reel"] = existing_reel["director_reel"]
     story.comic_reel_plan = plan
     await db.flush()
 
@@ -4270,3 +4283,100 @@ async def advance_all_active_video_plans(
                 advanced += 1
             errors.extend(f"{story.id}: {e}" for e in errs)
     return {"advanced_stories": advanced, "errors": errors[:20]}
+
+
+async def generate_director_2d_reel(
+    db: AsyncSession,
+    *,
+    llm: LLMProvider | None,
+    story_id: uuid.UUID,
+    payload: Director2DGenerateRequest,
+    owner_id: str,
+) -> Director2DReelPlanResponse:
+    """Plan a unique, LLM-directed, character-locked 2D Canvas film reel and persist it."""
+    story = await stories_service.get_story(db, story_id, owner_id=owner_id)
+    episodes = await scripts_service.list_episodes(db, story.id)
+    characters = await characters_service.list_characters(
+        db,
+        owner_id=owner_id,
+        story_id=story.id,
+    )
+
+    plan = await plan_director_2d_reel(
+        story,
+        episodes,
+        characters,
+        llm=llm,
+        aspect_ratio=payload.aspect_ratio,
+        episode_number=payload.episode_number,
+        target_shot_seconds=payload.target_shot_seconds,
+        max_shots=payload.max_shots,
+    )
+
+    existing = dict(story.comic_reel_plan or {}) if isinstance(story.comic_reel_plan, dict) else {}
+    existing["director_reel"] = plan
+    story.comic_reel_plan = existing
+    await db.flush()
+
+    return Director2DReelPlanResponse(
+        story_id=story.id,
+        title=str(plan["title"]),
+        genre=str(plan["genre"]),
+        aspect_ratio=plan["aspect_ratio"],
+        episode_number=plan.get("episode_number"),
+        exact_sync=bool(plan.get("exact_sync", False)),
+        directed_by_llm=bool(plan.get("directed_by_llm", False)),
+        total_duration_seconds=float(plan.get("total_duration_seconds") or 0.0),
+        cast=[Director2DCastMember.model_validate(c) for c in plan.get("cast", [])],
+        shots=[Director2DShotResponse.model_validate(s) for s in plan.get("shots", [])],
+    )
+
+
+async def redirect_director_2d_shot(
+    db: AsyncSession,
+    *,
+    llm: LLMProvider | None,
+    story_id: uuid.UUID,
+    shot_number: int,
+    payload: Director2DShotDirectRequest,
+    owner_id: str,
+) -> Director2DShotResponse:
+    """Re-stage ONE 2D Canvas film shot from the user's edited prompt."""
+    story = await stories_service.get_story(db, story_id, owner_id=owner_id)
+    characters = await characters_service.list_characters(
+        db,
+        owner_id=owner_id,
+        story_id=story.id,
+    )
+    existing_root = dict(story.comic_reel_plan or {}) if isinstance(story.comic_reel_plan, dict) else {}
+    director_reel = dict(existing_root.get("director_reel") or {}) if isinstance(existing_root.get("director_reel"), dict) else {}
+    shots = list(director_reel.get("shots") or [])
+    cast = list(director_reel.get("cast") or build_director_cast_sheet(characters, story.genre.value))
+
+    target_idx = next(
+        (i for i, s in enumerate(shots) if int(s.get("shot_number") or 0) == shot_number),
+        None,
+    )
+    base_shot = (
+        dict(shots[target_idx])
+        if target_idx is not None
+        else dict(payload.current_shot or {"shot_number": shot_number})
+    )
+    if payload.dialogue is not None:
+        base_shot["dialogue"] = payload.dialogue
+
+    updated = await redirect_single_shot_from_prompt(
+        prompt=payload.prompt,
+        shot=base_shot,
+        story_genre=story.genre.value,
+        cast=cast,
+        llm=llm,
+    )
+    if target_idx is not None:
+        shots[target_idx] = updated
+        director_reel["shots"] = shots
+        existing_root["director_reel"] = director_reel
+        story.comic_reel_plan = existing_root
+        await db.flush()
+
+    return Director2DShotResponse.model_validate(updated)

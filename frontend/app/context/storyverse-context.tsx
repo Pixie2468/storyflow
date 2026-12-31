@@ -187,6 +187,10 @@ function mapBackendCharacter(row: BackendCharacter): StoryCharacter {
     avatarColor,
     imageUrl: row.image_url ?? undefined,
     voiceId: row.voice_id ?? undefined,
+    canvas2dRig:
+      attrs.canvas_2d_rig && typeof attrs.canvas_2d_rig === "object"
+        ? (attrs.canvas_2d_rig as Record<string, unknown>)
+        : null,
   };
 }
 
@@ -572,6 +576,7 @@ export function StoryVerseProvider({ children }: { children: ReactNode }) {
         attributes: {
           role: character.role,
           avatarColor: character.avatarColor,
+          ...(character.canvas2dRig ? { canvas_2d_rig: character.canvas2dRig } : {}),
         },
       };
 

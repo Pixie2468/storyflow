@@ -29,6 +29,10 @@ from storyverse.modules.media.schemas import (
     ComicReelGenerateRequest,
     ComicReelPanelRegenerateRequest,
     ComicReelPlanResponse,
+    Director2DGenerateRequest,
+    Director2DReelPlanResponse,
+    Director2DShotDirectRequest,
+    Director2DShotResponse,
     EpisodeAudioGenerateRequest,
     EpisodeAudioGenerateResponse,
     EpisodeSoundCueResponse,
@@ -320,6 +324,52 @@ async def regenerate_comic_reel_panel_endpoint(
         story_id=story_id,
         panel_number=panel_number,
         payload=payload or ComicReelPanelRegenerateRequest(),
+        owner_id=user.sub,
+    )
+
+
+@router.post(
+    "/stories/{story_id}/director-2d/generate",
+    response_model=Director2DReelPlanResponse,
+)
+async def generate_director_2d_reel_endpoint(
+    story_id: uuid.UUID,
+    user: CurrentUser,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    llm: Annotated[LLMProvider, Depends(get_llm_provider)],
+    payload: Director2DGenerateRequest | None = None,
+) -> Director2DReelPlanResponse:
+    """Direct a unique, character-locked 2D Canvas film shot list using the LLM."""
+    await stories_service.assert_guest_job_quota(db, user)
+    return await service.generate_director_2d_reel(
+        db,
+        llm=llm,
+        story_id=story_id,
+        payload=payload or Director2DGenerateRequest(),
+        owner_id=user.sub,
+    )
+
+
+@router.post(
+    "/stories/{story_id}/director-2d/shots/{shot_number}/direct",
+    response_model=Director2DShotResponse,
+)
+async def redirect_director_2d_shot_endpoint(
+    story_id: uuid.UUID,
+    shot_number: int,
+    user: CurrentUser,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    llm: Annotated[LLMProvider, Depends(get_llm_provider)],
+    payload: Director2DShotDirectRequest,
+) -> Director2DShotResponse:
+    """Re-stage a single 2D Canvas film shot from an edited visual prompt."""
+    await stories_service.assert_guest_job_quota(db, user)
+    return await service.redirect_director_2d_shot(
+        db,
+        llm=llm,
+        story_id=story_id,
+        shot_number=shot_number,
+        payload=payload,
         owner_id=user.sub,
     )
 

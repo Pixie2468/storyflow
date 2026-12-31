@@ -50,6 +50,47 @@ async def decode_audio_bytes_to_pcm(audio_bytes: bytes) -> list[float]:
     return await asyncio.to_thread(_decode_sync, audio_bytes)
 
 
+def trim_silence(
+    samples: list[float],
+    *,
+    threshold: float = 0.008,
+    pad_ms: int = 45,
+) -> list[float]:
+    """Strip dead leading/trailing TTS silence so multi-character dialogue flows naturally."""
+    if not samples:
+        return samples
+    n = len(samples)
+    first = 0
+    while first < n and abs(samples[first]) < threshold:
+        first += 1
+    if first >= n:
+        return samples
+    last = n - 1
+    while last > first and abs(samples[last]) < threshold:
+        last -= 1
+    pad = int((pad_ms / 1000.0) * SAMPLE_RATE)
+    start = max(0, first - pad)
+    end = min(n, last + pad + 1)
+    return samples[start:end]
+
+
+def normalize_speech_rms(
+    samples: list[float],
+    *,
+    target_rms: float = 0.16,
+    max_gain: float = 3.0,
+) -> list[float]:
+    """Level voice segment loudness so different characters/lines stay evenly balanced."""
+    if not samples:
+        return samples
+    energy = sum(s * s for s in samples) / len(samples)
+    rms = math.sqrt(energy)
+    if rms < 1e-4:
+        return samples
+    gain = min(max_gain, target_rms / rms)
+    return [max(-0.98, min(0.98, s * gain)) for s in samples]
+
+
 def _encode_mp3_sync(samples: list[float], bitrate: str = "96k") -> bytes:
     int_samples = array.array("h")
     # Soft tanh limiter prevents harsh digital clipping when loud SFX overlap voice.

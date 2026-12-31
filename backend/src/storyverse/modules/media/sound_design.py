@@ -30,6 +30,7 @@ from storyverse.integrations.sfx import (
     is_ffmpeg_available,
     mix_scene_timeline,
 )
+from storyverse.integrations.sfx.mixer import normalize_speech_rms, trim_silence
 from storyverse.modules.characters.models import Character
 from storyverse.modules.media.prompts import (
     _assign_voice_map,
@@ -388,6 +389,8 @@ async def _synthesize_segment_pcm(
             )
         )
     pcm = await decode_audio_bytes_to_pcm(res.data)
+    pcm = trim_silence(pcm, threshold=0.008, pad_ms=45)
+    pcm = normalize_speech_rms(pcm, target_rms=0.16, max_gain=2.8)
     return pcm, res.chunk_count
 
 
@@ -610,7 +613,7 @@ async def synthesize_episodes_with_sound_design(
                 total_chunks += chunks
                 seg_cues = cues_by_anchor.get(anchor, [])
                 overlaps: list[tuple[list[float], float, float]] = []
-                pause_after = 0.28
+                pause_after = 0.18
                 seg_dur = len(pcm) / SAMPLE_RATE
                 if seg_cues:
                     offset = max(0.0, seg_dur - 0.15)
@@ -619,7 +622,7 @@ async def synthesize_episodes_with_sound_design(
                         overlaps.append((c_pcm, offset, cue.gain))
                         total_sfx += 1
                         offset += max(0.45, min(1.2, cue.duration_seconds * 0.45))
-                    pause_after = 0.65 if any(c.duration_seconds >= 2.0 for c in seg_cues) else 0.42
+                    pause_after = 0.55 if any(c.duration_seconds >= 2.0 for c in seg_cues) else 0.32
 
                 timeline.append(
                     {
@@ -653,12 +656,14 @@ async def synthesize_episodes_with_sound_design(
                     AmbienceRequest(ambience_type=plan.ambience, duration_seconds=bed_dur)
                 )
 
+            # Keep beat_cursor_sec sample-accurate after adding tail/SFX!
             scene_mix = mix_scene_timeline(
                 items,
                 ambience_pcm=amb_pcm,
                 ambience_volume=amb_vol,
             )
             full_mix.extend(scene_mix)
+            # Note: next scene starts at actual len(full_mix)/SAMPLE_RATE, eliminating drift!
 
     if not full_mix:
         raise ValueError("No audio content was generated.")

@@ -192,8 +192,8 @@ function ProductionStudioInner({
   const [scriptScope, setScriptScope] = useState<"all" | number>("all");
   const [showScriptInVideo, setShowScriptInVideo] = useState(false);
   const [brokenImgIds, setBrokenImgIds] = useState<Record<string, boolean>>({});
-  // Free Plan ($0) — Animated Vector 2D (instant procedural), 2D Comic Explainer (FLUX), or AI Video
-  const [freeFormat, setFreeFormat] = useState<"vector_2d" | "comic_strip" | "gif_video">("comic_strip");
+  // Dedicated Pipeline Split: 2D Video (Canvas · $0) vs 3D Video (Agnes / Kaggle GPU) vs Static Comic Strip
+  const [freeFormat, setFreeFormat] = useState<"vector_2d" | "comic_strip" | "gif_video">("vector_2d");
   const [videoReelPlan, setVideoReelPlan] = useState<VideoReelPlan | null>(
     activeProject.videoReelPlan ?? null,
   );
@@ -213,7 +213,7 @@ function ProductionStudioInner({
         return saved;
       }
     }
-    return "comic_explainer";
+    return "3d_animation";
   });
   const [vidShotSeconds, setVidShotSeconds] = useState<number>(
     activeProject.videoReelPlan?.target_shot_seconds ?? 4.5,
@@ -1699,18 +1699,7 @@ function ProductionStudioInner({
                       : "text-sv-text-secondary hover:text-sv-text"
                   }`}
                 >
-                  Animated Vector 2D (Instant · $0)
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setFreeFormat("comic_strip")}
-                  className={`px-3.5 py-1.5 rounded-full text-xs font-medium transition-colors cursor-pointer ${
-                    freeFormat === "comic_strip"
-                      ? "bg-sv-surface text-sv-text shadow-xs"
-                      : "text-sv-text-secondary hover:text-sv-text"
-                  }`}
-                >
-                  2D Comic / Storybook (Clean · $0)
+                  2D Video (Canvas · $0)
                 </button>
                 <button
                   type="button"
@@ -1721,7 +1710,18 @@ function ProductionStudioInner({
                       : "text-sv-text-secondary hover:text-sv-text"
                   }`}
                 >
-                  AI Video (Agnes / Kaggle)
+                  3D Video (Agnes / Kaggle)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setFreeFormat("comic_strip")}
+                  className={`px-3.5 py-1.5 rounded-full text-xs font-medium transition-colors cursor-pointer ${
+                    freeFormat === "comic_strip"
+                      ? "bg-sv-surface text-sv-text shadow-xs"
+                      : "text-sv-text-secondary hover:text-sv-text"
+                  }`}
+                >
+                  Comic Strip (FLUX · $0)
                 </button>
               </div>
               <span className="font-mono text-[10.5px] text-sv-text-muted">
@@ -1799,11 +1799,11 @@ function ProductionStudioInner({
                       }
                       className="sv-input px-3 py-2 text-xs"
                     >
-                      <option value="comic_explainer">2D Indian Cartoon (Bollywood Flat 2D)</option>
-                      <option value="2d_cartoon">2D Cartoon Series (Clean Vector)</option>
-                      <option value="3d_animation">3D Bollywood Animation (Stylized 3D)</option>
-                      <option value="2d_anime">2D Anime Film</option>
+                      <option value="3d_animation">3D Animated Film (Recommended · Agnes / Kaggle)</option>
                       <option value="real_person">Live-Action Movie</option>
+                      <option value="2d_anime">2D Anime Film (Legacy)</option>
+                      <option value="2d_cartoon">2D Cartoon Series (Use Canvas 2D tab instead)</option>
+                      <option value="comic_explainer">2D Indian Cartoon (Legacy)</option>
                     </select>
                   </div>
                   <div>

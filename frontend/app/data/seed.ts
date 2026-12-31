@@ -218,6 +218,7 @@ export interface StoryCharacter {
   avatarColor: string;
   imageUrl?: string;
   voiceId?: string;
+  canvas2dRig?: Record<string, unknown> | null;
 }
 
 export type FrameIconType =

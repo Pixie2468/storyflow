@@ -29,67 +29,68 @@ from storyverse.integrations.audio.base import (
 logger = logging.getLogger(__name__)
 
 # Distinct character voice pools split STRICTLY by language AND gender!
+# Uses gentle pitch/rate shifts so same-gender voices stay natural (never robotic/chipmunked).
 ENGLISH_IN_MALE_POOL: tuple[str, ...] = (
     "en-IN-PrabhatNeural",
-    "en-IN-PrabhatNeural|pitch=-18Hz,rate=-4%",
-    "en-IN-PrabhatNeural|pitch=+14Hz,rate=+5%",
-    "en-IN-PrabhatNeural|pitch=-8Hz,rate=+4%",
+    "en-IN-PrabhatNeural|pitch=-10Hz,rate=-3%",
+    "en-IN-PrabhatNeural|pitch=+9Hz,rate=+3%",
+    "en-IN-PrabhatNeural|pitch=-5Hz,rate=+2%",
 )
 ENGLISH_IN_FEMALE_POOL: tuple[str, ...] = (
     "en-IN-NeerjaExpressiveNeural",
     "en-IN-NeerjaNeural",
-    "en-IN-NeerjaNeural|pitch=+14Hz,rate=+5%",
-    "en-IN-NeerjaNeural|pitch=-14Hz,rate=-3%",
+    "en-IN-NeerjaNeural|pitch=+8Hz,rate=+3%",
+    "en-IN-NeerjaNeural|pitch=-8Hz,rate=-2%",
 )
 
 HINDI_MALE_POOL: tuple[str, ...] = (
     "hi-IN-MadhurNeural",
-    "hi-IN-MadhurNeural|pitch=-18Hz,rate=-4%",
-    "hi-IN-MadhurNeural|pitch=+14Hz,rate=+5%",
-    "hi-IN-MadhurNeural|pitch=-8Hz,rate=+4%",
+    "hi-IN-MadhurNeural|pitch=-10Hz,rate=-3%",
+    "hi-IN-MadhurNeural|pitch=+9Hz,rate=+3%",
+    "hi-IN-MadhurNeural|pitch=-5Hz,rate=+2%",
 )
 HINDI_FEMALE_POOL: tuple[str, ...] = (
     "hi-IN-SwaraNeural",
-    "hi-IN-SwaraNeural|pitch=+14Hz,rate=+5%",
-    "hi-IN-SwaraNeural|pitch=-14Hz,rate=-4%",
-    "hi-IN-SwaraNeural|pitch=+8Hz,rate=-2%",
+    "hi-IN-SwaraNeural|pitch=+8Hz,rate=+3%",
+    "hi-IN-SwaraNeural|pitch=-8Hz,rate=-2%",
+    "hi-IN-SwaraNeural|pitch=+4Hz,rate=-2%",
 )
 
 GUJARATI_MALE_POOL: tuple[str, ...] = (
     "gu-IN-NiranjanNeural",
-    "gu-IN-NiranjanNeural|pitch=-18Hz,rate=-4%",
-    "gu-IN-NiranjanNeural|pitch=+14Hz,rate=+5%",
-    "gu-IN-NiranjanNeural|pitch=-8Hz,rate=+4%",
+    "gu-IN-NiranjanNeural|pitch=-10Hz,rate=-3%",
+    "gu-IN-NiranjanNeural|pitch=+9Hz,rate=+3%",
+    "gu-IN-NiranjanNeural|pitch=-5Hz,rate=+2%",
 )
 GUJARATI_FEMALE_POOL: tuple[str, ...] = (
     "gu-IN-DhwaniNeural",
-    "gu-IN-DhwaniNeural|pitch=+14Hz,rate=+5%",
-    "gu-IN-DhwaniNeural|pitch=-14Hz,rate=-4%",
-    "gu-IN-DhwaniNeural|pitch=+8Hz,rate=-2%",
+    "gu-IN-DhwaniNeural|pitch=+8Hz,rate=+3%",
+    "gu-IN-DhwaniNeural|pitch=-8Hz,rate=-2%",
+    "gu-IN-DhwaniNeural|pitch=+4Hz,rate=-2%",
 )
 
 EDGE_VOICES: tuple[VoiceOption, ...] = (
     # English (Indian accent)
     VoiceOption("en-IN-PrabhatNeural", "Prabhat (Indian English · Hero)", "male", "Warm Indian-English male", "edge", "en-IN"),
-    VoiceOption("en-IN-PrabhatNeural|pitch=-18Hz,rate=-4%", "Prabhat Deep (Uncle / Boss)", "male", "Deep Indian-English male", "edge", "en-IN"),
-    VoiceOption("en-IN-PrabhatNeural|pitch=+14Hz,rate=+5%", "Prabhat Young (Friend / Boy)", "male", "Youthful Indian-English male", "edge", "en-IN"),
+    VoiceOption("en-IN-PrabhatNeural|pitch=-10Hz,rate=-3%", "Prabhat Deep (Uncle / Boss)", "male", "Deep Indian-English male", "edge", "en-IN"),
+    VoiceOption("en-IN-PrabhatNeural|pitch=+9Hz,rate=+3%", "Prabhat Young (Friend / Boy)", "male", "Youthful Indian-English male", "edge", "en-IN"),
     VoiceOption("en-IN-NeerjaExpressiveNeural", "Neerja Expressive (Indian English · Lead)", "female", "Lively Indian-English female", "edge", "en-IN"),
     VoiceOption("en-IN-NeerjaNeural", "Neerja (Indian English · Natural)", "female", "Natural Indian-English female", "edge", "en-IN"),
-    VoiceOption("en-IN-NeerjaNeural|pitch=-14Hz,rate=-3%", "Neerja Warm (Mom / Elder)", "female", "Warm mature Indian-English female", "edge", "en-IN"),
+    VoiceOption("en-IN-NeerjaNeural|pitch=-8Hz,rate=-2%", "Neerja Warm (Mom / Elder)", "female", "Warm mature Indian-English female", "edge", "en-IN"),
     # Hindi
     VoiceOption("hi-IN-MadhurNeural", "Madhur (Hindi · Hero)", "male", "Natural Bollywood Hindi male", "edge", "hi-IN"),
-    VoiceOption("hi-IN-MadhurNeural|pitch=-18Hz,rate=-4%", "Madhur Deep (Chacha / Villain)", "male", "Deep Hindi male", "edge", "hi-IN"),
-    VoiceOption("hi-IN-MadhurNeural|pitch=+14Hz,rate=+5%", "Madhur Young (Dost / Boy)", "male", "Energetic Hindi male", "edge", "hi-IN"),
+    VoiceOption("hi-IN-MadhurNeural|pitch=-10Hz,rate=-3%", "Madhur Deep (Chacha / Villain)", "male", "Deep Hindi male", "edge", "hi-IN"),
+    VoiceOption("hi-IN-MadhurNeural|pitch=+9Hz,rate=+3%", "Madhur Young (Dost / Boy)", "male", "Energetic Hindi male", "edge", "hi-IN"),
     VoiceOption("hi-IN-SwaraNeural", "Swara (Hindi · Lead)", "female", "Expressive Hindi female", "edge", "hi-IN"),
-    VoiceOption("hi-IN-SwaraNeural|pitch=+14Hz,rate=+5%", "Swara Young (Girl / Sister)", "female", "Lively Hindi female", "edge", "hi-IN"),
-    VoiceOption("hi-IN-SwaraNeural|pitch=-14Hz,rate=-4%", "Swara Warm (Maa / Dadi)", "female", "Warm mature Hindi female", "edge", "hi-IN"),
+    VoiceOption("hi-IN-SwaraNeural|pitch=+8Hz,rate=+3%", "Swara Young (Girl / Sister)", "female", "Lively Hindi female", "edge", "hi-IN"),
+    VoiceOption("hi-IN-SwaraNeural|pitch=-8Hz,rate=-2%", "Swara Warm (Maa / Dadi)", "female", "Warm mature Hindi female", "edge", "hi-IN"),
     # Gujarati
     VoiceOption("gu-IN-NiranjanNeural", "Niranjan (Gujarati · Hero)", "male", "Natural Gujarati male", "edge", "gu-IN"),
-    VoiceOption("gu-IN-NiranjanNeural|pitch=-18Hz,rate=-4%", "Niranjan Deep (Kaka / Elder)", "male", "Deep Gujarati male", "edge", "gu-IN"),
-    VoiceOption("gu-IN-NiranjanNeural|pitch=+14Hz,rate=+5%", "Niranjan Young (Friend / Boy)", "male", "Energetic Gujarati male", "edge", "gu-IN"),
+    VoiceOption("gu-IN-NiranjanNeural|pitch=-10Hz,rate=-3%", "Niranjan Deep (Kaka / Elder)", "male", "Deep Gujarati male", "edge", "gu-IN"),
+    VoiceOption("gu-IN-NiranjanNeural|pitch=+9Hz,rate=+3%", "Niranjan Young (Friend / Boy)", "male", "Energetic Gujarati male", "edge", "gu-IN"),
     VoiceOption("gu-IN-DhwaniNeural", "Dhwani (Gujarati · Lead)", "female", "Natural Gujarati female", "edge", "gu-IN"),
-    VoiceOption("gu-IN-DhwaniNeural|pitch=+14Hz,rate=+5%", "Dhwani Young (Girl / Sister)", "female", "Lively Gujarati female", "edge", "gu-IN"),
-    VoiceOption("gu-IN-DhwaniNeural|pitch=-14Hz,rate=-4%", "Dhwani Warm (Baa / Elder)", "female", "Warm mature Gujarati female", "edge", "gu-IN"),
+    VoiceOption("gu-IN-DhwaniNeural|pitch=+8Hz,rate=+3%", "Dhwani Young (Girl / Sister)", "female", "Lively Gujarati female", "edge", "gu-IN"),
+    VoiceOption("gu-IN-DhwaniNeural|pitch=-8Hz,rate=-2%", "Dhwani Warm (Baa / Elder)", "female", "Warm mature Gujarati female", "edge", "gu-IN"),
 )
 
 _VOICE_GENDER_MAP: dict[str, str] = {v.id: v.gender for v in EDGE_VOICES}
@@ -176,21 +177,41 @@ class EdgeAudioProvider(AudioProvider):
             return cand
         return self._default_voice
 
-    async def _speak_chunk(self, *, text: str, voice_spec: str) -> bytes:
+    async def _speak_chunk(self, *, text: str, voice_spec: str) -> tuple[bytes, list[dict[str, float | str]]]:
         base_voice, pitch, rate = parse_edge_voice_spec(voice_spec)
         last_exc: Exception | None = None
         for attempt in range(self._max_retries + 1):
             try:
-                comm = edge_tts.Communicate(text=text, voice=base_voice, pitch=pitch, rate=rate)
+                comm = edge_tts.Communicate(
+                    text=text,
+                    voice=base_voice,
+                    pitch=pitch,
+                    rate=rate,
+                    boundary="WordBoundary",
+                )
                 buf = bytearray()
+                words: list[dict[str, float | str]] = []
                 async for item in comm.stream():
-                    if item.get("type") == "audio":
+                    kind = item.get("type")
+                    if kind == "audio":
                         data = item.get("data")
                         if isinstance(data, (bytes, bytearray)):
                             buf.extend(data)
+                    elif kind == "WordBoundary":
+                        offset_ticks = float(item.get("offset") or 0.0)
+                        dur_ticks = float(item.get("duration") or 0.0)
+                        word_text = str(item.get("text") or "").strip()
+                        if word_text:
+                            words.append(
+                                {
+                                    "word": word_text,
+                                    "start_sec": round(offset_ticks / 10_000_000.0, 3),
+                                    "duration_sec": round(dur_ticks / 10_000_000.0, 3),
+                                }
+                            )
                 if not buf:
                     raise MediaGenerationError(f"Edge TTS returned empty audio for voice '{base_voice}'.")
-                return bytes(buf)
+                return bytes(buf), words
             except Exception as exc:
                 last_exc = exc
                 if attempt < self._max_retries:
@@ -221,19 +242,34 @@ class EdgeAudioProvider(AudioProvider):
 
         sem = asyncio.Semaphore(4)
 
-        async def _run(idx: int, voice_spec: str, chunk: str) -> tuple[int, bytes, str]:
+        async def _run(idx: int, voice_spec: str, chunk: str) -> tuple[int, bytes, str, list[dict[str, float | str]]]:
             async with sem:
-                raw = await self._speak_chunk(text=chunk, voice_spec=voice_spec)
-                return idx, raw, chunk
+                raw, words = await self._speak_chunk(text=chunk, voice_spec=voice_spec)
+                return idx, raw, chunk, words
 
         completed = await asyncio.gather(*[_run(i, v, c) for i, v, c in tasks])
         completed.sort(key=lambda item: item[0])
 
         audio_parts: list[bytes] = []
         text_parts: list[str] = []
-        for idx, raw, chunk in completed:
+        all_words: list[dict[str, float | str]] = []
+        running_offset = 0.0
+        for idx, raw, chunk, words in completed:
             audio_parts.append(raw if idx == 0 else strip_id3v2_header(raw))
             text_parts.append(chunk)
+            for wt in words:
+                all_words.append(
+                    {
+                        "word": wt["word"],
+                        "start_sec": round(running_offset + float(wt["start_sec"]), 3),
+                        "duration_sec": float(wt["duration_sec"]),
+                    }
+                )
+            if words:
+                last_w = words[-1]
+                running_offset += float(last_w["start_sec"]) + float(last_w["duration_sec"]) + 0.12
+            else:
+                running_offset += estimate_speech_duration_seconds(chunk, wpm=145.0)
 
         combined_audio = b"".join(audio_parts)
         combined_text = " ".join(text_parts)
@@ -246,4 +282,5 @@ class EdgeAudioProvider(AudioProvider):
             estimated_duration_seconds=estimate_speech_duration_seconds(combined_text, wpm=145.0),
             character_count=len(combined_text),
             chunk_count=len(tasks),
+            word_timings=all_words,
         )

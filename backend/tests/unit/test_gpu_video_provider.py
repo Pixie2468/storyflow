@@ -753,7 +753,7 @@ class TestVideoProviders(unittest.IsolatedAsyncioTestCase):
         self.assertIn("Bollywood", claim.job.sound_hint)
         self.assertIn("Indian acoustic flute", claim.job.music_hint)
         self.assertEqual(claim.job.reference_image_urls, ["https://cdn.example/rohan.jpg"])
-        self.assertTrue(claim.job.prompt.startswith("Stylized 3D animated Bollywood"))
+        self.assertTrue(claim.job.prompt.startswith("Feature-film stylized 3D animated short"))
 
         # 2D style stays at token #1 and strips cinematic/3D drift words!
         p2d = media_service._compose_clean_video_prompt(
