@@ -401,6 +401,12 @@ class GPUWorkerStatusResponse(BaseModel):
     kaggle_failure_message: str | None = None
     worker_mode: str = "auto"
     last_heartbeat_at: str | None = None
+    worker_2d_online: bool = False
+    worker_2d_model: str | None = None
+    worker_2d_gpu_name: str | None = None
+    worker_3d_online: bool = False
+    worker_3d_model: str | None = None
+    worker_3d_gpu_name: str | None = None
 
 
 class AIVideoSubmitRequest(BaseModel):

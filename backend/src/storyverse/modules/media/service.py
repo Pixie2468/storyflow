@@ -153,6 +153,33 @@ def record_worker_heartbeat(payload: WorkerHeartbeatRequest) -> dict[str, Any]:
     return {"status": "ok", "last_heartbeat_at": now_iso}
 
 
+def _is_worker_lane_recent(bucket: str, max_age_seconds: int = 180) -> bool:
+    hb = _WORKER_HEARTBEATS.get(bucket) or {}
+    raw = hb.get("at")
+    if not isinstance(raw, str) or not raw:
+        return False
+    try:
+        dt = datetime.fromisoformat(raw)
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=UTC)
+        return (datetime.now(UTC) - dt).total_seconds() <= max_age_seconds
+    except ValueError:
+        return False
+
+
+def _worker_lane_fields() -> dict[str, Any]:
+    hb2 = _WORKER_HEARTBEATS.get("2d") or {}
+    hb3 = _WORKER_HEARTBEATS.get("3d") or {}
+    return {
+        "worker_2d_online": _is_worker_lane_recent("2d"),
+        "worker_2d_model": str(hb2["model"]) if hb2.get("model") else None,
+        "worker_2d_gpu_name": str(hb2["gpu_name"]) if hb2.get("gpu_name") else None,
+        "worker_3d_online": _is_worker_lane_recent("3d"),
+        "worker_3d_model": str(hb3["model"]) if hb3.get("model") else None,
+        "worker_3d_gpu_name": str(hb3["gpu_name"]) if hb3.get("gpu_name") else None,
+    }
+
+
 def _is_headless_worker_recent(max_age_seconds: int = 180) -> bool:
     raw = _WORKER_HEARTBEAT.get("at")
     if not isinstance(raw, str) or not raw:
@@ -1846,6 +1873,7 @@ async def get_gpu_worker_status(
             kaggle_failure_message=kaggle_failure,
             worker_mode="agnes_async",
             last_heartbeat_at=heartbeat_at,
+            **_worker_lane_fields(),
         )
 
     if isinstance(video_provider, ZSkyVideoProvider) and zsky_configured:
@@ -1865,6 +1893,7 @@ async def get_gpu_worker_status(
             kaggle_failure_message=kaggle_failure,
             worker_mode=f"zsky_{zsky_mode}",
             last_heartbeat_at=heartbeat_at,
+            **_worker_lane_fields(),
         )
 
     if headless_online:
@@ -1884,6 +1913,7 @@ async def get_gpu_worker_status(
             kaggle_failure_message=kaggle_failure,
             worker_mode="kaggle_headless",
             last_heartbeat_at=heartbeat_at,
+            **_worker_lane_fields(),
         )
 
     health = await video_provider.check_health()
@@ -1905,6 +1935,7 @@ async def get_gpu_worker_status(
             kaggle_failure_message=kaggle_failure,
             worker_mode="kaggle_autostart",
             last_heartbeat_at=heartbeat_at,
+            **_worker_lane_fields(),
         )
 
     return GPUWorkerStatusResponse(
@@ -1924,6 +1955,7 @@ async def get_gpu_worker_status(
         kaggle_failure_message=kaggle_failure,
         worker_mode="ngrok" if health.online and health.provider == "selfhost_gpu" else settings.video_provider,
         last_heartbeat_at=heartbeat_at,
+        **_worker_lane_fields(),
     )
 
 
@@ -4117,7 +4149,52 @@ async def claim_next_worker_shot(
                     width, height = _clip_dims(str(plan.get("aspect_ratio") or "16:9"))
                     shot_style = str(plan.get("visual_style") or "comic_explainer")
                     motion_hint = (shot.get("pose_edits") or [""])[0]
-                    full_prompt = _compose_clean_video_prompt(str(shot.get("base_prompt", "")), shot_style, motion_hint)
+                    cur_num = int(shot.get("shot_number") or 0)
+                    cur_idx = next((i for i, s in enumerate(shots) if int(s.get("shot_number") or 0) == cur_num), -1)
+                    cur_scene = str(shot.get("scene_number") or shot.get("scene_id") or "").strip()
+                    cur_base = str(shot.get("base_prompt") or "").strip()
+                    anchor_shot: dict[str, Any] | None = None
+                    if cur_idx > 0:
+                        if cur_scene:
+                            anchor_shot = next(
+                                (
+                                    s
+                                    for s in shots[:cur_idx]
+                                    if str(s.get("scene_number") or s.get("scene_id") or "").strip() == cur_scene
+                                ),
+                                None,
+                            )
+                        else:
+                            low_base = cur_base.lower()
+                            is_new_scene = any(
+                                low_base.startswith(p)
+                                for p in ("int.", "ext.", "cut to", "meanwhile", "later that", "next day", "next morning")
+                            )
+                            if not is_new_scene:
+                                anchor_shot = shots[cur_idx - 1]
+                    continuity_note = ""
+                    inherited_keyframe: str | None = None
+                    if anchor_shot is not None:
+                        anchor_num = int(anchor_shot.get("shot_number") or 0)
+                        anchor_loc = str(
+                            anchor_shot.get("setting")
+                            or anchor_shot.get("location")
+                            or anchor_shot.get("base_prompt")
+                            or ""
+                        ).strip()[:240]
+                        if anchor_loc:
+                            continuity_note = (
+                                f" CONTINUITY (same scene as Shot {anchor_num} — keep the exact same background, "
+                                f"location, lighting, time of day, props, and character outfits): {anchor_loc}"
+                            )
+                        if not shot.get("keyframe_url") and anchor_shot.get("keyframe_url"):
+                            inherited_keyframe = str(anchor_shot["keyframe_url"])
+                    full_prompt = _compose_clean_video_prompt(
+                        f"{cur_base}{continuity_note}",
+                        shot_style,
+                        motion_hint,
+                        max_len=1100,
+                    )
                     now_iso = datetime.now(UTC).isoformat()
                     if is_race_with_gpu:
                         attempts = dict(shot.get("attempts") or {})
@@ -4134,88 +4211,115 @@ async def claim_next_worker_shot(
                     top_plan = _save_bucket_plan(top_plan, bkt, {**plan, "shots": shots})
                     story.video_reel_plan = top_plan
                     await db.flush()
-                    break
-                job_model = settings.gpu_worker_model if is_race_with_gpu else str(plan.get("locked_model") or settings.gpu_worker_model)
-                shot_style = str(plan.get("visual_style") or "comic_explainer")
-                raw_speaker = str(shot.get("speaker") or "").strip().upper()
-                dialogue_text = (
-                    str(shot.get("caption") or "").strip()
-                    if raw_speaker and raw_speaker not in {"NARRATOR", "VOICEOVER", "VO", "V.O."}
-                    else ""
-                )
-                ref_urls = [
-                    str(u)
-                    for u in (plan.get("reference_image_urls") or [])
-                    if isinstance(u, str) and u.startswith(("http://", "https://"))
-                ][:3]
-                story_lang = str(story.language or "English")
-                lang_low = story_lang.lower()
-                is_hindi = lang_low.startswith("hi")
-                is_gujarati = lang_low.startswith("gu")
-                # Resolve exact edge-tts audio URL + shot slice so MiniMax H3 clones THAT character's Indian voice!
-                voice_sample_url: str | None = None
-                voice_start = float(shot.get("start_sec") or 0.0)
-                voice_dur = max(0.0, float(shot.get("end_sec") or voice_start + 5.0) - voice_start)
-                if not is_gujarati and dialogue_text:
-                    ep_num = plan.get("episode_number")
-                    if ep_num is not None:
-                        episodes = await scripts_service.list_episodes(db, story.id)
-                        target_ep = next((e for e in episodes if e.episode_number == int(ep_num)), None)
-                        if target_ep and target_ep.audio_url:
-                            voice_sample_url = target_ep.audio_url
+                    job_model = settings.gpu_worker_model if is_race_with_gpu else str(plan.get("locked_model") or settings.gpu_worker_model)
+                    shot_style = str(plan.get("visual_style") or "comic_explainer")
+                    raw_speaker = str(shot.get("speaker") or "").strip().upper()
+                    dialogue_text = (
+                        str(shot.get("caption") or "").strip()
+                        if raw_speaker and raw_speaker not in {"NARRATOR", "VOICEOVER", "VO", "V.O."}
+                        else ""
+                    )
+                    ref_urls = [
+                        str(u)
+                        for u in (plan.get("reference_image_urls") or [])
+                        if isinstance(u, str) and u.startswith(("http://", "https://"))
+                    ][:3]
+                    story_lang = str(story.language or "English")
+                    lang_low = story_lang.lower()
+                    is_hindi = lang_low.startswith("hi")
+                    is_gujarati = lang_low.startswith("gu")
+                    # Resolve ONE canonical clean voice slice per speaker so every character keeps
+                    # the exact SAME voice across all clips (never drifts from shot-to-shot slicing).
+                    voice_sample_url: str | None = None
+                    voice_start = float(shot.get("start_sec") or 0.0)
+                    voice_dur = max(0.0, float(shot.get("end_sec") or voice_start + 5.0) - voice_start)
+                    speaker_norm = str(shot.get("speaker") or "").strip().lower()
+                    if not is_gujarati and dialogue_text:
+                        ep_num = plan.get("episode_number")
+                        timeline_beats = list(story.audio_timeline or [])
+                        ep_beat_offset = 0.0
+                        if ep_num is not None:
+                            episodes = await scripts_service.list_episodes(db, story.id)
+                            target_ep = next((e for e in episodes if e.episode_number == int(ep_num)), None)
+                            if target_ep and target_ep.audio_url:
+                                voice_sample_url = target_ep.audio_url
+                                timeline_beats = [
+                                    b for b in timeline_beats if int(b.get("episode_number") or 1) == int(ep_num)
+                                ]
+                                first_ep_beat = timeline_beats[0] if timeline_beats else None
+                                if first_ep_beat:
+                                    ep_beat_offset = float(first_ep_beat.get("start_sec") or 0.0)
+                            elif story.audio_url:
+                                voice_sample_url = story.audio_url
+                                match_beat = next(
+                                    (b for b in timeline_beats if int(b.get("episode_number") or 1) == int(ep_num)),
+                                    None,
+                                )
+                                if match_beat:
+                                    voice_start += float(match_beat.get("start_sec") or 0.0)
                         elif story.audio_url:
                             voice_sample_url = story.audio_url
-                            match_beat = next(
-                                (b for b in (story.audio_timeline or []) if int(b.get("episode_number") or 1) == int(ep_num)),
-                                None,
-                            )
-                            if match_beat:
-                                voice_start += float(match_beat.get("start_sec") or 0.0)
-                    elif story.audio_url:
-                        voice_sample_url = story.audio_url
-                if is_hindi:
-                    sound_hint = (
-                        "Clear loud Bollywood Hindi voice acting with expressive Indian intonation, natural room tone, minimal background noise"
-                        if dialogue_text
-                        else "Light warm Indian ambient soundscape"
+
+                        # Pick the FIRST clean solo beat (>= 1.5s) spoken by this exact character
+                        # as their permanent voice reference slice for every shot in the story.
+                        if voice_sample_url and speaker_norm and timeline_beats:
+                            speaker_beats = [
+                                b
+                                for b in timeline_beats
+                                if str(b.get("speaker") or "").strip().lower() == speaker_norm
+                            ]
+                            if speaker_beats:
+                                chosen = next(
+                                    (b for b in speaker_beats if float(b.get("duration_sec") or 0.0) >= 1.5),
+                                    speaker_beats[0],
+                                )
+                                b_start = float(chosen.get("start_sec") or 0.0) - ep_beat_offset
+                                b_dur = float(chosen.get("duration_sec") or 3.5)
+                                voice_start = max(0.0, b_start)
+                                voice_dur = max(1.0, min(6.0, b_dur))
+                    if is_hindi:
+                        sound_hint = (
+                            "Clear loud Bollywood Hindi voice acting with expressive Indian intonation, natural room tone, minimal background noise"
+                            if dialogue_text
+                            else "Light warm Indian ambient soundscape"
+                        )
+                    elif is_gujarati:
+                        sound_hint = "Light warm Indian ambient soundscape, no speech"
+                    else:
+                        sound_hint = (
+                            "Clear loud Indian-accent English voice acting (authentic Indian English accent, warm expressive Bollywood cadence), clean crisp dialogue"
+                            if dialogue_text
+                            else "Light warm Indian ambient soundscape"
+                        )
+                    music_hint = "Very soft warm Indian acoustic flute underline, low volume so dialogue stays loud and clear"
+                    ref_char_names = ", ".join(
+                        str(n).strip() for n in (plan.get("reference_character_names") or [])[:3] if str(n).strip()
                     )
-                elif is_gujarati:
-                    sound_hint = "Light warm Indian ambient soundscape, no speech"
-                else:
-                    sound_hint = (
-                        "Clear loud Indian-accent English voice acting (authentic Indian English accent, warm expressive Bollywood cadence), clean crisp dialogue"
-                        if dialogue_text
-                        else "Light warm Indian ambient soundscape"
+                    speaker_clean = str(shot.get("speaker") or "").strip()
+                    claimed_job = WorkerClaimedJob(
+                        story_id=story.id,
+                        shot_number=int(shot["shot_number"]),
+                        prompt=full_prompt,
+                        negative_prompt=get_negative_prompt_for_style(shot_style),
+                        width=width,
+                        height=height,
+                        duration_seconds=min(5.0, max(3.0, float(shot.get("duration_sec") or 4.5))),
+                        fps=16 if "wan" in job_model.lower() else 24,
+                        keyframe_url=shot.get("keyframe_url") or inherited_keyframe,
+                        model=job_model,
+                        aspect_ratio=str(plan.get("aspect_ratio") or "9:16"),
+                        visual_style=shot_style,
+                        dialogue="" if is_gujarati else dialogue_text,
+                        language=story_lang,
+                        reference_image_urls=ref_urls,
+                        ref_names=ref_char_names,
+                        speaker=speaker_clean,
+                        sound_hint=sound_hint,
+                        music_hint=music_hint,
+                        voice_sample_url=voice_sample_url,
+                        voice_start_sec=round(voice_start, 3),
+                        voice_duration_sec=round(voice_dur, 3),
                     )
-                music_hint = "Very soft warm Indian acoustic flute underline, low volume so dialogue stays loud and clear"
-                ref_char_names = ", ".join(
-                    str(n).strip() for n in (plan.get("reference_character_names") or [])[:3] if str(n).strip()
-                )
-                speaker_clean = str(shot.get("speaker") or "").strip()
-                claimed_job = WorkerClaimedJob(
-                    story_id=story.id,
-                    shot_number=int(shot["shot_number"]),
-                    prompt=full_prompt,
-                    negative_prompt=get_negative_prompt_for_style(shot_style),
-                    width=width,
-                    height=height,
-                    duration_seconds=min(5.0, max(3.0, float(shot.get("duration_sec") or 4.5))),
-                    fps=16 if "wan" in job_model.lower() else 24,
-                    keyframe_url=shot.get("keyframe_url"),
-                    model=job_model,
-                    aspect_ratio=str(plan.get("aspect_ratio") or "9:16"),
-                    visual_style=shot_style,
-                    dialogue="" if is_gujarati else dialogue_text,
-                    language=story_lang,
-                    reference_image_urls=ref_urls,
-                    ref_names=ref_char_names,
-                    speaker=speaker_clean,
-                    sound_hint=sound_hint,
-                    music_hint=music_hint,
-                    voice_sample_url=voice_sample_url,
-                    voice_start_sec=round(voice_start, 3),
-                    voice_duration_sec=round(voice_dur, 3),
-                )
     return WorkerClaimResponse(job=claimed_job, pending_count=max(0, pending_total - (1 if claimed_job else 0)))
 
 

@@ -1846,6 +1846,71 @@ function ProductionStudioInner({
               </span>
             </div>
 
+            {/* Two Independent Parallel Worker Status Strip */}
+            <div className="grid sm:grid-cols-2 gap-3">
+              <button
+                type="button"
+                onClick={() => selectFreeFormat("video_3d")}
+                className={`text-left rounded-xl border px-3.5 py-2.5 transition-colors cursor-pointer ${
+                  freeFormat === "video_3d"
+                    ? "border-sv-ink bg-sv-surface"
+                    : "border-sv-border bg-sv-surface-subtle/60 hover:bg-sv-surface"
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2 text-[11.5px]">
+                  <span className="font-medium text-sv-text flex items-center gap-1.5">
+                    <span
+                      className={`size-2 rounded-full ${
+                        gpuStatus?.worker_3d_online ? "bg-emerald-500" : "bg-amber-400"
+                      }`}
+                    />
+                    Worker 1 · Kaggle 3D (MiniMax H3)
+                  </span>
+                  <span className="font-mono text-[10px] text-sv-text-muted">
+                    {gpuStatus?.worker_3d_online ? "ONLINE" : "IDLE"}
+                  </span>
+                </div>
+                <p className="font-mono text-[10.5px] text-sv-text-muted mt-1">
+                  {videoUrl3d
+                    ? "3D MP4 ready"
+                    : plan3d
+                      ? `${plan3d.shots.filter((s) => s.clip_url || s.gif_url).length}/${plan3d.shots.length} clips done`
+                      : "No 3D reel queued yet"}
+                </p>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => selectFreeFormat("video_2d")}
+                className={`text-left rounded-xl border px-3.5 py-2.5 transition-colors cursor-pointer ${
+                  freeFormat === "video_2d"
+                    ? "border-sv-ink bg-sv-surface"
+                    : "border-sv-border bg-sv-surface-subtle/60 hover:bg-sv-surface"
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2 text-[11.5px]">
+                  <span className="font-medium text-sv-text flex items-center gap-1.5">
+                    <span
+                      className={`size-2 rounded-full ${
+                        gpuStatus?.worker_2d_online ? "bg-emerald-500" : "bg-amber-400"
+                      }`}
+                    />
+                    Worker 2 · Colab 2D (Wan 2.1)
+                  </span>
+                  <span className="font-mono text-[10px] text-sv-text-muted">
+                    {gpuStatus?.worker_2d_online ? "ONLINE" : "IDLE"}
+                  </span>
+                </div>
+                <p className="font-mono text-[10.5px] text-sv-text-muted mt-1">
+                  {videoUrl2d
+                    ? "2D MP4 ready"
+                    : plan2d
+                      ? `${plan2d.shots.filter((s) => s.clip_url || s.gif_url).length}/${plan2d.shots.length} clips done`
+                      : "No 2D reel queued yet"}
+                </p>
+              </button>
+            </div>
+
             {freeFormat === "video_2d" ? (
               <div className="space-y-5">
                 <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-3">
@@ -1922,12 +1987,12 @@ function ProductionStudioInner({
                     <div className="flex flex-wrap items-center gap-2 text-[11.5px]">
                       <span
                         className={`size-2 rounded-full ${
-                          gpuStatus?.online ? "bg-emerald-500" : "bg-amber-400"
+                          gpuStatus?.worker_2d_online ? "bg-emerald-500" : "bg-amber-400"
                         }`}
                       />
                       <span className="font-medium text-sv-text">
-                        {gpuStatus?.online
-                          ? `Worker Online · ${gpuStatus.model}${gpuStatus.gpu_name ? ` (${gpuStatus.gpu_name})` : ""}`
+                        {gpuStatus?.worker_2d_online
+                          ? `Colab 2D Worker Online · ${gpuStatus.worker_2d_model || "wan-1.3b-colab-2d-4bit"}${gpuStatus.worker_2d_gpu_name ? ` (${gpuStatus.worker_2d_gpu_name})` : ""}`
                           : "Colab Wan 2.1 2D Worker (waiting for heartbeat)"}
                       </span>
                       <span className="px-2 py-0.5 rounded-full font-mono text-[10px] uppercase tracking-[0.04em] border bg-sv-surface text-sv-text-secondary border-sv-border">

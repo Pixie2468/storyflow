@@ -1480,6 +1480,12 @@ export interface BackendGPUWorkerStatus {
   kaggle_failure_message?: string | null;
   worker_mode?: string;
   last_heartbeat_at?: string | null;
+  worker_2d_online?: boolean;
+  worker_2d_model?: string | null;
+  worker_2d_gpu_name?: string | null;
+  worker_3d_online?: boolean;
+  worker_3d_model?: string | null;
+  worker_3d_gpu_name?: string | null;
 }
 
 export function getGpuWorkerStatusApi() {
