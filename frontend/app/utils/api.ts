@@ -1,6 +1,8 @@
 import type {
   AspectRatio,
   AudioTimelineBeat,
+  AutopilotPlan,
+  AutopilotStageName,
   ComicReelLayout,
   ComicReelPlan,
   ComicReelVisualStyle,
@@ -206,6 +208,7 @@ export interface BackendStory extends BackendStorySummary {
   audio_timeline?: AudioTimelineBeat[] | null;
   comic_reel_plan?: ComicReelPlan | null;
   video_reel_plan?: VideoReelPlan | null;
+  autopilot_plan?: AutopilotPlan | null;
   synopsis: string | null;
   main_plots: string[] | null;
   sub_plots: string[] | null;
@@ -937,6 +940,7 @@ export function mapBackendStoryToProject(
     audioTimeline: story.audio_timeline ?? undefined,
     comicReelPlan: story.comic_reel_plan ?? undefined,
     videoReelPlan: story.video_reel_plan ?? undefined,
+    autopilotPlan: story.autopilot_plan ?? undefined,
     videoUrl: story.video_url ?? undefined,
     createdAt: story.created_at.slice(0, 10),
     updatedAt: story.updated_at.slice(0, 10),
@@ -1583,6 +1587,148 @@ export function publishVideoDirectApi(payload: {
     {
       method: "POST",
       body: JSON.stringify(payload),
+    },
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Voice-to-Board Autopilot API (Sarvam STT + 2-pass JSON/Judge + Step Runner)
+// ---------------------------------------------------------------------------
+
+export interface BackendAutopilotTranscribeResponse {
+  transcript: string;
+  language_code?: string | null;
+  provider: string;
+  model: string;
+}
+
+export interface BackendAutopilotStartResponse {
+  story_id: string;
+  autopilot_plan: AutopilotPlan;
+}
+
+export interface BackendAutopilotStepResponse {
+  story_id: string;
+  executed_stage: AutopilotStageName | null;
+  stage_status: string | null;
+  autopilot_plan: AutopilotPlan;
+  next_stages: AutopilotStageName[];
+  message: string;
+  error?: string | null;
+}
+
+export interface BackendAutopilotStatusResponse {
+  story_id: string;
+  autopilot_plan: AutopilotPlan | null;
+  next_stages: AutopilotStageName[];
+}
+
+export interface BackendAutopilotNextEpisodeResponse {
+  story_id: string;
+  active_episode: number;
+  total_episodes: number;
+  autopilot_plan: AutopilotPlan;
+  next_stages: AutopilotStageName[];
+}
+
+export async function transcribeAutopilotAudioApi(
+  audioBlob: Blob,
+  languageCode: "unknown" | "hi-IN" | "en-IN" | "gu-IN" = "unknown",
+): Promise<BackendAutopilotTranscribeResponse> {
+  const formData = new FormData();
+  const ext = audioBlob.type.includes("mp4")
+    ? "mp4"
+    : audioBlob.type.includes("ogg")
+      ? "ogg"
+      : audioBlob.type.includes("wav")
+        ? "wav"
+        : "webm";
+  formData.append("file", audioBlob, `voice-prompt.${ext}`);
+  formData.append("language_code", languageCode);
+
+  const response = await fetch(`${API_V1}/autopilot/transcribe`, {
+    method: "POST",
+    headers: {
+      ...getAuthHeaders(),
+    },
+    body: formData,
+  });
+
+  let body: unknown = null;
+  try {
+    body = await response.json();
+  } catch {
+    body = null;
+  }
+
+  if (!response.ok) {
+    const errObj =
+      body && typeof body === "object" && "error" in body
+        ? (body as { error?: { code?: string; message?: string } }).error
+        : undefined;
+    throw new ApiError(
+      errObj?.message || `Speech transcription failed (${response.status}).`,
+      response.status,
+      errObj?.code || "transcribe_failed",
+    );
+  }
+  return body as BackendAutopilotTranscribeResponse;
+}
+
+export interface AutopilotOverridesPayload {
+  topic?: string | null;
+  title?: string | null;
+  visual_style?: VideoReelVisualStyle | null;
+  language?: StoryLanguage | null;
+}
+
+export function startAutopilotApi(payload: {
+  transcript: string;
+  overrides?: AutopilotOverridesPayload;
+}) {
+  return apiFetch<BackendAutopilotStartResponse>("/autopilot/start", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function getAutopilotStatusApi(storyId: string) {
+  return apiFetch<BackendAutopilotStatusResponse>(
+    `/stories/${encodeURIComponent(storyId)}/autopilot/status`,
+  );
+}
+
+export function stepAutopilotApi(
+  storyId: string,
+  payload?: { stage?: AutopilotStageName; episode_number?: number },
+) {
+  return apiFetch<BackendAutopilotStepResponse>(
+    `/stories/${encodeURIComponent(storyId)}/autopilot/step`,
+    {
+      method: "POST",
+      body: JSON.stringify(payload ?? {}),
+    },
+  );
+}
+
+export function retryAutopilotStageApi(
+  storyId: string,
+  stage: AutopilotStageName,
+) {
+  return apiFetch<BackendAutopilotStatusResponse>(
+    `/stories/${encodeURIComponent(storyId)}/autopilot/retry`,
+    {
+      method: "POST",
+      body: JSON.stringify({ stage }),
+    },
+  );
+}
+
+export function nextEpisodeAutopilotApi(storyId: string) {
+  return apiFetch<BackendAutopilotNextEpisodeResponse>(
+    `/stories/${encodeURIComponent(storyId)}/autopilot/next-episode`,
+    {
+      method: "POST",
     },
   );
 }

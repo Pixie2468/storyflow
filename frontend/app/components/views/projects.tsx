@@ -163,7 +163,7 @@ export default function ProjectsPage() {
                     <div className="flex flex-wrap items-baseline gap-2.5">
                       <button
                         type="button"
-                        onClick={() => openAt(project, "/script-studio")}
+                        onClick={() => openAt(project, "/production-studio")}
                         className="font-editorial text-[1.5rem] leading-tight text-sv-text hover:text-sv-accent transition-colors text-left cursor-pointer"
                       >
                         {project.title}
@@ -216,13 +216,6 @@ export default function ProjectsPage() {
                   <div className="flex items-center gap-3 text-[12px] font-medium text-sv-text-muted">
                     <button
                       type="button"
-                      onClick={() => openAt(project, "/script-studio")}
-                      className="hover:text-sv-text cursor-pointer"
-                    >
-                      Script
-                    </button>
-                    <button
-                      type="button"
                       onClick={() => openAt(project, "/production-studio")}
                       className="hover:text-sv-text cursor-pointer"
                     >
@@ -247,7 +240,7 @@ export default function ProjectsPage() {
                     )}
                     <button
                       type="button"
-                      onClick={() => openAt(project, "/script-studio")}
+                      onClick={() => openAt(project, "/production-studio")}
                       className="sv-btn-secondary py-1.5 px-3 text-[12px]"
                     >
                       Open
@@ -269,7 +262,7 @@ export default function ProjectsPage() {
               <article key={project.id} className="group flex flex-col">
                 <button
                   type="button"
-                  onClick={() => openAt(project, "/script-studio")}
+                  onClick={() => openAt(project, "/production-studio")}
                   className="relative aspect-[16/10] w-full overflow-hidden rounded-sm border border-sv-border mb-3.5 cursor-pointer"
                 >
                   <FrameArtwork
@@ -323,7 +316,7 @@ export default function ProjectsPage() {
                   </span>
                   <button
                     type="button"
-                    onClick={() => openAt(project, "/script-studio")}
+                    onClick={() => openAt(project, "/production-studio")}
                     className="inline-flex items-center gap-1 font-medium text-sv-text hover:text-sv-accent cursor-pointer"
                   >
                     Open <IconArrowRight className="size-3.5" />

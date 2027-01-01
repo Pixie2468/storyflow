@@ -21,7 +21,6 @@ import { useStoryVerse } from "~/context/storyverse-context";
 const PHASE_LINKS = [
   { label: "Overview", href: "/" },
   { label: "Brief", href: "/story-creation" },
-  { label: "Script", href: "/script-studio" },
   { label: "Cast", href: "/character-vault" },
   { label: "Board", href: "/production-studio" },
   { label: "Release", href: "/distribution" },
@@ -121,7 +120,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   const profileRef = useRef<HTMLDivElement>(null);
 
   const isLoginRoute = pathname === "/login";
-  const isStudioFullBleed = pathname === "/script-studio";
+  const isStudioFullBleed = false;
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {

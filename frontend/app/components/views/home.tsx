@@ -9,9 +9,11 @@ import {
   IconArrowRight,
   IconArrowUpRight,
   IconCheck,
+  IconMic,
   IconPlay,
   IconPlus,
 } from "~/components/icons";
+import { VoiceDirectorModal } from "~/components/voice-director-modal";
 import { useStoryVerse } from "~/context/storyverse-context";
 import type { StoryProject } from "~/data/seed";
 
@@ -22,26 +24,23 @@ function pad2(n: number) {
 function routeForStage(project: StoryProject): string {
   const stage = project.stageLabel.toUpperCase();
   if (stage.includes("CHARACTER")) return "/character-vault";
-  if (stage.includes("STORYBOARD")) return "/production-studio";
   if (stage.includes("EXPORT")) return "/distribution";
-  return "/script-studio";
+  return "/production-studio";
 }
 
 function stageIndex(project: StoryProject): number {
   const stage = project.stageLabel.toUpperCase();
-  if (stage.includes("EXPORT") || stage.includes("PUBLISH")) return 4;
-  if (stage.includes("STORYBOARD")) return 3;
-  if (stage.includes("CHARACTER") || stage.includes("CAST")) return 2;
-  if (stage.includes("SCRIPT")) return 1;
+  if (stage.includes("EXPORT") || stage.includes("PUBLISH")) return 3;
+  if (stage.includes("STORYBOARD") || stage.includes("PRODUCTION") || stage.includes("SCRIPT")) return 2;
+  if (stage.includes("CHARACTER") || stage.includes("CAST")) return 1;
   return 0;
 }
 
 const STATIONS = [
-  { num: "01", label: "Brief", desc: "Premise & tone", to: "/story-creation" },
-  { num: "02", label: "Script", desc: "Scenes & dialogue", to: "/script-studio" },
-  { num: "03", label: "Cast", desc: "Characters & avatars", to: "/character-vault" },
-  { num: "04", label: "Board", desc: "Shots & rendering", to: "/production-studio" },
-  { num: "05", label: "Release", desc: "Publish & schedule", to: "/distribution" },
+  { num: "01", label: "Brief", desc: "Title, idea, 2D/3D", to: "/story-creation" },
+  { num: "02", label: "Cast", desc: "Characters & avatars", to: "/character-vault" },
+  { num: "03", label: "Board", desc: "Auto clips & render", to: "/production-studio" },
+  { num: "04", label: "Release", desc: "Publish & schedule", to: "/distribution" },
 ];
 
 export default function Home() {
@@ -56,6 +55,7 @@ export default function Home() {
   } = useStoryVerse();
   const router = useRouter();
   const [sparkIdea, setSparkIdea] = useState("");
+  const [voiceOpen, setVoiceOpen] = useState(false);
 
   const handleOpenProject = (project: StoryProject, target?: string) => {
     setActiveProjectId(project.id);
@@ -139,6 +139,14 @@ export default function Home() {
             </form>
 
             <div className="flex flex-wrap items-center gap-3 pt-1">
+              <button
+                type="button"
+                onClick={() => setVoiceOpen(true)}
+                className="sv-btn-accent px-5 py-2.5 cursor-pointer"
+              >
+                <IconMic className="size-4" />
+                <span>Speak &amp; create</span>
+              </button>
               <Link href="/story-creation" className="sv-btn-primary px-5 py-2.5">
                 <IconPlus className="size-4" />
                 <span>New story brief</span>
@@ -162,7 +170,7 @@ export default function Home() {
         </section>
 
         <section aria-label="Production pipeline" className="border-y border-sv-border">
-          <div className="grid grid-cols-2 sm:grid-cols-5 divide-y sm:divide-y-0 sm:divide-x divide-sv-border">
+          <div className="grid grid-cols-2 sm:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-sv-border">
             {STATIONS.map((st) => (
               <Link
                 key={st.num}
@@ -185,6 +193,10 @@ export default function Home() {
             ))}
           </div>
         </section>
+        <VoiceDirectorModal
+          open={voiceOpen}
+          onClose={() => setVoiceOpen(false)}
+        />
       </div>
     );
   }
@@ -219,6 +231,14 @@ export default function Home() {
           </div>
 
           <div className="flex flex-wrap items-center gap-3 pt-1">
+            <button
+              type="button"
+              onClick={() => setVoiceOpen(true)}
+              className="sv-btn-accent px-5 py-2.5 text-[13.5px] cursor-pointer"
+            >
+              <IconMic className="size-4" />
+              <span>Speak &amp; create</span>
+            </button>
             <button
               type="button"
               onClick={() => handleOpenProject(activeProject)}
@@ -291,7 +311,7 @@ export default function Home() {
       </section>
 
       <section aria-label="Production pipeline" className="border-y border-sv-border">
-        <div className="grid grid-cols-2 sm:grid-cols-5 divide-y sm:divide-y-0 sm:divide-x divide-sv-border">
+        <div className="grid grid-cols-2 sm:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-sv-border">
           {STATIONS.map((st, idx) => {
             const done = idx < currentStage;
             const active = idx === currentStage;
@@ -470,6 +490,10 @@ export default function Home() {
           </div>
         </aside>
       </section>
+      <VoiceDirectorModal
+        open={voiceOpen}
+        onClose={() => setVoiceOpen(false)}
+      />
     </div>
   );
 }

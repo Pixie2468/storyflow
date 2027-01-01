@@ -112,6 +112,7 @@ class Story(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     audio_timeline: Mapped[list[dict[str, Any]] | None] = mapped_column(JSONB)
     comic_reel_plan: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
     video_reel_plan: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    autopilot_plan: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
     video_url: Mapped[str | None] = mapped_column(String(1024))
 
     status: Mapped[StoryStatus] = mapped_column(

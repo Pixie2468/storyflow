@@ -17,6 +17,7 @@ from storyverse.core.exceptions import register_exception_handlers
 from storyverse.core.logging import configure_logging
 from storyverse.db.session import create_tables, engine
 from storyverse.integrations.storage import resolve_local_media_dir
+from storyverse.modules.autopilot.router import router as autopilot_router
 from storyverse.modules.characters.router import router as characters_router
 from storyverse.modules.distribution.router import router as distribution_router
 from storyverse.modules.jobs.router import router as jobs_router
@@ -76,6 +77,7 @@ def create_app() -> FastAPI:
         }
 
     api_prefix = settings.api_v1_prefix.rstrip("/")
+    app.include_router(autopilot_router, prefix=api_prefix)
     app.include_router(stories_router, prefix=api_prefix)
     app.include_router(scripts_router, prefix=api_prefix)
     app.include_router(characters_router, prefix=api_prefix)

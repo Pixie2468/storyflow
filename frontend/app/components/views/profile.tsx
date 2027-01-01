@@ -176,7 +176,7 @@ export default function ProfileView() {
     [projects],
   );
 
-  const handleOpenProject = (project: StoryProject, target = "/script-studio") => {
+  const handleOpenProject = (project: StoryProject, target = "/production-studio") => {
     setActiveProjectId(project.id);
     router.push(target);
   };
@@ -561,7 +561,7 @@ export default function ProfileView() {
                       <button
                         type="button"
                         onClick={() =>
-                          handleOpenProject(project, "/script-studio")
+                          handleOpenProject(project, "/production-studio")
                         }
                         className="sv-btn-secondary py-1.5 px-3 text-[12px]"
                       >
@@ -654,7 +654,7 @@ export default function ProfileView() {
                         <button
                           type="button"
                           onClick={() =>
-                            handleOpenProject(project, "/script-studio")
+                            handleOpenProject(project, "/production-studio")
                           }
                           className="inline-flex items-center gap-1 font-medium text-sv-text hover:text-sv-accent cursor-pointer"
                         >
@@ -707,7 +707,7 @@ export default function ProfileView() {
                       <button
                         type="button"
                         onClick={() =>
-                          handleOpenProject(project, "/script-studio")
+                          handleOpenProject(project, "/production-studio")
                         }
                         className="sv-btn-secondary py-1.5 px-3 text-[12px] shrink-0"
                       >

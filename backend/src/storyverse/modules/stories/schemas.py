@@ -296,6 +296,7 @@ class StoryResponse(StorySummaryResponse):
     audio_timeline: list[dict[str, Any]] | None = None
     comic_reel_plan: dict[str, Any] | None = None
     video_reel_plan: dict[str, Any] | None = None
+    autopilot_plan: dict[str, Any] | None = None
     synopsis: str | None
     main_plots: list[str] | None
     sub_plots: list[str] | None

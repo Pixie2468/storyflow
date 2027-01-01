@@ -135,21 +135,19 @@ _WORKER_HEARTBEATS: dict[str, dict[str, Any]] = {
 
 
 def record_worker_heartbeat(payload: WorkerHeartbeatRequest) -> dict[str, Any]:
-    """Track latest outbound heartbeat per worker lane (2d Colab / 3d Kaggle)."""
+    """Track latest outbound heartbeat for the unified Kaggle MiniMax H3 worker (serves both 2D & 3D)."""
     now_iso = datetime.now(UTC).isoformat()
     model_name = str(payload.model or settings.gpu_worker_model)
     entry = {
         "at": now_iso,
-        "gpu_name": payload.gpu_name or "Kaggle/Colab GPU",
+        "gpu_name": payload.gpu_name or "Kaggle GPU",
         "model": model_name,
         "queue_size": payload.queue_size,
     }
     _WORKER_HEARTBEAT.update(entry)
-    lower = model_name.lower()
-    if "2d" in lower or "colab" in lower:
-        _WORKER_HEARTBEATS["2d"].update(entry)
-    else:
-        _WORKER_HEARTBEATS["3d"].update(entry)
+    # Unified worker pool: MiniMax H3 renders both 2D and 3D shots from the same queue.
+    _WORKER_HEARTBEATS["2d"].update(entry)
+    _WORKER_HEARTBEATS["3d"].update(entry)
     return {"status": "ok", "last_heartbeat_at": now_iso}
 
 
@@ -3209,16 +3207,11 @@ async def submit_ai_video_shots(
                 next_submit_at = (datetime.now(UTC) + timedelta(seconds=30)).isoformat()
                 failures.append(f"Shot 1 deferred (will retry on ZSky): {z_exc}")
     elif use_headless_kaggle:
-        # Outbound polling mode: shots stay `pending`; only auto-start Kaggle for 3D jobs
-        # (Colab runs 2D jobs via `?style_bucket=2d`).
-        if (
-            _reel_bucket(payload.visual_style) == "3d"
-            and not _is_worker_lane_recent("3d")
-            and is_kaggle_auto_start_configured(settings)
-        ):
+        # Unified outbound polling pool: Kaggle MiniMax H3 renders BOTH 2D and 3D jobs.
+        if not _is_headless_worker_recent() and is_kaggle_auto_start_configured(settings):
             ok, msg = await trigger_kaggle_kernel(settings)
             auto_started_kaggle = ok
-            kaggle_last_triggered_at = now.isoformat() if "now" in locals() else datetime.now(UTC).isoformat()
+            kaggle_last_triggered_at = datetime.now(UTC).isoformat()
             if not ok:
                 failures.append(f"Kaggle auto-start warning: {msg}")
     else:
@@ -3989,7 +3982,9 @@ async def _supersede_other_gpu_queues(
     )
     others = list((await db.execute(stmt)).scalars().all())
     superseded_count = 0
-    target_buckets = [style_bucket] if style_bucket in {"2d", "3d"} else ["3d", "2d"]
+    # Unified Kaggle MiniMax H3 queue: supersede older unfinished 2D & 3D GPU jobs globally.
+    _ = style_bucket
+    target_buckets = ["3d", "2d"]
     for old in others:
         top_old_plan = dict(old.video_reel_plan or {})
         story_dirty = False
@@ -4082,7 +4077,10 @@ async def claim_next_worker_shot(
     stmt = select(Story).where(Story.video_reel_plan.isnot(None)).order_by(Story.updated_at.desc())
     stories = list((await db.execute(stmt)).scalars().all())
     normalized_bucket = (style_bucket or "all").strip().lower()
-    buckets_to_scan = [normalized_bucket] if normalized_bucket in {"2d", "3d"} else ["3d", "2d"]
+    # Unified Kaggle MiniMax H3 queue: always scan both 2D and 3D jobs regardless of
+    # query param so existing notebooks sending `?style_bucket=3d` seamlessly serve 2D too.
+    _ = normalized_bucket
+    buckets_to_scan = ["3d", "2d"]
 
     def _lane_candidates() -> list[tuple[str, Story, str, dict[str, Any]]]:
         items: list[tuple[str, Story, str, dict[str, Any]]] = []
@@ -4181,9 +4179,9 @@ async def claim_next_worker_shot(
     if stitch_only:
         return WorkerClaimResponse(stitch_job=None, pending_count=0)
 
-    # 2. Enforce STRICT single-active-pool per lane (`2d` or `3d`):
-    # Keep ONLY the newest active story per bucket and auto-cancel every older/paused/stale
-    # pool in that same bucket right away so restarted notebooks NEVER pull ghost old jobs!
+    # 2. Enforce STRICT single-active-pool globally across the unified MiniMax H3 worker:
+    # Keep ONLY the newest active story (whether 2D or 3D) and auto-cancel every older
+    # unfinished GPU queue so restarted notebooks NEVER pull ghost old jobs!
     def _is_gpu_lane(p: dict[str, Any]) -> bool:
         lk = str(p.get("locked_provider") or p.get("provider") or "")
         return (bool(p.get("race_mode")) and "selfhost_gpu" in (p.get("racers") or [])) or (
@@ -4204,21 +4202,19 @@ async def claim_next_worker_shot(
                 return True
         return False
 
-    active_winner_by_bucket: dict[str, uuid.UUID] = {}
+    active_winner: tuple[uuid.UUID, str] | None = None
     for _prio, st, bkt, pl in candidates:
-        if bkt in active_winner_by_bucket:
-            continue
         if str(pl.get("pipeline_status") or "").lower() in {"paused", "cancelled"}:
             continue
         if not _is_gpu_lane(pl):
             continue
         if _has_unfinished_gpu_shot(pl):
-            active_winner_by_bucket[bkt] = st.id
+            active_winner = (st.id, bkt)
+            break
 
     pruned_any = False
     for _prio, st, bkt, pl in candidates:
-        winner_id = active_winner_by_bucket.get(bkt)
-        if winner_id is None or st.id == winner_id:
+        if active_winner is None or (st.id == active_winner[0] and bkt == active_winner[1]):
             continue
         if not _has_unfinished_gpu_shot(pl) and pl.get("stitch_status") != "pending":
             continue
@@ -4235,7 +4231,7 @@ async def claim_next_worker_shot(
             if (sh.get("status") or "pending") in {"pending", "queued", "running"}:
                 sh["status"] = "cancelled"
                 sh["claimed_at"] = None
-                sh["error"] = f"Auto-cancelled — {bkt.upper()} worker switched to newest active story."
+                sh["error"] = "Auto-cancelled — Kaggle MiniMax worker switched to newest active story."
                 dirty = True
             attempts = dict(sh.get("attempts") or {})
             if isinstance(attempts.get("selfhost_gpu"), dict):
@@ -4243,14 +4239,14 @@ async def claim_next_worker_shot(
                 if ga.get("status") in {"pending", "queued", "running"}:
                     ga["status"] = "cancelled"
                     ga["claimed_at"] = None
-                    ga["error"] = f"Auto-cancelled — {bkt.upper()} worker switched to newest active story."
+                    ga["error"] = "Auto-cancelled — Kaggle MiniMax worker switched to newest active story."
                     attempts["selfhost_gpu"] = ga
                     sh["attempts"] = attempts
                     dirty = True
         if dirty:
             pl["shots"] = p_shots
             pl["pipeline_status"] = "cancelled"
-            pl["status_message"] = f"Auto-cancelled — {bkt.upper()} worker switched to newest active story."
+            pl["status_message"] = "Auto-cancelled — Kaggle MiniMax worker switched to newest active story."
             st.video_reel_plan = _save_bucket_plan(dict(st.video_reel_plan or {}), bkt, pl)
             pruned_any = True
     if pruned_any:
@@ -4263,11 +4259,11 @@ async def claim_next_worker_shot(
             if str(pl.get("pipeline_status") or "").lower() not in {"paused", "cancelled"}
         ]
 
-    # 3. Claim the next pending shot strictly from the winning active story for each lane!
+    # 3. Claim the next pending shot strictly from the single winning active story!
     claimed_job: WorkerClaimedJob | None = None
     for _prio, story, bkt, plan in candidates:
         if True:
-            if active_winner_by_bucket.get(bkt) != story.id:
+            if active_winner is None or story.id != active_winner[0] or bkt != active_winner[1]:
                 continue
             if str(plan.get("pipeline_status") or "").lower() in {"paused", "cancelled"}:
                 continue
@@ -4281,9 +4277,9 @@ async def claim_next_worker_shot(
             for shot in shots:
                 if shot.get("clip_url") or shot.get("gif_url"):
                     continue
-                # MiniMax H3 3D clips on Kaggle T4x2 legitimately take 6-15 min each!
-                # Never reclaim a healthy running 3D clip after 5 min (or it restarts from Shot 1).
-                stale_limit_s = 1800 if bkt == "3d" else 600
+                # Unified MiniMax H3 clips (both 2D and 3D) on Kaggle T4x2 take 6-15 min each!
+                # Never reclaim a healthy running clip after 10 min (or it restarts from Shot 1).
+                stale_limit_s = 1800
 
                 def _is_stale_running(claimed_raw: Any, max_age_s: int = stale_limit_s) -> bool:
                     if not isinstance(claimed_raw, str) or not claimed_raw:
@@ -4681,21 +4677,34 @@ async def complete_worker_shot(
 
     top_plan = dict(story.video_reel_plan or {})
     normalized_bucket = (style_bucket or "all").strip().lower()
-    if normalized_bucket in {"2d", "3d"}:
-        target_bucket = normalized_bucket
-    else:
-        # Back-compat guard for older notebooks without `?style_bucket=`:
-        # pick the lane where this exact shot is currently running.
-        target_bucket = _reel_bucket(top_plan)
-        for cand_bkt in ("3d", "2d"):
+    # Unified queue resolver: prefer a lane where this exact shot is currently running (not yet done),
+    # falling back to requested bucket or the top-level reel bucket.
+    target_bucket = _reel_bucket(top_plan)
+    scan_order = (
+        [normalized_bucket] + [b for b in ("3d", "2d") if b != normalized_bucket]
+        if normalized_bucket in {"2d", "3d"}
+        else ["3d", "2d"]
+    )
+    matched_running = False
+    for cand_bkt in scan_order:
+        cand_plan = _get_bucket_plan(top_plan, cand_bkt)
+        if not cand_plan:
+            continue
+        cand_shot = next(
+            (s for s in (cand_plan.get("shots") or []) if int(s.get("shot_number") or 0) == shot_number),
+            None,
+        )
+        if cand_shot and not cand_shot.get("clip_url") and cand_shot.get("status") == "running":
+            target_bucket = cand_bkt
+            matched_running = True
+            break
+    if not matched_running:
+        for cand_bkt in scan_order:
             cand_plan = _get_bucket_plan(top_plan, cand_bkt)
-            if not cand_plan:
-                continue
-            cand_shot = next(
-                (s for s in (cand_plan.get("shots") or []) if int(s.get("shot_number") or 0) == shot_number),
-                None,
-            )
-            if cand_shot and not cand_shot.get("clip_url") and cand_shot.get("status") == "running":
+            if cand_plan and any(
+                int(s.get("shot_number") or 0) == shot_number
+                for s in (cand_plan.get("shots") or [])
+            ):
                 target_bucket = cand_bkt
                 break
     plan = _get_bucket_plan(top_plan, target_bucket) or dict(top_plan)
@@ -4744,7 +4753,7 @@ async def complete_worker_shot(
     await db.flush()
 
     all_done = all(s.get("clip_url") or s.get("gif_url") for s in shots)
-    if all_done and target_bucket == _reel_bucket(top_plan) and not story.video_url:
+    if all_done and target_bucket == _reel_bucket(top_plan) and not updated_bucket_plan.get("video_url"):
         await _maybe_auto_render_mp4(db, storage=storage, story=story)
 
     return {
@@ -4774,7 +4783,34 @@ async def fail_worker_shot(
 
     top_plan = dict(story.video_reel_plan or {})
     normalized_bucket = (style_bucket or "all").strip().lower()
-    target_bucket = normalized_bucket if normalized_bucket in {"2d", "3d"} else _reel_bucket(top_plan)
+    target_bucket = _reel_bucket(top_plan)
+    scan_order = (
+        [normalized_bucket] + [b for b in ("3d", "2d") if b != normalized_bucket]
+        if normalized_bucket in {"2d", "3d"}
+        else ["3d", "2d"]
+    )
+    matched_running = False
+    for cand_bkt in scan_order:
+        cand_plan = _get_bucket_plan(top_plan, cand_bkt)
+        if not cand_plan:
+            continue
+        cand_shot = next(
+            (s for s in (cand_plan.get("shots") or []) if int(s.get("shot_number") or 0) == shot_number),
+            None,
+        )
+        if cand_shot and not cand_shot.get("clip_url") and cand_shot.get("status") == "running":
+            target_bucket = cand_bkt
+            matched_running = True
+            break
+    if not matched_running:
+        for cand_bkt in scan_order:
+            cand_plan = _get_bucket_plan(top_plan, cand_bkt)
+            if cand_plan and any(
+                int(s.get("shot_number") or 0) == shot_number
+                for s in (cand_plan.get("shots") or [])
+            ):
+                target_bucket = cand_bkt
+                break
     plan = _get_bucket_plan(top_plan, target_bucket) or dict(top_plan)
     shots = [dict(s) for s in (plan.get("shots") or [])]
     target = next((s for s in shots if int(s.get("shot_number") or 0) == shot_number), None)

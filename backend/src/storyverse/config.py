@@ -84,6 +84,7 @@ class Settings(BaseSettings):
     sarvam_api_key: str = ""
     sarvam_base_url: str = "https://api.sarvam.ai"
     sarvam_tts_model: str = "bulbul:v4-flash"
+    sarvam_stt_model: str = "saaras:v4"
     sarvam_default_voice: str = "shubh_en_narration"
     deepgram_api_key: str = ""
     deepgram_tts_model: str = "aura-2-thalia-en"

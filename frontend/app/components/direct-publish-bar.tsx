@@ -15,6 +15,8 @@ interface DirectPublishBarProps {
   videoUrl: string;
   defaultTitle: string;
   defaultDescription?: string;
+  defaultTags?: string[];
+  defaultPlatforms?: DirectSocialPlatform[];
   label?: string;
   onNotify?: (message: string, tone?: "success" | "info") => void;
 }
@@ -34,24 +36,50 @@ export function DirectPublishBar({
   videoUrl,
   defaultTitle,
   defaultDescription = "",
+  defaultTags,
+  defaultPlatforms,
   label = "Video",
   onNotify,
 }: DirectPublishBarProps) {
   const [open, setOpen] = useState(false);
   const [channels, setChannels] = useState<ChannelStatusItem[]>([]);
-  const [selected, setSelected] = useState<DirectSocialPlatform[]>([
-    "youtube",
-    "instagram",
-    "facebook",
-  ]);
+  const [selected, setSelected] = useState<DirectSocialPlatform[]>(
+    defaultPlatforms && defaultPlatforms.length > 0
+      ? defaultPlatforms
+      : ["youtube", "instagram", "facebook"],
+  );
   const [title, setTitle] = useState(defaultTitle.slice(0, 100));
   const [description, setDescription] = useState(defaultDescription.slice(0, 2200));
+  const [tagsText, setTagsText] = useState(
+    (defaultTags && defaultTags.length > 0
+      ? defaultTags
+      : ["storyflow", "animation", "shorts"]
+    ).join(", "),
+  );
   const [publishing, setPublishing] = useState(false);
   const [results, setResults] = useState<DirectPublishResult[]>([]);
 
   useEffect(() => {
     setTitle(defaultTitle.slice(0, 100));
   }, [defaultTitle]);
+
+  useEffect(() => {
+    if (defaultDescription) {
+      setDescription(defaultDescription.slice(0, 2200));
+    }
+  }, [defaultDescription]);
+
+  useEffect(() => {
+    if (defaultTags && defaultTags.length > 0) {
+      setTagsText(defaultTags.join(", "));
+    }
+  }, [defaultTags]);
+
+  useEffect(() => {
+    if (defaultPlatforms && defaultPlatforms.length > 0) {
+      setSelected(defaultPlatforms);
+    }
+  }, [defaultPlatforms]);
 
   useEffect(() => {
     if (!open) return;
@@ -74,12 +102,16 @@ export function DirectPublishBar({
     setPublishing(true);
     setResults([]);
     try {
+      const parsedTags = tagsText
+        .split(",")
+        .map((t) => t.trim().replace(/^#/, ""))
+        .filter(Boolean);
       const res = await publishVideoDirectApi({
         story_id: storyId,
         video_url: videoUrl,
         title: title.trim() || defaultTitle.slice(0, 100),
         description: description.trim(),
-        tags: ["storyflow", "animation", "shorts"],
+        tags: parsedTags.length > 0 ? parsedTags : ["storyflow", "shorts"],
         platforms: selected,
         privacy_status: "public",
         share_to_feed: true,
@@ -173,6 +205,13 @@ export function DirectPublishBar({
               className="sv-input px-3 py-1.5 text-xs"
             />
           </div>
+          <input
+            type="text"
+            value={tagsText}
+            onChange={(e) => setTagsText(e.target.value)}
+            placeholder="Tags (comma-separated, e.g. horror, hindi, reels)"
+            className="sv-input w-full px-3 py-1.5 text-xs font-mono"
+          />
 
           {channels.some((c) => !c.configured) && (
             <p className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">

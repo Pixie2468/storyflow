@@ -267,6 +267,76 @@ export interface ProductionSettings {
   videoResolution: string;
 }
 
+export type AutopilotStageName =
+  | "enhance_prompt"
+  | "outline"
+  | "scripts"
+  | "metadata"
+  | "thumbnail"
+  | "characters"
+  | "audio"
+  | "submit_video";
+
+export type AutopilotStageStatus =
+  | "pending"
+  | "running"
+  | "completed"
+  | "skipped"
+  | "failed";
+
+export interface AutopilotStageState {
+  status: AutopilotStageStatus;
+  error?: string | null;
+  updated_at?: string;
+}
+
+export interface AutopilotFieldSource {
+  source: "user" | "judge" | "default";
+  value: unknown;
+  reason?: string | null;
+}
+
+export interface AutopilotSocialMetadata {
+  title: string;
+  description: string;
+  tags: string[];
+  hook_caption?: string;
+  thumbnail_prompt: string;
+}
+
+export interface AutopilotPlan {
+  enabled: boolean;
+  status: "running" | "generating_clips" | "ready_for_review" | "failed";
+  raw_transcript: string;
+  user_slots: Record<string, unknown>;
+  resolved_slots: {
+    topic: string;
+    title: string;
+    genre: string;
+    format: StoryFormat;
+    episode_count: number;
+    duration_preset: string;
+    target_duration_seconds: number;
+    language: StoryLanguage;
+    visual_style: VideoReelVisualStyle;
+    aspect_ratio: AspectRatio;
+    voice_mode: "multi_voice" | "narrator";
+    include_sfx: boolean;
+    include_follow_cta: boolean;
+    target_platforms: ("youtube" | "instagram" | "facebook")[];
+  };
+  field_sources: Record<string, AutopilotFieldSource>;
+  social_metadata: AutopilotSocialMetadata | null;
+  target_platforms: ("youtube" | "instagram" | "facebook")[];
+  active_episode: number;
+  total_episodes: number;
+  completed_episodes: number[];
+  auto_publish?: boolean;
+  stages: Record<AutopilotStageName, AutopilotStageState>;
+  last_error?: string | null;
+  updated_at?: string;
+}
+
 export interface StoryProject {
   id: string;
   backendId?: string;
@@ -293,6 +363,7 @@ export interface StoryProject {
   audioTimeline?: AudioTimelineBeat[];
   comicReelPlan?: ComicReelPlan;
   videoReelPlan?: VideoReelPlan;
+  autopilotPlan?: AutopilotPlan;
   videoUrl?: string;
   createdAt: string;
   updatedAt: string;

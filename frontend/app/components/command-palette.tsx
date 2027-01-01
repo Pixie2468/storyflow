@@ -76,18 +76,10 @@ export function CommandPalette({
         action: () => router.push("/"),
       },
       {
-        id: "nav-script",
-        group: "Navigate",
-        label: "Script",
-        hint: "Step 02",
-        Icon: IconFileText,
-        action: () => router.push("/script-studio"),
-      },
-      {
         id: "nav-cast",
         group: "Navigate",
         label: "Cast",
-        hint: "Step 03",
+        hint: "Step 02",
         Icon: IconVoice,
         action: () => router.push("/character-vault"),
       },
@@ -95,7 +87,7 @@ export function CommandPalette({
         id: "nav-prod",
         group: "Navigate",
         label: "Board",
-        hint: "Step 04",
+        hint: "Step 03",
         Icon: IconClapperboard,
         action: () => router.push("/production-studio"),
       },
@@ -103,7 +95,7 @@ export function CommandPalette({
         id: "nav-dist",
         group: "Navigate",
         label: "Release",
-        hint: "Step 05",
+        hint: "Step 04",
         Icon: IconCalendar,
         action: () => router.push("/distribution"),
       },
@@ -142,7 +134,7 @@ export function CommandPalette({
       action: () => {
         setActiveProjectId(p.id);
         notify(`Switched to "${p.title}"`);
-        router.push("/script-studio");
+        router.push("/production-studio");
       },
     }));
 
