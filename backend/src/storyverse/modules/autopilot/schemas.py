@@ -159,6 +159,7 @@ class AutopilotParseResponse(BaseModel):
 class AutopilotStartRequest(BaseModel):
     transcript: str = Field(min_length=3, max_length=4000)
     overrides: RawSpokenSlots | None = None
+    auto_schedule: bool = False
 
 
 class AutopilotStartResponse(BaseModel):

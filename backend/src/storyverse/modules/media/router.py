@@ -508,10 +508,11 @@ async def download_story_video_endpoint(
 
 @router.get("/media/gpu-worker/status", response_model=GPUWorkerStatusResponse)
 async def get_gpu_worker_status_endpoint(
+    db: Annotated[AsyncSession, Depends(get_db)],
     video_provider: Annotated[VideoProvider, Depends(get_video_provider)],
 ) -> GPUWorkerStatusResponse:
-    """Check GPU worker health (local dev only; reports Gemini production status on Vercel)."""
-    return await service.get_gpu_worker_status(video_provider=video_provider)
+    """Check GPU worker health (reads persisted Postgres heartbeat across serverless instances)."""
+    return await service.get_gpu_worker_status(video_provider=video_provider, db=db)
 
 
 @router.post(
@@ -618,10 +619,11 @@ async def resume_ai_video_shots_endpoint(
 @router.post("/media/worker/heartbeat")
 async def worker_heartbeat_endpoint(
     payload: WorkerHeartbeatRequest,
+    db: Annotated[AsyncSession, Depends(get_db)],
     _: Annotated[None, Depends(_verify_worker_secret)],
 ) -> dict:
-    """Record live heartbeat from an outbound-polling Kaggle/Colab GPU worker."""
-    return service.record_worker_heartbeat(payload)
+    """Record live heartbeat from an outbound-polling Kaggle/Colab GPU worker in Postgres."""
+    return await service.record_worker_heartbeat(db, payload)
 
 
 @router.post("/media/worker/claim", response_model=WorkerClaimResponse)
@@ -748,7 +750,20 @@ async def worker_fail_stitch_endpoint(
 async def cron_advance_videos_endpoint(
     db: Annotated[AsyncSession, Depends(get_db)],
     storage: Annotated[MediaStorage, Depends(get_media_storage)],
+    llm: Annotated[LLMProvider, Depends(get_llm_provider)],
+    image_provider: Annotated[ImageProvider, Depends(get_image_provider)],
+    audio_provider: Annotated[AudioProvider, Depends(get_audio_provider)],
+    sfx_provider: Annotated[SFXProvider, Depends(get_sfx_provider)],
+    video_provider: Annotated[VideoProvider, Depends(get_video_provider)],
     _: Annotated[None, Depends(_verify_worker_secret)],
 ) -> dict:
-    """Advance all active Agnes queues in the background (safe for 60+ min wait times)."""
-    return await service.advance_all_active_video_plans(db, storage=storage)
+    """Advance active video queues and stale autopilot runs (safe for closed tabs)."""
+    return await service.advance_all_active_video_plans(
+        db,
+        storage=storage,
+        llm=llm,
+        image_provider=image_provider,
+        audio_provider=audio_provider,
+        sfx_provider=sfx_provider,
+        video_provider=video_provider,
+    )

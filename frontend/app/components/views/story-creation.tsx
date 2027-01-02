@@ -80,6 +80,7 @@ export default function StoryCreation() {
   const [enhancing, setEnhancing] = useState(false);
   const [enhancedApplied, setEnhancedApplied] = useState(false);
   const [originalDescription, setOriginalDescription] = useState<string | null>(null);
+  const [autoSchedule, setAutoSchedule] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
@@ -293,6 +294,7 @@ export default function StoryCreation() {
           visual_style: visualStyle,
           language,
         },
+        auto_schedule: autoSchedule,
       });
       const loaded = await refreshBackendProject(res.story_id);
       setActiveProjectId(loaded?.id ?? res.story_id);
@@ -667,6 +669,19 @@ export default function StoryCreation() {
               </li>
             ))}
           </ul>
+
+          <label className="flex items-start gap-2.5 rounded-lg border border-sv-border bg-sv-surface-subtle/60 p-3 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={autoSchedule}
+              onChange={(e) => setAutoSchedule(e.target.checked)}
+              className="accent-sv-accent size-4 mt-0.5 cursor-pointer"
+            />
+            <span className="text-[12px] leading-snug text-sv-text-secondary">
+              <strong className="text-sv-text font-medium">Auto-schedule Episode 1</strong>{" "}
+              once the final video finishes rendering (2h buffer so you can preview first).
+            </span>
+          </label>
 
           <button
             type="submit"

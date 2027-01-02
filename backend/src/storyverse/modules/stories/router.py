@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from storyverse.core.auth import CurrentUser
 from storyverse.core.pagination import PaginatedResponse
+from storyverse.core.rate_limit import rate_limit
 from storyverse.db.session import get_db
 from storyverse.integrations.llm.base import LLMProvider
 from storyverse.integrations.llm.litellm_client import get_llm_provider
@@ -30,7 +31,11 @@ from storyverse.modules.stories.schemas import (
 router = APIRouter(prefix="/stories", tags=["Stories"])
 
 
-@router.post("/ideas/generate", response_model=StoryIdeaResponse)
+@router.post(
+    "/ideas/generate",
+    response_model=StoryIdeaResponse,
+    dependencies=[Depends(rate_limit(scope="stories_ideas", max_requests=15, window_seconds=60))],
+)
 async def generate_story_idea_endpoint(
     payload: StoryIdeaRequest,
     user: CurrentUser,
@@ -48,7 +53,11 @@ async def generate_story_idea_endpoint(
     )
 
 
-@router.post("/prompt/enhance", response_model=PromptEnhanceResponse)
+@router.post(
+    "/prompt/enhance",
+    response_model=PromptEnhanceResponse,
+    dependencies=[Depends(rate_limit(scope="stories_enhance", max_requests=20, window_seconds=60))],
+)
 async def enhance_prompt_endpoint(
     payload: PromptEnhanceRequest,
     user: CurrentUser,

@@ -352,6 +352,18 @@ CREATE POLICY "release_todos_owner_all" ON public.release_todos
   USING (owner_id = (select auth.uid())::text)
   WITH CHECK (owner_id = (select auth.uid())::text);
 
+-- Persisted GPU worker heartbeat state (replaces in-memory serverless dict; backend-only)
+CREATE TABLE IF NOT EXISTS public.worker_state (
+  key VARCHAR(64) PRIMARY KEY,
+  gpu_name VARCHAR(200),
+  model VARCHAR(160),
+  queue_size INTEGER NOT NULL DEFAULT 0,
+  last_heartbeat_at TIMESTAMPTZ,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+ALTER TABLE IF EXISTS public.worker_state ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON TABLE public.worker_state FROM anon, authenticated, public;
+
 -- Optional: Clean all existing rows to start completely fresh
 -- TRUNCATE TABLE
 --   public.storyboard_frames,

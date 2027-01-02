@@ -1685,6 +1685,7 @@ export interface AutopilotOverridesPayload {
 export function startAutopilotApi(payload: {
   transcript: string;
   overrides?: AutopilotOverridesPayload;
+  auto_schedule?: boolean;
 }) {
   return apiFetch<BackendAutopilotStartResponse>("/autopilot/start", {
     method: "POST",
@@ -2031,6 +2032,27 @@ export function getReleaseAnalyticsApi() {
 
 export function syncReleaseAnalyticsApi() {
   return apiFetch<{ synced_count: number }>("/distribution/analytics/sync", {
+    method: "POST",
+  });
+}
+
+export interface DistributionOAuthStatus {
+  youtube_oauth_ready: boolean;
+  meta_oauth_ready: boolean;
+}
+
+export function getDistributionOAuthStatusApi() {
+  return apiFetch<DistributionOAuthStatus>("/distribution/oauth/status");
+}
+
+export function startYouTubeOAuthApi() {
+  return apiFetch<{ auth_url: string }>("/distribution/oauth/youtube/start", {
+    method: "POST",
+  });
+}
+
+export function startMetaOAuthApi() {
+  return apiFetch<{ auth_url: string }>("/distribution/oauth/meta/start", {
     method: "POST",
   });
 }

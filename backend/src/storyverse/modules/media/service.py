@@ -111,9 +111,19 @@ from storyverse.modules.media.schemas import (
     WorkerStitchClip,
     WorkerStitchJob,
 )
+from storyverse.core.notifications import send_video_ready_email
+from storyverse.modules.distribution.models import (
+    PublishStatus,
+    ReleaseItem,
+    SocialPlatform,
+)
 from storyverse.modules.media.sound_design import (
     plan_scene_sounds_heuristic,
     synthesize_episodes_with_sound_design,
+)
+from storyverse.modules.media.worker_state import (
+    load_worker_heartbeat,
+    save_worker_heartbeat,
 )
 from storyverse.modules.scripts import service as scripts_service
 from storyverse.modules.stories import service as stories_service
@@ -134,21 +144,38 @@ _WORKER_HEARTBEATS: dict[str, dict[str, Any]] = {
 }
 
 
-def record_worker_heartbeat(payload: WorkerHeartbeatRequest) -> dict[str, Any]:
-    """Track latest outbound heartbeat for the unified Kaggle MiniMax H3 worker (serves both 2D & 3D)."""
-    now_iso = datetime.now(UTC).isoformat()
+async def _refresh_worker_heartbeat(db: AsyncSession | None) -> dict[str, Any]:
+    """Hydrate in-process heartbeat cache from Postgres so serverless lambdas stay in sync."""
+    if db is not None:
+        try:
+            row = await load_worker_heartbeat(db)
+            if row:
+                _WORKER_HEARTBEAT.update(row)
+                _WORKER_HEARTBEATS["2d"].update(row)
+                _WORKER_HEARTBEATS["3d"].update(row)
+        except Exception as exc:
+            logger.debug("Worker heartbeat DB refresh skipped: %s", exc)
+    return dict(_WORKER_HEARTBEAT)
+
+
+async def record_worker_heartbeat(
+    db: AsyncSession,
+    payload: WorkerHeartbeatRequest,
+) -> dict[str, Any]:
+    """Persist latest outbound heartbeat for the unified Kaggle MiniMax H3 worker in Postgres."""
     model_name = str(payload.model or settings.gpu_worker_model)
-    entry = {
-        "at": now_iso,
-        "gpu_name": payload.gpu_name or "Kaggle GPU",
-        "model": model_name,
-        "queue_size": payload.queue_size,
-    }
+    gpu_name = payload.gpu_name or "Kaggle GPU"
+    entry = await save_worker_heartbeat(
+        db,
+        gpu_name=gpu_name,
+        model=model_name,
+        queue_size=payload.queue_size,
+    )
     _WORKER_HEARTBEAT.update(entry)
     # Unified worker pool: MiniMax H3 renders both 2D and 3D shots from the same queue.
     _WORKER_HEARTBEATS["2d"].update(entry)
     _WORKER_HEARTBEATS["3d"].update(entry)
-    return {"status": "ok", "last_heartbeat_at": now_iso}
+    return {"status": "ok", "last_heartbeat_at": entry["at"]}
 
 
 def _is_worker_lane_recent(bucket: str, max_age_seconds: int = 180) -> bool:
@@ -1749,6 +1776,7 @@ async def render_story_video_mp4(
     total_dur = round(sum(float(s.get("duration_sec") or 4.5) for s in ready_shots), 2)
 
     if not is_ffmpeg_available():
+        await _refresh_worker_heartbeat(db)
         gh_ready = is_github_stitch_configured(settings)
         kaggle_ready = is_kaggle_auto_start_configured(settings) or _is_headless_worker_recent()
         if not gh_ready and not kaggle_ready:
@@ -1874,6 +1902,7 @@ async def render_story_video_mp4(
     )
     total_dur = round(sum(d for _b, d, _e in shot_clips), 2)
     await db.flush()
+    await _on_video_stitch_completed(db, story, public_url)
 
     await jobs_service.complete_job(
         db,
@@ -1905,8 +1934,10 @@ def _zsky_mode(app_settings=settings) -> str | None:
 async def get_gpu_worker_status(
     *,
     video_provider: VideoProvider,
+    db: AsyncSession | None = None,
 ) -> GPUWorkerStatusResponse:
     """Return unified status for Agnes AI -> ZSky AI -> headless Kaggle Wan 1.3B worker."""
+    await _refresh_worker_heartbeat(db)
     agnes_configured = bool(settings.agnes_api_key.strip())
     zsky_configured = _is_zsky_configured(settings)
     zsky_mode = _zsky_mode(settings)
@@ -2400,6 +2431,7 @@ async def _maybe_auto_render_mp4(
     if not is_ffmpeg_available():
         if plan.get("stitch_status") in {"pending", "running", "completed"}:
             return
+        await _refresh_worker_heartbeat(db)
         gh_ready = is_github_stitch_configured(settings)
         kaggle_ready = is_kaggle_auto_start_configured(settings) or _is_headless_worker_recent()
         if gh_ready or kaggle_ready:
@@ -2477,6 +2509,7 @@ async def _maybe_auto_render_mp4(
             "status_message": f"All {len(shots)} clips stitched into final MP4!",
         }
         await db.flush()
+        await _on_video_stitch_completed(db, story, public_url)
     except Exception as exc:
         logger.warning("Auto-render MP4 skipped for story %s: %s", story.id, exc)
 
@@ -2605,6 +2638,7 @@ async def _switch_story_to_kaggle(
     ]
     auto_started = False
     trigger_msg = ""
+    await _refresh_worker_heartbeat(db)
     if not _is_headless_worker_recent() and is_kaggle_auto_start_configured(settings):
         auto_started, trigger_msg = await trigger_kaggle_kernel(settings)
     kaggle_note = (
@@ -2951,6 +2985,7 @@ async def submit_ai_video_shots(
       Kaggle and Colab stay ONE unified `selfhost_gpu` pool so notebooks never fight each other.
     - Explicit provider (`agnes`, `zsky`, `selfhost_gpu`, `flux_motion`): runs single-provider mode.
     """
+    await _refresh_worker_heartbeat(db)
     choice = payload.preferred_provider.strip().lower() or "auto"
     auto_racers = _get_available_racers(settings) if choice == "auto" else []
     use_race_mode = choice == "auto" and len(auto_racers) >= 2
@@ -3430,6 +3465,7 @@ async def _advance_agnes_plan(
 
     # 0. Fail-safe: if Agnes has completed 0 clips and waited > max wait (default 600s = 10 min),
     # switch the ENTIRE story cleanly to Step 2 (ZSky AI) if configured, else Step 3 (Kaggle wan-1.3b).
+    await _refresh_worker_heartbeat(db)
     now = datetime.now(UTC)
     done_count = sum(1 for s in shots if s.get("clip_url") or s.get("gif_url"))
     can_zsky = _is_zsky_configured(settings)
@@ -3582,6 +3618,7 @@ async def _advance_zsky_plan(
     failures: list[str] = []
     changed = False
     now = datetime.now(UTC)
+    await _refresh_worker_heartbeat(db)
     done_count = sum(1 for s in shots if s.get("clip_url") or s.get("gif_url"))
     can_fallback_kaggle = is_kaggle_auto_start_configured(settings) or _is_headless_worker_recent()
 
@@ -3836,6 +3873,7 @@ async def resume_ai_video_shots(
     style_bucket: str | None = None,
 ) -> VideoReelPlanResponse:
     """Resume paused/failed shots on the EXACT SAME locked model inside its own lane (`2d` or `3d`)."""
+    await _refresh_worker_heartbeat(db)
     story = await stories_service.get_story(db, story_id, owner_id=owner_id)
     top_plan = dict(story.video_reel_plan or {})
     target_bucket = (
@@ -3943,6 +3981,7 @@ async def regenerate_ai_video_shot(
     style_bucket: str | None = None,
 ) -> VideoReelPlanResponse:
     """Re-submit one shot on the story's SAME locked model inside its own lane (`2d` or `3d`)."""
+    await _refresh_worker_heartbeat(db)
     story = await stories_service.get_story(db, story_id, owner_id=owner_id)
     top_plan = dict(story.video_reel_plan or {})
     target_bucket = (
@@ -4635,6 +4674,7 @@ async def complete_worker_stitch(
     }
     story.video_reel_plan = _save_bucket_plan(top_plan, stitch_bucket, updated_plan)
     await db.flush()
+    await _on_video_stitch_completed(db, story, public_url)
     return {"status": "completed", "story_id": str(story.id), "style_bucket": stitch_bucket, "video_url": public_url}
 
 
@@ -4686,6 +4726,7 @@ async def complete_worker_stitch_from_url(
     }
     story.video_reel_plan = _save_bucket_plan(top_plan, stitch_bucket, updated_plan)
     await db.flush()
+    await _on_video_stitch_completed(db, story, cleaned_url)
     return {"status": "completed", "story_id": str(story.id), "video_url": cleaned_url}
 
 
@@ -4913,15 +4954,119 @@ async def fail_worker_shot(
     }
 
 
+async def _on_video_stitch_completed(
+    db: AsyncSession,
+    story: Story,
+    video_url: str,
+) -> None:
+    """Post-stitch hook: email owner once (coss.com / Resend) and auto-schedule if opted in."""
+    reel_plan = dict(story.video_reel_plan or {})
+    ap = dict(story.autopilot_plan or {})
+    changed_reel = False
+    changed_ap = False
+
+    # 1. Video-ready email notification (guarded against duplicate sends per final URL).
+    if story.owner_email and reel_plan.get("notified_video_url") != video_url:
+        sent = await send_video_ready_email(
+            to_email=story.owner_email,
+            story_title=story.title,
+            story_id=str(story.id),
+            video_url=video_url,
+            thumbnail_url=story.thumbnail_url,
+        )
+        if sent:
+            reel_plan["notified_video_url"] = video_url
+            changed_reel = True
+
+    # 2. Autopilot -> Auto-Schedule loop (inserts ReleaseItem rows once per final URL).
+    if ap.get("auto_schedule") and ap.get("notified_auto_schedule_url") != video_url and story.owner_id:
+        raw_platforms = list(ap.get("target_platforms") or [])
+        valid_platforms = [
+            p for p in raw_platforms if p in {"youtube", "instagram", "facebook"}
+        ] or ["youtube", "instagram"]
+        meta_pack = dict(ap.get("social_metadata") or {})
+        base_title = str(meta_pack.get("title") or story.title or "StoryFlow Episode").strip()
+        base_desc = str(meta_pack.get("description") or story.synopsis or "").strip()
+        base_tags = list(meta_pack.get("tags") or [])
+        active_ep = int(ap.get("active_episode") or 1)
+        scheduled_at = datetime.now(UTC) + timedelta(hours=2)
+
+        for plat_key in valid_platforms:
+            if plat_key == "youtube":
+                plat_meta: dict[str, Any] = {
+                    "title": base_title[:100],
+                    "description": base_desc[:5000],
+                    "tags": base_tags[:15],
+                    "category_id": "1",
+                    "privacy_status": "public",
+                    "made_for_kids": False,
+                    "is_short": True,
+                    "thumbnail_url": story.thumbnail_url,
+                }
+            elif plat_key == "instagram":
+                plat_meta = {
+                    "caption": (str(meta_pack.get("hook_caption") or base_title) + ("\n\n" + base_desc if base_desc else "")).strip()[:2200],
+                    "hashtags": base_tags[:20],
+                    "share_to_feed": True,
+                    "cover_url": story.thumbnail_url,
+                }
+            else:
+                plat_meta = {
+                    "title": base_title[:100],
+                    "description": base_desc[:2200],
+                    "hashtags": base_tags[:10],
+                }
+            db.add(
+                ReleaseItem(
+                    owner_id=story.owner_id,
+                    owner_email=story.owner_email,
+                    story_id=story.id,
+                    account_id=None,
+                    episode_number=active_ep,
+                    platform=SocialPlatform(plat_key),
+                    status=PublishStatus.SCHEDULED,
+                    video_url=video_url,
+                    thumbnail_url=story.thumbnail_url,
+                    platform_meta=plat_meta,
+                    scheduled_at=scheduled_at,
+                    timezone="Asia/Kolkata",
+                )
+            )
+        ap["notified_auto_schedule_url"] = video_url
+        ap["auto_scheduled_at"] = scheduled_at.isoformat()
+        changed_ap = True
+        logger.info(
+            "Auto-scheduled %d release(s) for story %s ep %d at %s",
+            len(valid_platforms),
+            story.id,
+            active_ep,
+            scheduled_at.isoformat(),
+        )
+
+    if changed_reel:
+        story.video_reel_plan = reel_plan
+    if changed_ap:
+        story.autopilot_plan = ap
+    if changed_reel or changed_ap:
+        await db.flush()
+
+
 async def advance_all_active_video_plans(
     db: AsyncSession,
     *,
     storage: MediaStorage,
+    llm: LLMProvider | None = None,
+    image_provider: ImageProvider | None = None,
+    audio_provider: AudioProvider | None = None,
+    sfx_provider: SFXProvider | None = None,
+    video_provider: VideoProvider | None = None,
 ) -> dict[str, Any]:
-    """Cron tick helper: advance every active Agnes queue & check headless Kaggle stories."""
+    """Cron tick helper: advance active video queues AND stale autopilot runs (closed tabs)."""
+    await _refresh_worker_heartbeat(db)
     stmt = select(Story).where(Story.video_reel_plan.isnot(None))
     stories = list((await db.execute(stmt)).scalars().all())
     advanced = 0
+    advanced_autopilot = 0
     errors: list[str] = []
     agnes_prov = AgnesVideoProvider(settings)
     zsky_prov = ZSkyVideoProvider(settings)
@@ -4958,7 +5103,64 @@ async def advance_all_active_video_plans(
             if changed:
                 advanced += 1
             errors.extend(f"{story.id}: {e}" for e in errs)
-    return {"advanced_stories": advanced, "errors": errors[:20]}
+
+    # Resume up to 5 stale running autopilot pipelines when a user closed their tab.
+    if (
+        llm is not None
+        and image_provider is not None
+        and audio_provider is not None
+        and sfx_provider is not None
+        and video_provider is not None
+    ):
+        from storyverse.modules.autopilot import service as autopilot_service
+
+        ap_stmt = select(Story).where(Story.autopilot_plan.isnot(None)).limit(25)
+        ap_stories = list((await db.execute(ap_stmt)).scalars().all())
+        now = datetime.now(UTC)
+        for ap_story in ap_stories:
+            if advanced_autopilot >= 5:
+                break
+            ap = dict(ap_story.autopilot_plan or {})
+            if ap.get("status") != "running":
+                continue
+            updated_raw = ap.get("updated_at")
+            if isinstance(updated_raw, str) and updated_raw:
+                try:
+                    dt = datetime.fromisoformat(updated_raw)
+                    if dt.tzinfo is None:
+                        dt = dt.replace(tzinfo=UTC)
+                    if (now - dt).total_seconds() < 120:
+                        continue
+                except ValueError:
+                    pass
+            next_stages = autopilot_service.pick_next_eligible_stages(ap)
+            if not next_stages:
+                continue
+            if not ap_story.owner_id:
+                continue
+            try:
+                await autopilot_service.run_autopilot_step(
+                    db,
+                    story_id=ap_story.id,
+                    owner_id=ap_story.owner_id,
+                    owner_email=ap_story.owner_email,
+                    llm=llm,
+                    image_provider=image_provider,
+                    audio_provider=audio_provider,
+                    sfx_provider=sfx_provider,
+                    video_provider=video_provider,
+                    storage=storage,
+                    requested_stage=next_stages[0],
+                )
+                advanced_autopilot += 1
+            except Exception as exc:
+                errors.append(f"autopilot {ap_story.id}: {str(exc)[:180]}")
+
+    return {
+        "advanced_stories": advanced,
+        "advanced_autopilot": advanced_autopilot,
+        "errors": errors[:20],
+    }
 
 
 def _director_shot_dimensions(aspect_ratio: str) -> tuple[int, int, str]:

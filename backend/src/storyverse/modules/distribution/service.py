@@ -13,6 +13,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from storyverse.config import Settings, settings
+from storyverse.core.crypto import decrypt_secret_dict, encrypt_secret_dict
 from storyverse.core.exceptions import DomainValidationError, NotFoundError
 from storyverse.integrations.llm.base import LLMMessage, LLMProvider
 from storyverse.modules.distribution.models import (
@@ -109,7 +110,8 @@ def _env_configured_for(platform: SocialPlatform, cfg: Settings) -> bool:
 
 
 def serialize_account(account: SocialAccount, cfg: Settings = settings) -> SocialAccountResponse:
-    own = _account_has_own_creds(account.platform, account.credentials)
+    decrypted = decrypt_secret_dict(account.credentials)
+    own = _account_has_own_creds(account.platform, decrypted)
     env_ok = _env_configured_for(account.platform, cfg)
     if own:
         mode = "account_tokens"
@@ -544,7 +546,7 @@ async def create_account(
         platform=SocialPlatform(payload.platform),
         label=payload.label.strip(),
         handle=payload.handle.strip(),
-        credentials=cleaned_creds or None,
+        credentials=encrypt_secret_dict(cleaned_creds) if cleaned_creds else None,
         use_env_defaults=payload.use_env_defaults or not cleaned_creds,
         is_active=payload.is_active,
     )
@@ -570,11 +572,11 @@ async def update_account(
         raise NotFoundError("Social account not found.")
     data = payload.model_dump(exclude_unset=True)
     if "credentials" in data and data["credentials"] is not None:
-        merged = dict(account.credentials or {})
+        merged = decrypt_secret_dict(account.credentials)
         for k, v in data["credentials"].items():
             if isinstance(v, str) and v.strip():
                 merged[k] = v.strip()
-        account.credentials = merged or None
+        account.credentials = encrypt_secret_dict(merged) if merged else None
         del data["credentials"]
     for k, v in data.items():
         setattr(account, k, v.strip() if isinstance(v, str) else v)
@@ -865,7 +867,7 @@ async def execute_release_publish(
     if item.account_id is not None:
         account = await db.get(SocialAccount, item.account_id)
 
-    creds = dict(account.credentials or {}) if account else {}
+    creds = decrypt_secret_dict(account.credentials) if account else {}
     allow_env = (account is None) or account.use_env_defaults
     meta = dict(item.platform_meta or {})
 
@@ -1190,7 +1192,7 @@ async def sync_live_metrics(
             if not post_id:
                 continue
             account = await db.get(SocialAccount, it.account_id) if it.account_id else None
-            creds = dict(account.credentials or {}) if account else {}
+            creds = decrypt_secret_dict(account.credentials) if account else {}
             allow_env = (account is None) or account.use_env_defaults
 
             try:

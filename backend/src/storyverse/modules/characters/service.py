@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import uuid
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from storyverse.core.exceptions import NotFoundError
@@ -25,7 +25,10 @@ async def list_characters(
         .order_by(Character.updated_at.desc())
     )
     if story_id is not None:
-        stmt = stmt.where(Character.story_id == story_id)
+        # Include global reusable cast members (story_id IS NULL) in every story's roster.
+        stmt = stmt.where(
+            or_(Character.story_id == story_id, Character.story_id.is_(None))
+        )
     return list((await db.execute(stmt)).scalars().all())
 
 

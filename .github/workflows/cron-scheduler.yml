@@ -1,0 +1,32 @@
+name: Scheduled Cron (Publish & Advance)
+
+on:
+  schedule:
+    - cron: "*/10 * * * *"
+  workflow_dispatch:
+
+jobs:
+  run-cron:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Trigger due release publishing & background video/autopilot advance
+        env:
+          BACKEND_URL: ${{ secrets.STORYVERSE_BACKEND_URL }}
+          WORKER_SECRET: ${{ secrets.GPU_WORKER_SECRET }}
+        run: |
+          if [ -z "$BACKEND_URL" ] || [ -z "$WORKER_SECRET" ]; then
+            echo "Skipping cron: set STORYVERSE_BACKEND_URL and GPU_WORKER_SECRET in repo secrets."
+            exit 0
+          fi
+          BASE="${BACKEND_URL%/}"
+          echo "1) Publishing due scheduled releases..."
+          curl -fsS --max-time 60 -X POST \
+            -H "Authorization: Bearer $WORKER_SECRET" \
+            "$BASE/api/v1/distribution/cron/publish-due" || echo "publish-due warning"
+          echo ""
+          echo "2) Advancing active video queues & stale autopilot runs..."
+          curl -fsS --max-time 60 -X POST \
+            -H "Authorization: Bearer $WORKER_SECRET" \
+            "$BASE/api/v1/media/cron/advance-videos" || echo "advance-videos warning"
+          echo ""

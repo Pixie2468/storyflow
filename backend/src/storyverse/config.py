@@ -94,11 +94,27 @@ class Settings(BaseSettings):
     youtube_client_id: str = ""
     youtube_client_secret: str = ""
     youtube_refresh_token: str = ""
+    meta_app_id: str = ""
+    meta_app_secret: str = ""
     meta_access_token: str = ""
     meta_ig_user_id: str = ""
     meta_page_id: str = ""
     meta_page_access_token: str = ""
     meta_graph_version: str = "v21.0"
+    frontend_app_url: str = "http://localhost:3000"
+
+    # Security, Rate Limiting & Observability
+    credentials_encryption_key: str = ""
+    rate_limit_enabled: bool = True
+    rate_limit_per_minute: int = Field(default=20, ge=1, le=600)
+    sentry_dsn: str = ""
+
+    # Transactional Email ("coss.com" via COSS_API_KEY, or "Resend" via RESEND_API_KEY)
+    coss_api_key: str = ""
+    coss_from_email: str = ""
+    resend_api_key: str = ""
+    resend_from_email: str = ""
+
     audio_timeout_seconds: float = Field(default=60.0, gt=0.0)
     audio_max_chars_per_chunk: int = Field(default=1800, ge=200, le=2000)
 

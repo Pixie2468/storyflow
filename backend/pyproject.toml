@@ -27,4 +27,4 @@ build-backend = "hatchling.build"
 packages = ["src/storyverse"]
 
 [dependency-groups]
-dev = ["ty>=1.5.0"]
+dev = ["ty>=1.5.0", "pytest>=8.0", "pytest-asyncio>=0.24"]

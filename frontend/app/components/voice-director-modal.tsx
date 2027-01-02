@@ -58,6 +58,7 @@ export function VoiceDirectorModal({ open, onClose }: VoiceDirectorModalProps) {
   const [enhancing, setEnhancing] = useState(false);
   const [enhancedApplied, setEnhancedApplied] = useState(false);
   const [originalTranscript, setOriginalTranscript] = useState<string | null>(null);
+  const [autoSchedule, setAutoSchedule] = useState(false);
   const [starting, setStarting] = useState(false);
   const [transcript, setTranscript] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -231,6 +232,7 @@ export function VoiceDirectorModal({ open, onClose }: VoiceDirectorModalProps) {
           visual_style: styleChoice,
           language: langChoice,
         },
+        auto_schedule: autoSchedule,
       });
       const loaded = await refreshBackendProject(res.story_id);
       setActiveProjectId(loaded?.id ?? res.story_id);
@@ -460,6 +462,18 @@ export function VoiceDirectorModal({ open, onClose }: VoiceDirectorModalProps) {
             {error}
           </p>
         )}
+
+        <label className="flex items-center gap-2.5 rounded-lg border border-sv-border bg-sv-surface-subtle/60 px-3 py-2 cursor-pointer">
+          <input
+            type="checkbox"
+            checked={autoSchedule}
+            onChange={(e) => setAutoSchedule(e.target.checked)}
+            className="accent-sv-accent size-3.5 cursor-pointer"
+          />
+          <span className="text-[11.5px] text-sv-text-secondary">
+            Auto-schedule Episode 1 when rendering finishes (+2h buffer)
+          </span>
+        </label>
 
         <div className="flex items-center justify-between gap-3 pt-2 border-t border-sv-border">
           <p className="text-[11px] text-sv-text-muted flex items-center gap-1.5">

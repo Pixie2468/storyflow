@@ -523,6 +523,7 @@ def build_initial_autopilot_plan(
     user_slots: dict[str, Any],
     resolved: ResolvedSlots,
     field_sources: dict[str, FieldSource],
+    auto_schedule: bool = False,
 ) -> dict[str, Any]:
     now = _now_iso()
     stages = {
@@ -542,6 +543,7 @@ def build_initial_autopilot_plan(
         "total_episodes": resolved.episode_count,
         "completed_episodes": [],
         "auto_publish": False,
+        "auto_schedule": bool(auto_schedule),
         "stages": stages,
         "last_error": None,
         "updated_at": now,
@@ -844,6 +846,7 @@ async def start_autopilot(
         user_slots=parsed.user_slots,
         resolved=resolved,
         field_sources=parsed.field_sources,
+        auto_schedule=payload.auto_schedule,
     )
     story.autopilot_plan = plan
     await db.commit()

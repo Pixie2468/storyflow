@@ -6,7 +6,8 @@ import hmac
 import uuid
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response, status
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response, status
+from fastapi.responses import RedirectResponse
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -16,6 +17,7 @@ from storyverse.core.exceptions import NotFoundError
 from storyverse.db.session import get_db
 from storyverse.integrations.llm.base import LLMProvider
 from storyverse.integrations.llm.litellm_client import get_llm_provider
+from storyverse.modules.distribution import oauth as oauth_service
 from storyverse.modules.distribution import service
 from storyverse.modules.distribution.models import ReleaseItem
 from storyverse.modules.distribution.schemas import (
@@ -68,6 +70,99 @@ async def publish_video_endpoint(
     _: CurrentUser,
 ) -> DirectPublishResponse:
     return await service.publish_video_to_platforms(payload)
+
+
+# ---------------------------------------------------------------------------
+# 1-Click OAuth Connect (YouTube + Meta Instagram/Facebook)
+# ---------------------------------------------------------------------------
+
+
+@router.get("/oauth/status")
+async def get_oauth_status_endpoint(_: CurrentUser) -> dict[str, bool]:
+    """Tell the UI whether 1-click OAuth apps are configured on the backend."""
+    return oauth_service.get_oauth_status()
+
+
+@router.post("/oauth/youtube/start")
+async def oauth_youtube_start_endpoint(
+    request: Request,
+    user: CurrentUser,
+) -> dict[str, str]:
+    redirect_uri = str(request.url_for("oauth_youtube_callback_endpoint"))
+    state = oauth_service.sign_oauth_state(
+        owner_id=user.sub,
+        owner_email=user.email,
+        platform="youtube",
+    )
+    url = oauth_service.build_youtube_auth_url(redirect_uri=redirect_uri, state=state)
+    return {"auth_url": url}
+
+
+@router.get("/oauth/youtube/callback", name="oauth_youtube_callback_endpoint")
+async def oauth_youtube_callback_endpoint(
+    request: Request,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    code: str | None = None,
+    state: str | None = None,
+    error: str | None = None,
+) -> RedirectResponse:
+    dest = f"{settings.frontend_app_url.rstrip('/')}/distribution?tab=accounts"
+    if error or not code or not state:
+        return RedirectResponse(f"{dest}&oauth_error={error or 'missing_code'}")
+    try:
+        payload = oauth_service.verify_oauth_state(state, expected_platform="youtube")
+        redirect_uri = str(request.url_for("oauth_youtube_callback_endpoint"))
+        await oauth_service.exchange_youtube_code_and_save(
+            db,
+            code=code,
+            redirect_uri=redirect_uri,
+            owner_id=str(payload["sub"]),
+            owner_email=payload.get("email"),
+        )
+        return RedirectResponse(f"{dest}&connected=youtube")
+    except Exception:
+        return RedirectResponse(f"{dest}&oauth_error=youtube_failed")
+
+
+@router.post("/oauth/meta/start")
+async def oauth_meta_start_endpoint(
+    request: Request,
+    user: CurrentUser,
+) -> dict[str, str]:
+    redirect_uri = str(request.url_for("oauth_meta_callback_endpoint"))
+    state = oauth_service.sign_oauth_state(
+        owner_id=user.sub,
+        owner_email=user.email,
+        platform="meta",
+    )
+    url = oauth_service.build_meta_auth_url(redirect_uri=redirect_uri, state=state)
+    return {"auth_url": url}
+
+
+@router.get("/oauth/meta/callback", name="oauth_meta_callback_endpoint")
+async def oauth_meta_callback_endpoint(
+    request: Request,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    code: str | None = None,
+    state: str | None = None,
+    error: str | None = None,
+) -> RedirectResponse:
+    dest = f"{settings.frontend_app_url.rstrip('/')}/distribution?tab=accounts"
+    if error or not code or not state:
+        return RedirectResponse(f"{dest}&oauth_error={error or 'missing_code'}")
+    try:
+        payload = oauth_service.verify_oauth_state(state, expected_platform="meta")
+        redirect_uri = str(request.url_for("oauth_meta_callback_endpoint"))
+        await oauth_service.exchange_meta_code_and_save(
+            db,
+            code=code,
+            redirect_uri=redirect_uri,
+            owner_id=str(payload["sub"]),
+            owner_email=payload.get("email"),
+        )
+        return RedirectResponse(f"{dest}&connected=meta")
+    except Exception:
+        return RedirectResponse(f"{dest}&oauth_error=meta_failed")
 
 
 # ---------------------------------------------------------------------------

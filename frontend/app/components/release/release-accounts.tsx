@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   IconFacebook,
   IconInstagram,
@@ -9,10 +9,14 @@ import {
   IconYouTube,
 } from "~/components/icons";
 import { Modal } from "~/components/modal";
-import type {
-  ChannelStatusItem,
-  DirectSocialPlatform,
-  SocialAccountItem,
+import {
+  getDistributionOAuthStatusApi,
+  startMetaOAuthApi,
+  startYouTubeOAuthApi,
+  type ChannelStatusItem,
+  type DirectSocialPlatform,
+  type DistributionOAuthStatus,
+  type SocialAccountItem,
 } from "~/utils/api";
 
 interface ReleaseAccountsProps {
@@ -55,6 +59,34 @@ export function ReleaseAccounts({
   const [useEnv, setUseEnv] = useState(true);
   const [creds, setCreds] = useState<Record<string, string>>({});
   const [saving, setSaving] = useState(false);
+  const [oauthStatus, setOauthStatus] = useState<DistributionOAuthStatus | null>(null);
+  const [connecting, setConnecting] = useState<"youtube" | "meta" | null>(null);
+  const [oauthError, setOauthError] = useState<string | null>(null);
+
+  useEffect(() => {
+    void getDistributionOAuthStatusApi()
+      .then(setOauthStatus)
+      .catch(() => setOauthStatus(null));
+  }, []);
+
+  const handleOneClickConnect = async (provider: "youtube" | "meta") => {
+    setOauthError(null);
+    setConnecting(provider);
+    try {
+      const res =
+        provider === "youtube"
+          ? await startYouTubeOAuthApi()
+          : await startMetaOAuthApi();
+      window.location.assign(res.auth_url);
+    } catch (err) {
+      setOauthError(
+        err instanceof Error
+          ? err.message
+          : "Could not start sign-in. You can still add keys manually.",
+      );
+      setConnecting(null);
+    }
+  };
 
   const envConfigured = (p: DirectSocialPlatform) =>
     Boolean(envStatus.find((c) => c.platform === p)?.configured);
@@ -96,15 +128,51 @@ export function ReleaseAccounts({
             Add as many YouTube, Instagram, and Facebook accounts as you want. Tokens stay encrypted/server-side and are never shown back.
           </p>
         </div>
-        <button
-          type="button"
-          onClick={() => setOpen(true)}
-          className="sv-btn-primary py-2 px-4 text-xs"
-        >
-          <IconPlus className="size-3.5" />
-          <span>Add account</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          {oauthStatus?.youtube_oauth_ready && (
+            <button
+              type="button"
+              disabled={connecting !== null}
+              onClick={() => void handleOneClickConnect("youtube")}
+              className="sv-btn-secondary py-2 px-3.5 text-xs disabled:opacity-50"
+            >
+              <IconYouTube className="size-3.5 text-red-600" />
+              <span>
+                {connecting === "youtube" ? "Redirecting…" : "Connect YouTube"}
+              </span>
+            </button>
+          )}
+          {oauthStatus?.meta_oauth_ready && (
+            <button
+              type="button"
+              disabled={connecting !== null}
+              onClick={() => void handleOneClickConnect("meta")}
+              className="sv-btn-secondary py-2 px-3.5 text-xs disabled:opacity-50"
+            >
+              <IconInstagram className="size-3.5 text-pink-600" />
+              <span>
+                {connecting === "meta"
+                  ? "Redirecting…"
+                  : "Connect Instagram / Facebook"}
+              </span>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => setOpen(true)}
+            className="sv-btn-primary py-2 px-4 text-xs"
+          >
+            <IconPlus className="size-3.5" />
+            <span>Add account</span>
+          </button>
+        </div>
       </div>
+
+      {oauthError && (
+        <p className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-[12px] text-red-800">
+          {oauthError}
+        </p>
+      )}
 
       {/* Server default status pills */}
       <div className="flex flex-wrap gap-2">

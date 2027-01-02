@@ -41,6 +41,19 @@ async def lifespan(_app: FastAPI) -> AsyncGenerator[None]:
 
 def create_app() -> FastAPI:
     """Create and configure the StoryFlow FastAPI application."""
+    if settings.sentry_dsn.strip():
+        try:
+            import sentry_sdk  # type: ignore[import-not-found]
+
+            sentry_sdk.init(
+                dsn=settings.sentry_dsn.strip(),
+                environment=settings.app_env,
+                traces_sample_rate=0.1,
+            )
+            logger.info("Sentry error tracking initialized.")
+        except ImportError:
+            logger.warning("SENTRY_DSN is set but sentry-sdk is not installed.")
+
     app = FastAPI(
         title=settings.app_name,
         version=settings.app_version,

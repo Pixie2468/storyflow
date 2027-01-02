@@ -106,7 +106,21 @@ function ReleaseDashboardInner({ activeProject }: { activeProject: StoryProject 
 
   useEffect(() => {
     void refreshAll();
-  }, [refreshAll]);
+    if (typeof window !== "undefined") {
+      const params = new URLSearchParams(window.location.search);
+      const tabParam = params.get("tab");
+      if (tabParam === "accounts") setTab("accounts");
+      const connected = params.get("connected");
+      const oauthErr = params.get("oauth_error");
+      if (connected === "youtube") {
+        notify("YouTube channel connected!", "success");
+      } else if (connected === "meta") {
+        notify("Instagram / Facebook account connected!", "success");
+      } else if (oauthErr) {
+        notify(`Could not finish account connection (${oauthErr}).`, "info");
+      }
+    }
+  }, [refreshAll, notify]);
 
   const openReleaseModal = (item: ReleaseItemDto) => {
     setEditingRelease(item);

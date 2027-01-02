@@ -273,7 +273,7 @@ export default function CharacterVault() {
 
   const scopedCharacters = useMemo(() => {
     return scopeProjectOnly && activeProject
-      ? characters.filter((c) => c.projectId === activeProject.id)
+      ? characters.filter((c) => c.projectId === activeProject.id || !c.projectId)
       : characters;
   }, [characters, scopeProjectOnly, activeProject]);
 
@@ -607,28 +607,54 @@ export default function CharacterVault() {
               </div>
             </div>
 
-            <div>
-              <label
-                htmlFor="char-project"
-                className="sv-mono-label text-[10px] block mb-1.5"
-              >
-                Project
+            <div className="space-y-2.5">
+              <label className="flex items-start gap-2.5 rounded-lg border border-sv-border bg-sv-surface-subtle/60 px-3 py-2.5 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={!editing.projectId}
+                  onChange={(e) =>
+                    setEditing({
+                      ...editing,
+                      projectId: e.target.checked
+                        ? ""
+                        : activeProject?.id ?? projects[0]?.id ?? "",
+                    })
+                  }
+                  className="accent-sv-accent size-4 mt-0.5 cursor-pointer"
+                />
+                <span className="text-[12px] leading-snug text-sv-text-secondary">
+                  <strong className="text-sv-text font-medium">
+                    Reuse across all stories (Global Cast)
+                  </strong>{" "}
+                  — keep this character available across every new series and episode.
+                </span>
               </label>
-              <select
-                id="char-project"
-                value={editing.projectId}
-                onChange={(e) => {
-                  setEditing({ ...editing, projectId: e.target.value });
-                  setActiveProjectId(e.target.value);
-                }}
-                className="sv-input px-3 py-2 text-sm"
-              >
-                {projects.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.title}
-                  </option>
-                ))}
-              </select>
+
+              {editing.projectId && (
+                <div>
+                  <label
+                    htmlFor="char-project"
+                    className="sv-mono-label text-[10px] block mb-1.5"
+                  >
+                    Project
+                  </label>
+                  <select
+                    id="char-project"
+                    value={editing.projectId}
+                    onChange={(e) => {
+                      setEditing({ ...editing, projectId: e.target.value });
+                      setActiveProjectId(e.target.value);
+                    }}
+                    className="sv-input px-3 py-2 text-sm"
+                  >
+                    {projects.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.title}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
             </div>
 
             <div>

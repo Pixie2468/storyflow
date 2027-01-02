@@ -9,6 +9,7 @@ from fastapi import APIRouter, Depends, File, Form, UploadFile
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from storyverse.core.auth import CurrentUser
+from storyverse.core.rate_limit import rate_limit
 from storyverse.db.session import get_db
 from storyverse.integrations.audio import AudioProvider, get_audio_provider
 from storyverse.integrations.image import ImageProvider, get_image_provider
@@ -35,7 +36,11 @@ from storyverse.modules.stories import service as stories_service
 router = APIRouter(tags=["Autopilot"])
 
 
-@router.post("/autopilot/transcribe", response_model=AutopilotTranscribeResponse)
+@router.post(
+    "/autopilot/transcribe",
+    response_model=AutopilotTranscribeResponse,
+    dependencies=[Depends(rate_limit(scope="autopilot_transcribe", max_requests=15, window_seconds=60))],
+)
 async def transcribe_voice_endpoint(
     user: CurrentUser,
     db: Annotated[AsyncSession, Depends(get_db)],
@@ -65,7 +70,11 @@ async def parse_voice_prompt_endpoint(
     return await service.parse_voice_prompt(llm, transcript=payload.transcript)
 
 
-@router.post("/autopilot/start", response_model=AutopilotStartResponse)
+@router.post(
+    "/autopilot/start",
+    response_model=AutopilotStartResponse,
+    dependencies=[Depends(rate_limit(scope="autopilot_start", max_requests=10, window_seconds=60))],
+)
 async def start_autopilot_endpoint(
     payload: AutopilotStartRequest,
     user: CurrentUser,

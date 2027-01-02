@@ -8,6 +8,7 @@ from storyverse.modules.distribution.models import (
     SocialAccount,
 )
 from storyverse.modules.jobs.models import GenerationJob
+from storyverse.modules.media.worker_state import WorkerState
 from storyverse.modules.productions.models import (
     Production,
     ProductionCharacter,
@@ -28,4 +29,5 @@ __all__ = [
     "SocialAccount",
     "Story",
     "StoryboardFrame",
+    "WorkerState",
 ]

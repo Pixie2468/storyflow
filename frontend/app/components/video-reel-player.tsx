@@ -59,6 +59,7 @@ export function VideoReelPlayer({
   const [isPlaying, setIsPlaying] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
   const [useNativeClipAudio, setUseNativeClipAudio] = useState(true);
+  const [showSafeZones, setShowSafeZones] = useState(false);
   const [downloadingMp4, setDownloadingMp4] = useState(false);
   const [downloadingShot, setDownloadingShot] = useState<number | null>(null);
   const [downloadErr, setDownloadErr] = useState<string | null>(null);
@@ -360,6 +361,38 @@ export function VideoReelPlayer({
             </div>
           )}
 
+          {/* Optional 9:16 Reels / Shorts Safe-Zone Overlay Guide */}
+          {showSafeZones && (
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-0 z-10"
+            >
+              {/* Top app bar / status area */}
+              <div className="absolute inset-x-0 top-0 h-[11%] bg-rose-500/15 border-b border-dashed border-rose-300/80 flex items-end justify-center pb-1">
+                <span className="font-mono text-[9px] uppercase tracking-[0.08em] text-rose-100 bg-black/55 px-1.5 py-0.5 rounded">
+                  Reels / Shorts top UI
+                </span>
+              </div>
+              {/* Right action rail (like, comment, share, remix) */}
+              <div className="absolute right-0 top-[34%] bottom-[22%] w-[16%] bg-rose-500/15 border-l border-y border-dashed border-rose-300/80 flex flex-col items-center justify-around py-3">
+                {["♥", "💬", "↗", "⋯"].map((sym) => (
+                  <span
+                    key={sym}
+                    className="size-6 rounded-full border border-white/40 bg-black/40 text-[10px] text-white/80 flex items-center justify-center"
+                  >
+                    {sym}
+                  </span>
+                ))}
+              </div>
+              {/* Bottom caption / username / audio ticker zone */}
+              <div className="absolute inset-x-0 bottom-0 h-[22%] bg-amber-500/15 border-t border-dashed border-amber-300/85 flex items-start justify-start p-2">
+                <span className="font-mono text-[9px] uppercase tracking-[0.08em] text-amber-100 bg-black/60 px-1.5 py-0.5 rounded">
+                  Platform caption zone — keep subtitles above
+                </span>
+              </div>
+            </div>
+          )}
+
           {/* Clean bottom movie subtitles synced to the exact millisecond */}
           {includeSubtitles && (activeBeat || activeShot?.caption) && (
             <div className="absolute inset-x-0 bottom-0 p-4 bg-gradient-to-t from-black/85 via-black/45 to-transparent">
@@ -421,6 +454,17 @@ export function VideoReelPlayer({
                 />
                 <span>Burn movie subtitles into .MP4</span>
               </label>
+              <button
+                type="button"
+                onClick={() => setShowSafeZones((v) => !v)}
+                className={`px-2.5 py-1 rounded-full border text-[11px] font-mono cursor-pointer transition-colors ${
+                  showSafeZones
+                    ? "border-amber-300/70 bg-amber-400/20 text-amber-100"
+                    : "border-white/20 bg-white/10 text-white/80 hover:bg-white/15"
+                }`}
+              >
+                {showSafeZones ? "Safe zones: ON" : "Safe zones"}
+              </button>
               {activeShotHasClip && (
                 <button
                   type="button"
