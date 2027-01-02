@@ -540,13 +540,20 @@ function ProductionStudioInner({
   };
 
   const lastProjectIdRef = useRef<string | null>(null);
+  const lastEpisodeNumRef = useRef<number | null>(null);
   useEffect(() => {
     const incoming = activeProject.videoReelPlan ?? null;
+    const currentEpNum =
+      activeProject.autopilotPlan?.active_episode ?? incoming?.episode_number ?? 1;
     const isNewStory = lastProjectIdRef.current !== activeProject.id;
+    const isNewEpisode = lastEpisodeNumRef.current !== currentEpNum;
     lastProjectIdRef.current = activeProject.id;
+    lastEpisodeNumRef.current = currentEpNum;
     setVideoReelPlan((prev) => {
       if (!incoming) return null;
-      return isNewStory ? mergeReelWithVariants(null, incoming) : mergeReelWithVariants(prev, incoming);
+      return isNewStory || isNewEpisode
+        ? mergeReelWithVariants(null, incoming)
+        : mergeReelWithVariants(prev, incoming);
     });
     setRenderedVideoUrl(activeProject.videoUrl);
     if (incoming) {
@@ -866,12 +873,18 @@ function ProductionStudioInner({
     try {
       const autoThumbPrompt =
         activeProject.autopilotPlan?.social_metadata?.thumbnail_prompt?.trim() || undefined;
+      const currentEp =
+        activeProject.autopilotPlan?.active_episode ?? vidEpisodeNum ?? 1;
       await generateStoryThumbnailApi(activeProject.backendId, {
         style: vidStyle,
         prompt: autoThumbPrompt,
+        episode_number: currentEp,
       });
       await refreshBackendProject(activeProject.backendId);
-      notify(`Story thumbnail generated (${vidStyle === "3d_animation" ? "3D" : "2D"})!`, "success");
+      notify(
+        `Episode ${currentEp} cover regenerated (${vidStyle === "3d_animation" ? "3D" : "2D"})!`,
+        "success",
+      );
     } catch (err) {
       notify(
         err instanceof Error ? err.message : "Thumbnail generation failed.",

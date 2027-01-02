@@ -329,6 +329,7 @@ export interface AutopilotPlan {
   social_metadata: AutopilotSocialMetadata | null;
   target_platforms: ("youtube" | "instagram" | "facebook")[];
   active_episode: number;
+  max_episode_started?: number;
   total_episodes: number;
   completed_episodes: number[];
   auto_publish?: boolean;

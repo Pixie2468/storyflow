@@ -162,8 +162,12 @@ export interface BackendEpisode {
   estimated_duration_seconds?: number;
   dialogue_words?: number;
   total_words?: number;
+  thumbnail_url?: string | null;
+  thumbnail_prompt?: string | null;
   audio_url?: string | null;
   audio_duration_seconds?: number | null;
+  video_url?: string | null;
+  video_reel_plan?: Record<string, unknown> | null;
   status: string;
   script_approved_at: string | null;
   created_at: string;
@@ -1149,7 +1153,7 @@ export function listVoicesApi() {
 
 export function generateStoryThumbnailApi(
   storyId: string,
-  payload?: { prompt?: string; style?: string; steps?: number },
+  payload?: { prompt?: string; style?: string; steps?: number; episode_number?: number },
 ) {
   return apiFetch<BackendThumbnailGenerateResponse>(
     `/stories/${encodeURIComponent(storyId)}/thumbnail/generate`,
@@ -1157,6 +1161,13 @@ export function generateStoryThumbnailApi(
       method: "POST",
       body: JSON.stringify(payload ?? {}),
     },
+  );
+}
+
+export function activateEpisodeApi(storyId: string, episodeNumber: number) {
+  return apiFetch<BackendEpisode>(
+    `/stories/${encodeURIComponent(storyId)}/episodes/${encodeURIComponent(String(episodeNumber))}/activate`,
+    { method: "POST" },
   );
 }
 

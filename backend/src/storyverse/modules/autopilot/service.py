@@ -1098,6 +1098,7 @@ async def run_autopilot_step(
                 payload=ThumbnailGenerateRequest(
                     prompt=custom_thumb_prompt,
                     style=visual_style,
+                    episode_number=active_ep,
                 ),
                 owner_id=owner_id,
                 owner_email=owner_email,
@@ -1108,7 +1109,7 @@ async def run_autopilot_step(
                 owner_id=owner_id,
             )
             await db.commit()
-            message = "Thumbnail generated and approved."
+            message = f"Episode {active_ep} cover generated and approved."
 
         elif stage == "characters":
             try:
@@ -1291,6 +1292,12 @@ async def advance_to_next_episode(
             f"Episode {current_ep} is already the final episode ({total_eps} total)."
         )
 
+    from storyverse.modules.media.episode_sync import snapshot_story_to_episode
+
+    # Preserve ALL of Episode N's finished media (cover, voice, video, shots) on its Episode row
+    # before preparing Episode N+1 so the creator can always jump back to edit/re-render Episode N!
+    await snapshot_story_to_episode(db, story, episode_number=current_ep)
+
     completed_eps = list(plan.get("completed_episodes") or [])
     if current_ep not in completed_eps:
         completed_eps.append(current_ep)
@@ -1298,14 +1305,23 @@ async def advance_to_next_episode(
     next_ep = current_ep + 1
     now = _now_iso()
     stages = dict(plan.get("stages") or {})
-    # Re-run per-episode stages; keep outline, characters, thumbnail, and metadata!
-    for reset_stage in ("scripts", "audio", "submit_video"):
+    # Re-run ALL per-episode stages including thumbnail & metadata; keep outline + cast locked!
+    for reset_stage in ("scripts", "metadata", "thumbnail", "audio", "submit_video"):
         stages[reset_stage] = {"status": "pending", "error": None, "updated_at": now}
-    # Refresh social metadata title/description for the next episode number.
-    stages["metadata"] = {"status": "pending", "error": None, "updated_at": now}
+
+    # Clear active Story media slots so Episode N+1 starts cleanly (Episode N is safe on its row).
+    story.thumbnail_url = None
+    story.thumbnail_prompt = None
+    story.audio_url = None
+    story.audio_duration_seconds = None
+    story.audio_timeline = None
+    story.video_url = None
+    story.video_reel_plan = None
 
     plan["completed_episodes"] = completed_eps
     plan["active_episode"] = next_ep
+    plan["max_episode_started"] = max(int(plan.get("max_episode_started") or 1), next_ep)
+    plan["social_metadata"] = None
     plan["stages"] = stages
     plan["status"] = "running"
     plan["last_error"] = None

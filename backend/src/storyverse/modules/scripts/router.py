@@ -241,3 +241,20 @@ async def approve_episode_script_endpoint(
         approved=approved,
     )
     return EpisodeResponse.model_validate(episode)
+
+
+@router.post("/episodes/{episode_number}/activate", response_model=EpisodeResponse)
+async def activate_episode_endpoint(
+    story_id: uuid.UUID,
+    episode_number: int,
+    user: CurrentUser,
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> EpisodeResponse:
+    """Save the active episode's media snapshot and switch the Board to another episode."""
+    from storyverse.modules.media.episode_sync import activate_episode_on_story
+
+    story = await stories_service.get_story(db, story_id, owner_id=user.sub)
+    episode = await activate_episode_on_story(db, story, episode_number)
+    await db.commit()
+    await db.refresh(episode)
+    return EpisodeResponse.model_validate(episode)

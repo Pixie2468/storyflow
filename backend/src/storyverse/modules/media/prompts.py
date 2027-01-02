@@ -168,6 +168,9 @@ def build_thumbnail_prompt(
     style: str = "comic_explainer",
     custom_prompt: str | None = None,
     characters: list[Character] | None = None,
+    episode_number: int | None = None,
+    episode_title: str | None = None,
+    episode_summary: str | None = None,
 ) -> str:
     """Build a crisp, video-matched, text-free key-art prompt anchored to Character Vault cast."""
     cast_lines: list[str] = []
@@ -204,12 +207,23 @@ def build_thumbnail_prompt(
         return base
 
     style_desc = _resolve_style_guide(style)
-    premise = (story.synopsis or story.enhanced_prompt or story.user_prompt or story.seed_keyword or "").strip()
-    premise_snippet = premise[:360].replace("\n", " ")
+    if episode_summary and episode_summary.strip():
+        premise_snippet = episode_summary.strip()[:360].replace("\n", " ")
+    else:
+        premise = (story.synopsis or story.enhanced_prompt or story.user_prompt or story.seed_keyword or "").strip()
+        premise_snippet = premise[:360].replace("\n", " ")
+
+    title_label = (
+        f"'{story.title}' — Episode {episode_number}: {episode_title}"
+        if episode_number and episode_title
+        else f"'{story.title}' — Episode {episode_number}"
+        if episode_number
+        else f"'{story.title}'"
+    )
 
     return (
         f"Style: {style_desc}. "
-        f"16:9 cover frame for '{story.title}' ({story.genre.value}): "
+        f"16:9 cover frame for {title_label} ({story.genre.value}): "
         f"{premise_snippet}{lead_characters} "
         "Centered balanced composition, clean readable silhouette, no text, no letters, no logos, no watermark."
     )

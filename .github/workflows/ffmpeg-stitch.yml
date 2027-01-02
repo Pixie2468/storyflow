@@ -21,13 +21,20 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Ensure ffmpeg and DejaVu fonts are installed
+      - name: Ensure ffmpeg and Noto Indic fonts (Hindi/Gujarati/Latin) are installed
         run: |
-          if ! command -v ffmpeg >/dev/null 2>&1; then
-            sudo apt-get update
-            sudo apt-get install -y --no-install-recommends ffmpeg fonts-dejavu-core
-          fi
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            ffmpeg \
+            fontconfig \
+            fonts-dejavu-core \
+            fonts-noto-core \
+            fonts-lohit-deva \
+            fonts-lohit-gujr
+          sudo fc-cache -fv >/dev/null 2>&1 || true
           ffmpeg -version | head -n 1
+          echo "Installed Noto fonts sample:"
+          fc-list : family | grep -i "Noto Sans" | sort -u | head -n 10 || true
 
       - name: Claim and stitch queued MP4 jobs
         env:

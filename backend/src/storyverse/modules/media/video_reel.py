@@ -604,6 +604,15 @@ def _format_ass_time(seconds: float) -> str:
     return f"{hrs}:{mins:02d}:{secs:02d}.{cs:02d}"
 
 
+def pick_ass_font(text: str) -> str:
+    """Select a Noto font matching the script so Hindi/Gujarati never render as tofu boxes."""
+    if any("\u0a80" <= ch <= "\u0aff" for ch in text):
+        return "Noto Sans Gujarati"
+    if any("\u0900" <= ch <= "\u097f" for ch in text):
+        return "Noto Sans Devanagari"
+    return "Noto Sans"
+
+
 def build_ass_subtitles(
     timeline: list[dict[str, Any]],
     *,
@@ -613,6 +622,8 @@ def build_ass_subtitles(
     """Build clean movie-style ASS subtitles timed to the exact millisecond from audio_timeline."""
     font_size = 34 if height >= 1000 else 28
     margin_v = 72 if height >= 1000 else 38
+    combined = " ".join(str(b.get("text") or "") for b in timeline)
+    font_name = pick_ass_font(combined)
     header = (
         "[Script Info]\n"
         "ScriptType: v4.00+\n"
@@ -623,7 +634,7 @@ def build_ass_subtitles(
         "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, "
         "BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, "
         "BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n"
-        f"Style: MovieSub,DejaVu Sans,{font_size},&H00FFFFFF,&H000000FF,&H00121212,&H90000000,"
+        f"Style: MovieSub,{font_name},{font_size},&H00FFFFFF,&H000000FF,&H00121212,&H90000000,"
         f"-1,0,0,0,100,100,0,0,3,2,0,2,42,42,{margin_v},1\n\n"
         "[Events]\n"
         "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"

@@ -146,9 +146,22 @@ def _fmt_ass_time(sec: float) -> str:
     return f"{h}:{m:02d}:{s:02d}.{cs:02d}"
 
 
+def _pick_ass_font(text: str) -> str:
+    """Choose a Noto font matching the script so Hindi/Gujarati never render as tofu boxes."""
+    has_gujarati = any("\u0a80" <= ch <= "\u0aff" for ch in text)
+    if has_gujarati:
+        return "Noto Sans Gujarati"
+    has_devanagari = any("\u0900" <= ch <= "\u097f" for ch in text)
+    if has_devanagari:
+        return "Noto Sans Devanagari"
+    return "Noto Sans"
+
+
 def _build_ass_from_clip_spans(spans: list[dict[str, Any]], *, width: int, height: int) -> str:
     font_size = max(24, int(round(height * (0.032 if height > width else 0.044))))
     margin_v = max(36, int(round(height * 0.065)))
+    combined = " ".join(str(sp.get("caption") or "") for sp in spans)
+    font_name = _pick_ass_font(combined)
     header = (
         "[Script Info]\n"
         "ScriptType: v4.00+\n"
@@ -159,7 +172,7 @@ def _build_ass_from_clip_spans(spans: list[dict[str, Any]], *, width: int, heigh
         "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, "
         "BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, "
         "BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n"
-        f"Style: MovieSub,DejaVu Sans,{font_size},&H00FFFFFF,&H000000FF,&H00121212,&H90000000,"
+        f"Style: MovieSub,{font_name},{font_size},&H00FFFFFF,&H000000FF,&H00121212,&H90000000,"
         f"-1,0,0,0,100,100,0,0,3,2,0,2,42,42,{margin_v},1\n\n"
         "[Events]\n"
         "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
@@ -305,6 +318,14 @@ def _stitch_job_to_mp4(job: dict[str, Any], workdir: Path) -> Path:
             ass_text = str(job["ass_subtitles"])
 
     if ass_text:
+        chosen_font = _pick_ass_font(ass_text)
+        # Upgrade legacy prebuilt ASS headers that hardcoded DejaVu Sans (missing Indic glyphs).
+        if "Style: MovieSub,DejaVu Sans," in ass_text:
+            ass_text = ass_text.replace(
+                "Style: MovieSub,DejaVu Sans,",
+                f"Style: MovieSub,{chosen_font},",
+            )
+        print(f"Burning ASS subtitles with font '{chosen_font}'.")
         ass_path = workdir / "subs.ass"
         ass_path.write_text(ass_text, encoding="utf-8")
         subtitled = workdir / "subtitled.mp4"

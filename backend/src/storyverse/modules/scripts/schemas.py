@@ -210,9 +210,13 @@ class EpisodeResponse(BaseModel):
     continuity_valid: bool | None
     continuity_notes: str | None
     target_duration_seconds: int
+    thumbnail_url: str | None = None
+    thumbnail_prompt: str | None = None
     audio_url: str | None = None
     audio_duration_seconds: float | None = None
     audio_timeline: list[dict[str, Any]] | None = None
+    video_url: str | None = None
+    video_reel_plan: dict[str, Any] | None = None
     status: EpisodeStatus
     script_approved_at: datetime | None
     created_at: datetime

@@ -352,6 +352,13 @@ CREATE POLICY "release_todos_owner_all" ON public.release_todos
   USING (owner_id = (select auth.uid())::text)
   WITH CHECK (owner_id = (select auth.uid())::text);
 
+-- Per-episode cover & video snapshot columns (allows switching back to any episode cleanly)
+ALTER TABLE IF EXISTS public.episodes
+  ADD COLUMN IF NOT EXISTS thumbnail_url VARCHAR(1024),
+  ADD COLUMN IF NOT EXISTS thumbnail_prompt TEXT,
+  ADD COLUMN IF NOT EXISTS video_url VARCHAR(1024),
+  ADD COLUMN IF NOT EXISTS video_reel_plan JSONB;
+
 -- Persisted GPU worker heartbeat state (replaces in-memory serverless dict; backend-only)
 CREATE TABLE IF NOT EXISTS public.worker_state (
   key VARCHAR(64) PRIMARY KEY,

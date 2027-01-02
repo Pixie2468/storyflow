@@ -13,6 +13,7 @@ import type {
   AutopilotStageStatus,
 } from "~/data/seed";
 import {
+  activateEpisodeApi,
   getAutopilotStatusApi,
   nextEpisodeAutopilotApi,
   retryAutopilotStageApi,
@@ -92,6 +93,7 @@ export function AutopilotBoardBar({
   const [plan, setPlan] = useState<AutopilotPlan>(initialPlan);
   const [decisionsOpen, setDecisionsOpen] = useState(false);
   const [startingNextEp, setStartingNextEp] = useState(false);
+  const [switchingEp, setSwitchingEp] = useState<number | null>(null);
   const [retryingStage, setRetryingStage] = useState<AutopilotStageName | null>(null);
 
   const inFlightRef = useRef<Set<AutopilotStageName>>(new Set());
@@ -237,9 +239,44 @@ export function AutopilotBoardBar({
 
   const activeEp = plan.active_episode || 1;
   const totalEps = plan.total_episodes || 1;
-  const hasNextEp = totalEps > activeEp;
+  const completedSet = useMemo(
+    () => new Set<number>(plan.completed_episodes || []),
+    [plan.completed_episodes],
+  );
+  const highestStartedEp = useMemo(
+    () =>
+      Math.max(
+        activeEp,
+        plan.max_episode_started ?? 1,
+        ...Array.from(completedSet).map((c) => c + 1),
+        1,
+      ),
+    [activeEp, plan.max_episode_started, completedSet],
+  );
+  const clampedHighestEp = Math.min(totalEps, highestStartedEp);
+  const hasNextEp = totalEps > clampedHighestEp;
   const isClipsPhase =
     plan.status === "generating_clips" || plan.status === "ready_for_review";
+
+  const handleSwitchEpisode = async (epNum: number) => {
+    if (epNum === activeEp || switchingEp !== null) return;
+    setSwitchingEp(epNum);
+    try {
+      await activateEpisodeApi(storyId, epNum);
+      await onRefreshProject();
+      onNotify(
+        `Switched to Episode ${epNum} — edit cover, voice, shots, or re-render without subtitles.`,
+        "success",
+      );
+    } catch (err) {
+      onNotify(
+        err instanceof Error ? err.message : `Could not open Episode ${epNum}.`,
+        "info",
+      );
+    } finally {
+      setSwitchingEp(null);
+    }
+  };
 
   const doneCount = STAGE_META.filter((m) => {
     const st = plan.stages?.[m.key]?.status;
@@ -313,13 +350,57 @@ export function AutopilotBoardBar({
               <span>
                 {startingNextEp
                   ? "Starting…"
-                  : `Approve & make Episode ${activeEp + 1}`}
+                  : `Approve & make Episode ${clampedHighestEp + 1}`}
               </span>
               <IconArrowRight className="size-3.5" />
             </button>
           )}
         </div>
       </div>
+
+      {/* Episode Switcher Pills — jump back to Ep 1 anytime to edit/re-render without subtitles! */}
+      {totalEps > 1 && (
+        <div className="flex flex-wrap items-center gap-1.5 pt-1">
+          <span className="sv-mono-label text-[9.5px] text-sv-text-muted mr-1">
+            Episodes
+          </span>
+          {Array.from({ length: totalEps }, (_, i) => i + 1).map((epNum) => {
+            const isCurrent = epNum === activeEp;
+            const isUnlocked = epNum <= clampedHighestEp;
+            const isDone = completedSet.has(epNum);
+            return (
+              <button
+                key={epNum}
+                type="button"
+                disabled={!isUnlocked || switchingEp === epNum}
+                onClick={() => void handleSwitchEpisode(epNum)}
+                className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-[11.5px] font-medium transition-colors ${
+                  isCurrent
+                    ? "bg-sv-ink text-white border-sv-ink"
+                    : isUnlocked
+                      ? "bg-sv-surface border-sv-border text-sv-text hover:border-sv-border-strong cursor-pointer"
+                      : "bg-sv-surface-subtle border-sv-border text-sv-text-muted opacity-55 cursor-not-allowed"
+                }`}
+                title={
+                  isUnlocked
+                    ? `Open Episode ${epNum} to view, edit, change cover, or re-render`
+                    : `Approve Episode ${clampedHighestEp} to unlock Episode ${epNum}`
+                }
+              >
+                <span>
+                  {switchingEp === epNum ? "Loading…" : `Episode ${epNum}`}
+                </span>
+                {isDone && !isCurrent && <IconCheck className="size-3 text-emerald-600" />}
+              </button>
+            );
+          })}
+          {totalEps > 1 && (
+            <span className="text-[11px] text-sv-text-muted ml-1">
+              Click any episode to view, edit, regenerate cover, or re-render without subtitles.
+            </span>
+          )}
+        </div>
+      )}
 
       {/* Simple progress bar */}
       <div className="h-1.5 w-full rounded-full bg-sv-surface-subtle overflow-hidden">

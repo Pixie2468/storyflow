@@ -66,9 +66,13 @@ class Episode(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     continuity_notes: Mapped[str | None] = mapped_column(Text)
 
     target_duration_seconds: Mapped[int] = mapped_column(Integer, nullable=False)
+    thumbnail_url: Mapped[str | None] = mapped_column(String(1024))
+    thumbnail_prompt: Mapped[str | None] = mapped_column(Text)
     audio_url: Mapped[str | None] = mapped_column(String(1024))
     audio_duration_seconds: Mapped[float | None] = mapped_column(Float)
     audio_timeline: Mapped[list[dict[str, Any]] | None] = mapped_column(JSONB)
+    video_url: Mapped[str | None] = mapped_column(String(1024))
+    video_reel_plan: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
     status: Mapped[EpisodeStatus] = mapped_column(
         str_enum(EpisodeStatus),
         default=EpisodeStatus.DRAFT,

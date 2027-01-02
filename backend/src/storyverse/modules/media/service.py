@@ -117,6 +117,11 @@ from storyverse.modules.distribution.models import (
     ReleaseItem,
     SocialPlatform,
 )
+from storyverse.modules.media.episode_sync import (
+    get_active_episode_number,
+    get_episode_row,
+    snapshot_story_to_episode,
+)
 from storyverse.modules.media.sound_design import (
     plan_scene_sounds_heuristic,
     synthesize_episodes_with_sound_design,
@@ -288,8 +293,21 @@ async def generate_story_thumbnail(
     owner_id: str,
     owner_email: str | None = None,
 ) -> ThumbnailGenerateResponse:
-    """Generate and persist a single cover thumbnail image for a story."""
+    """Generate and persist a cover thumbnail image (per-episode when episodic)."""
     story = await stories_service.get_story(db, story_id, owner_id=owner_id)
+    target_ep_num: int | None = payload.episode_number
+    if target_ep_num is None and int(story.episode_count or 1) > 1:
+        target_ep_num = get_active_episode_number(story)
+
+    ep_title: str | None = None
+    ep_summary: str | None = None
+    if target_ep_num is not None:
+        for ep_plan in story.episode_plans or []:
+            if isinstance(ep_plan, dict) and int(ep_plan.get("episode_number") or 0) == target_ep_num:
+                ep_title = str(ep_plan.get("title") or "") or None
+                ep_summary = str(ep_plan.get("summary") or "") or None
+                break
+
     characters = await characters_service.list_characters(
         db,
         owner_id=owner_id,
@@ -300,6 +318,9 @@ async def generate_story_thumbnail(
         style=payload.style,
         custom_prompt=payload.prompt,
         characters=characters,
+        episode_number=target_ep_num,
+        episode_title=ep_title,
+        episode_summary=ep_summary,
     )
 
     job = await jobs_service.create_running_job(
@@ -377,7 +398,11 @@ async def generate_story_thumbnail(
                     steps=payload.steps,
                 )
             )
-        storage_path = f"stories/{story.id}/thumbnail.{image.extension}"
+        storage_path = (
+            f"stories/{story.id}/episodes/{target_ep_num}/thumbnail.{image.extension}"
+            if target_ep_num is not None
+            else f"stories/{story.id}/thumbnail.{image.extension}"
+        )
         public_url = _with_cache_bust(
             await storage.upload_bytes(
                 path=storage_path,
@@ -390,12 +415,20 @@ async def generate_story_thumbnail(
         await db.commit()
         raise
 
-    story.thumbnail_url = public_url
-    story.thumbnail_prompt = prompt
-    existing_plan = dict(story.video_reel_plan or {})
-    if "thumbnail_approved_url" in existing_plan:
-        existing_plan["thumbnail_approved_url"] = None
-        story.video_reel_plan = existing_plan
+    active_ep_num = get_active_episode_number(story)
+    if target_ep_num is not None:
+        ep_row = await get_episode_row(db, story.id, target_ep_num)
+        if ep_row is not None:
+            ep_row.thumbnail_url = public_url
+            ep_row.thumbnail_prompt = prompt
+
+    if target_ep_num is None or target_ep_num == active_ep_num:
+        story.thumbnail_url = public_url
+        story.thumbnail_prompt = prompt
+        existing_plan = dict(story.video_reel_plan or {})
+        if "thumbnail_approved_url" in existing_plan:
+            existing_plan["thumbnail_approved_url"] = None
+            story.video_reel_plan = existing_plan
     await db.flush()
 
     await jobs_service.complete_job(
@@ -405,6 +438,7 @@ async def generate_story_thumbnail(
             "thumbnail_url": public_url,
             "model": image.model,
             "storage": storage.provider_name,
+            "episode_number": target_ep_num,
         },
     )
     return ThumbnailGenerateResponse(
@@ -414,6 +448,7 @@ async def generate_story_thumbnail(
         prompt=prompt,
         provider=image.provider,
         model=image.model,
+        episode_number=target_ep_num,
     )
 
 
@@ -1880,7 +1915,12 @@ async def render_story_video_mp4(
             ],
         )
         storage_bucket_name = _reel_bucket(plan)
-        storage_path = f"stories/{story.id}/video/final-{storage_bucket_name}.mp4"
+        ep_tag = plan.get("episode_number")
+        storage_path = (
+            f"stories/{story.id}/episodes/{int(ep_tag)}/video/final-{storage_bucket_name}.mp4"
+            if ep_tag is not None and int(story.episode_count or 1) > 1
+            else f"stories/{story.id}/video/final-{storage_bucket_name}.mp4"
+        )
         public_url = _with_cache_bust(
             await storage.upload_bytes(
                 path=storage_path,
@@ -4245,8 +4285,14 @@ async def claim_next_worker_shot(
         public_upload_url: str | None = None
         if isinstance(storage, SupabaseMediaStorage):
             try:
+                ep_num_sign = plan.get("episode_number")
+                sign_path = (
+                    f"stories/{story.id}/episodes/{int(ep_num_sign)}/video/final-{stitch_bucket}.mp4"
+                    if ep_num_sign is not None and int(story.episode_count or 1) > 1
+                    else f"stories/{story.id}/video/final-{stitch_bucket}.mp4"
+                )
                 signed_upload_url, public_upload_url = await storage.create_signed_upload_url(
-                    path=f"stories/{story.id}/video/final-{stitch_bucket}.mp4",
+                    path=sign_path,
                 )
                 public_upload_url = _with_cache_bust(public_upload_url)
             except Exception as sign_exc:
@@ -4649,9 +4695,15 @@ async def complete_worker_stitch(
                 stitch_bucket = candidate_bkt
                 break
     plan = _get_bucket_plan(top_plan, stitch_bucket) or dict(top_plan)
+    ep_num_stitch = plan.get("episode_number")
+    stitch_path = (
+        f"stories/{story.id}/episodes/{int(ep_num_stitch)}/video/final-{stitch_bucket}.mp4"
+        if ep_num_stitch is not None and int(story.episode_count or 1) > 1
+        else f"stories/{story.id}/video/final-{stitch_bucket}.mp4"
+    )
     public_url = _with_cache_bust(
         await storage.upload_bytes(
-            path=f"stories/{story.id}/video/final-{stitch_bucket}.mp4",
+            path=stitch_path,
             data=mp4_bytes,
             content_type="video/mp4",
         )
@@ -4959,9 +5011,14 @@ async def _on_video_stitch_completed(
     story: Story,
     video_url: str,
 ) -> None:
-    """Post-stitch hook: email owner once (coss.com / Resend) and auto-schedule if opted in."""
+    """Post-stitch hook: snapshot onto Episode, email owner once, and auto-schedule if opted in."""
     reel_plan = dict(story.video_reel_plan or {})
     ap = dict(story.autopilot_plan or {})
+    target_ep = int(reel_plan.get("episode_number") or ap.get("active_episode") or 1)
+    try:
+        await snapshot_story_to_episode(db, story, episode_number=target_ep)
+    except Exception as snap_exc:
+        logger.debug("Episode snapshot skipped for story %s ep %d: %s", story.id, target_ep, snap_exc)
     changed_reel = False
     changed_ap = False
 

@@ -36,6 +36,7 @@ class ThumbnailGenerateRequest(BaseModel):
     prompt: str | None = Field(default=None, max_length=2000)
     style: str = Field(default="2d_animation", max_length=64)
     steps: int | None = Field(default=None, ge=1, le=8)
+    episode_number: int | None = Field(default=None, ge=1, le=50)
 
 
 class ThumbnailGenerateResponse(BaseModel):
@@ -45,6 +46,7 @@ class ThumbnailGenerateResponse(BaseModel):
     prompt: str
     provider: str
     model: str
+    episode_number: int | None = None
 
 
 class ThumbnailApproveResponse(BaseModel):
