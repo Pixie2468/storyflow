@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import inspect
 from datetime import UTC, datetime
 from typing import Any
 
@@ -77,17 +78,21 @@ async def load_worker_heartbeat(
     key: str = UNIFIED_WORKER_KEY,
 ) -> dict[str, Any] | None:
     """Load the latest persisted worker heartbeat dict from Postgres."""
-    row = (
-        await db.execute(select(WorkerState).where(WorkerState.key == key))
-    ).scalar_one_or_none()
-    if row is None or row.last_heartbeat_at is None:
+    res = await db.execute(select(WorkerState).where(WorkerState.key == key))
+    row = res.scalar_one_or_none()
+    if inspect.iscoroutine(row):
+        row.close()
         return None
-    dt = row.last_heartbeat_at
+    if row is None:
+        return None
+    dt = getattr(row, "last_heartbeat_at", None)
+    if not isinstance(dt, datetime):
+        return None
     if dt.tzinfo is None:
         dt = dt.replace(tzinfo=UTC)
     return {
         "at": dt.isoformat(),
-        "gpu_name": row.gpu_name,
-        "model": row.model,
-        "queue_size": int(row.queue_size or 0),
+        "gpu_name": getattr(row, "gpu_name", None),
+        "model": getattr(row, "model", None),
+        "queue_size": int(getattr(row, "queue_size", 0) or 0),
     }

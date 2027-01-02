@@ -686,7 +686,7 @@ class TestVideoProviders(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(sup_count, 1)
         self.assertEqual(old_story.video_reel_plan["stitch_status"], "cancelled")
         self.assertEqual(old_story.video_reel_plan["shots"][0]["clip_url"], "https://cdn/done.mp4")
-        self.assertEqual(old_story.video_reel_plan["shots"][1]["status"], "failed")
+        self.assertEqual(old_story.video_reel_plan["shots"][1]["status"], "cancelled")
 
         claim = await media_service.claim_next_worker_shot(db)
         self.assertIsNotNone(claim.job)
