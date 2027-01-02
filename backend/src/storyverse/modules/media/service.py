@@ -263,10 +263,16 @@ async def generate_story_thumbnail(
 ) -> ThumbnailGenerateResponse:
     """Generate and persist a single cover thumbnail image for a story."""
     story = await stories_service.get_story(db, story_id, owner_id=owner_id)
+    characters = await characters_service.list_characters(
+        db,
+        owner_id=owner_id,
+        story_id=story.id,
+    )
     prompt = build_thumbnail_prompt(
         story,
         style=payload.style,
         custom_prompt=payload.prompt,
+        characters=characters,
     )
 
     job = await jobs_service.create_running_job(
@@ -280,15 +286,70 @@ async def generate_story_thumbnail(
     )
 
     try:
-        image = await image_provider.generate_image(
-            ImageGenerationRequest(
-                prompt=prompt,
-                width=1280,
-                height=720,
-                aspect_ratio="16:9",
-                steps=payload.steps,
+        # Feed Character Vault portrait images into the thumbnail so Vault <-> Thumbnail <-> Video match!
+        ref_uris: list[str] = []
+        ref_labels: list[str] = []
+        lead_bytes: bytes | None = None
+        for ch in characters[:3]:
+            img_url = (ch.image_url or "").strip()
+            if not img_url:
+                continue
+            try:
+                raw_portrait = await _read_media_bytes(img_url)
+                if raw_portrait:
+                    if lead_bytes is None:
+                        lead_bytes = raw_portrait
+                    ref_uris.append(bytes_to_data_uri(raw_portrait))
+                    short_desc = (ch.description or "").strip()[:80]
+                    ref_labels.append(
+                        f"<Picture {len(ref_uris)}> is {ch.name} ({short_desc})"
+                        if short_desc
+                        else f"<Picture {len(ref_uris)}> is {ch.name}"
+                    )
+            except Exception as ref_exc:
+                logger.warning("Skipping thumbnail reference portrait for %s: %s", ch.name, ref_exc)
+
+        image: ImageGenerationResult | None = None
+        if ref_uris and isinstance(image_provider, AgnesImageProvider):
+            ref_prompt = (
+                f"Reference cast: {'; '.join(ref_labels)}. "
+                "Keep each character's exact face, hairstyle, outfit, and colors from the reference pictures. "
+                f"{prompt}"
             )
-        )
+            try:
+                image = await image_provider.generate_with_references(
+                    prompt=ref_prompt,
+                    aspect_ratio="16:9",
+                    width=1280,
+                    height=720,
+                    reference_images=tuple(ref_uris),
+                )
+            except Exception as ag_exc:
+                logger.warning("Agnes ref thumbnail failed, falling back to text-only: %s", ag_exc)
+        elif lead_bytes and isinstance(image_provider, CloudflareImageProvider):
+            try:
+                image = await image_provider.generate_pose_frame(
+                    prompt=(
+                        "Keep the exact same character face, outfit, colors, and style as the input image. "
+                        f"{prompt}"
+                    ),
+                    width=1024,
+                    height=576,
+                    input_image_bytes=lead_bytes,
+                )
+            except Exception as cf_exc:
+                logger.warning("Cloudflare ref thumbnail failed, falling back to text-only: %s", cf_exc)
+
+        if image is None:
+            image = await image_provider.generate_image(
+                ImageGenerationRequest(
+                    prompt=prompt,
+                    width=1280,
+                    height=720,
+                    aspect_ratio="16:9",
+                    steps=payload.steps,
+                )
+            )
         storage_path = f"stories/{story.id}/thumbnail.{image.extension}"
         public_url = _with_cache_bust(
             await storage.upload_bytes(

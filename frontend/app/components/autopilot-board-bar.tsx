@@ -5,7 +5,6 @@ import {
   IconArrowRight,
   IconCheck,
   IconChevronDown,
-  IconClapperboard,
   IconSparkles,
 } from "~/components/icons";
 import type {
@@ -23,41 +22,35 @@ import {
 interface AutopilotBoardBarProps {
   storyId: string;
   initialPlan: AutopilotPlan;
-  thumbnailUrl?: string;
-  canRenderMp4: boolean;
-  renderingMp4: boolean;
-  regeneratingThumbnail: boolean;
-  onRenderMp4: () => void;
-  onRegenerateThumbnail: () => void;
   onRefreshProject: () => Promise<unknown>;
   onRefreshCharacters?: () => Promise<unknown>;
   onNotify: (msg: string, tone?: "success" | "info") => void;
 }
 
 const STAGE_META: { key: AutopilotStageName; label: string }[] = [
-  { key: "enhance_prompt", label: "Brief" },
+  { key: "enhance_prompt", label: "Idea" },
   { key: "outline", label: "Outline" },
   { key: "scripts", label: "Script" },
-  { key: "metadata", label: "SEO & Tags" },
+  { key: "metadata", label: "Title & Tags" },
   { key: "characters", label: "Cast" },
-  { key: "thumbnail", label: "Thumbnail" },
-  { key: "audio", label: "Audio" },
-  { key: "submit_video", label: "Clips" },
+  { key: "thumbnail", label: "Cover" },
+  { key: "audio", label: "Voice" },
+  { key: "submit_video", label: "Video" },
 ];
 
 const DECISION_LABELS: Record<string, string> = {
   title: "Title",
   genre: "Genre",
-  format: "Format",
+  format: "Episodes or single",
   episode_count: "Episodes",
   duration_preset: "Length",
   language: "Language",
-  visual_style: "Style",
-  aspect_ratio: "Aspect Ratio",
-  voice_mode: "Voice",
-  include_sfx: "SFX",
-  include_follow_cta: "Follow CTA",
-  target_platforms: "Platforms",
+  visual_style: "Look",
+  aspect_ratio: "Screen shape",
+  voice_mode: "Voices",
+  include_sfx: "Sound effects",
+  include_follow_cta: "Follow reminder",
+  target_platforms: "Post to",
 };
 
 function computeEligibleStages(plan: AutopilotPlan): AutopilotStageName[] {
@@ -78,7 +71,8 @@ function computeEligibleStages(plan: AutopilotPlan): AutopilotStageName[] {
   if (s("metadata") === "pending") ready.push("metadata");
   if (s("scripts") === "pending") ready.push("scripts");
   if (s("characters") === "pending") ready.push("characters");
-  if (s("thumbnail") === "pending" && softDone("metadata")) {
+  // Wait for BOTH metadata + characters so the Cover uses the exact Cast portraits!
+  if (s("thumbnail") === "pending" && softDone("metadata") && softDone("characters")) {
     ready.push("thumbnail");
   }
   if (s("audio") === "pending" && done("scripts")) ready.push("audio");
@@ -91,12 +85,6 @@ function computeEligibleStages(plan: AutopilotPlan): AutopilotStageName[] {
 export function AutopilotBoardBar({
   storyId,
   initialPlan,
-  thumbnailUrl,
-  canRenderMp4,
-  renderingMp4,
-  regeneratingThumbnail,
-  onRenderMp4,
-  onRegenerateThumbnail,
   onRefreshProject,
   onRefreshCharacters,
   onNotify,
@@ -120,7 +108,6 @@ export function AutopilotBoardBar({
 
   useEffect(() => {
     setPlan(initialPlan);
-    // Reset stale in-flight flags if user switched story.
     inFlightRef.current.clear();
   }, [storyId]);
 
@@ -133,7 +120,6 @@ export function AutopilotBoardBar({
     }
   }, [initialPlan]);
 
-  // Recover if backend has any leftover stage stuck in "running" after tab reload.
   useEffect(() => {
     if (plan.status !== "running") return;
     const anyRunningOnServer = STAGE_META.some(
@@ -169,17 +155,7 @@ export function AutopilotBoardBar({
         const res = await stepAutopilotApi(storyId, { stage });
         if (!mountedRef.current) return;
         setPlan(res.autopilot_plan);
-        if (
-          res.stage_status === "completed" &&
-          (stage === "enhance_prompt" ||
-            stage === "outline" ||
-            stage === "scripts" ||
-            stage === "characters" ||
-            stage === "thumbnail" ||
-            stage === "audio" ||
-            stage === "submit_video" ||
-            stage === "metadata")
-        ) {
+        if (res.stage_status === "completed" || res.stage_status === "skipped") {
           await onRefreshProject();
           if (stage === "characters" && onRefreshCharacters) {
             await onRefreshCharacters();
@@ -187,15 +163,15 @@ export function AutopilotBoardBar({
         }
         if (stage === "submit_video" && res.stage_status === "completed") {
           onNotify(
-            `Autopilot queued Episode ${res.autopilot_plan.active_episode} clips — watching them form live!`,
+            `All set! Episode ${res.autopilot_plan.active_episode} video clips are being made now.`,
             "success",
           );
         } else if (res.stage_status === "failed") {
-          onNotify(res.message || `Stage ${stage} failed.`, "info");
+          onNotify(res.message || `Step "${stage}" failed — click Retry.`, "info");
         }
       } catch (err) {
         if (!mountedRef.current) return;
-        const msg = err instanceof Error ? err.message : `Step ${stage} failed.`;
+        const msg = err instanceof Error ? err.message : `Step "${stage}" failed.`;
         setPlan((prev) => ({
           ...prev,
           status:
@@ -215,12 +191,10 @@ export function AutopilotBoardBar({
     [storyId, onRefreshProject, onRefreshCharacters, onNotify],
   );
 
-  // Automatically advance all ready stages (parallel fan-out after outline!).
   useEffect(() => {
     if (plan.status !== "running") return;
     const eligible = computeEligibleStages(plan);
     const toStart = eligible.filter((st) => !inFlightRef.current.has(st));
-    if (toStart.length === 0) return;
     for (const st of toStart) {
       void dispatchStage(st);
     }
@@ -230,12 +204,10 @@ export function AutopilotBoardBar({
     setRetryingStage(stage);
     try {
       const res = await retryAutopilotStageApi(storyId, stage);
-      if (res.autopilot_plan) {
-        setPlan(res.autopilot_plan);
-      }
+      if (res.autopilot_plan) setPlan(res.autopilot_plan);
     } catch (err) {
       onNotify(
-        err instanceof Error ? err.message : "Could not retry stage.",
+        err instanceof Error ? err.message : "Could not retry this step.",
         "info",
       );
     } finally {
@@ -250,12 +222,12 @@ export function AutopilotBoardBar({
       setPlan(res.autopilot_plan);
       await onRefreshProject();
       onNotify(
-        `Episode ${res.active_episode} started — drafting script, audio & clips!`,
+        `Making Episode ${res.active_episode} automatically now!`,
         "success",
       );
     } catch (err) {
       onNotify(
-        err instanceof Error ? err.message : "Could not advance to next episode.",
+        err instanceof Error ? err.message : "Could not start next episode.",
         "info",
       );
     } finally {
@@ -269,6 +241,12 @@ export function AutopilotBoardBar({
   const isClipsPhase =
     plan.status === "generating_clips" || plan.status === "ready_for_review";
 
+  const doneCount = STAGE_META.filter((m) => {
+    const st = plan.stages?.[m.key]?.status;
+    return st === "completed" || st === "skipped";
+  }).length;
+  const progressPct = Math.round((doneCount / STAGE_META.length) * 100);
+
   const fieldEntries = useMemo(() => {
     const src = plan.field_sources || {};
     return Object.keys(DECISION_LABELS)
@@ -277,100 +255,88 @@ export function AutopilotBoardBar({
   }, [plan.field_sources]);
 
   return (
-    <section className="rounded-xl border border-sv-border bg-sv-surface p-4 sm:p-5 space-y-4">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="space-y-1">
+    <section className="rounded-xl border border-sv-border bg-sv-surface p-4 sm:p-5 space-y-3.5">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="space-y-0.5 min-w-0">
           <div className="flex flex-wrap items-center gap-2">
-            <span className="inline-flex items-center gap-1.5 sv-mono-label text-[10px] text-sv-accent">
-              <span
-                className={`size-1.5 rounded-full ${
-                  plan.status === "running"
-                    ? "bg-sv-accent animate-pulse"
-                    : plan.status === "failed"
-                      ? "bg-red-500"
-                      : "bg-emerald-500"
-                }`}
-              />
-              Voice Autopilot
-            </span>
-            <span className="font-mono text-[10px] px-2 py-0.5 rounded-full border border-sv-border bg-sv-surface-subtle text-sv-text-secondary">
-              Episode {activeEp} / {totalEps}
-            </span>
-            <span className="font-mono text-[10px] px-2 py-0.5 rounded-full border border-sv-border bg-sv-surface-subtle text-sv-text-secondary uppercase">
-              {plan.resolved_slots?.visual_style === "3d_animation" ? "3D" : "2D"} ·{" "}
-              {plan.resolved_slots?.aspect_ratio || "9:16"} ·{" "}
-              {plan.resolved_slots?.language || "English"}
-            </span>
+            <span
+              className={`size-2 rounded-full ${
+                plan.status === "running"
+                  ? "bg-sv-accent animate-pulse"
+                  : plan.status === "failed"
+                    ? "bg-red-500"
+                    : "bg-emerald-500"
+              }`}
+            />
+            <h2 className="text-[14.5px] font-medium text-sv-text">
+              {plan.status === "running"
+                ? `Making your video automatically… (${doneCount}/${STAGE_META.length})`
+                : plan.status === "failed"
+                  ? "One step needs a quick retry"
+                  : "Everything is ready for you"}
+            </h2>
+            {totalEps > 1 && (
+              <span className="font-mono text-[10.5px] px-2 py-0.5 rounded-full bg-sv-surface-subtle border border-sv-border text-sv-text-secondary">
+                Ep {activeEp} of {totalEps}
+              </span>
+            )}
           </div>
-          <p className="text-[13px] text-sv-text-secondary">
+          <p className="text-[12.5px] text-sv-text-secondary">
             {plan.status === "running"
-              ? "Building your episode automatically — script, cast, thumbnail, audio, and video clips will populate right here."
+              ? "Sit back — we're writing the story, drawing your cast & cover, recording voices, and starting your video."
               : plan.status === "failed"
-                ? "One step hit a snag. Click Retry on the highlighted step to resume right where it stopped."
-                : "Everything is prepared for review. Watch clips finish, tweak thumbnail if you like, render MP4, and publish."}
+                ? "Click Retry on the red step below to pick up right where it stopped."
+                : "Watch your video below. You can regenerate the cover, voice, or cast anytime."}
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
           <button
             type="button"
             onClick={() => setDecisionsOpen((v) => !v)}
-            className="sv-btn-secondary py-1.5 px-3 text-[11.5px]"
+            className="sv-btn-secondary py-1.5 px-3 text-[12px]"
           >
             <IconSparkles className="size-3.5 text-sv-accent" />
-            <span>AI decisions</span>
+            <span>Why AI picked these</span>
             <IconChevronDown
               className={`size-3.5 transition-transform ${decisionsOpen ? "rotate-180" : ""}`}
             />
           </button>
 
-          {isClipsPhase && (
-            <>
-              <button
-                type="button"
-                onClick={onRegenerateThumbnail}
-                disabled={regeneratingThumbnail}
-                className="sv-btn-secondary py-1.5 px-3 text-[11.5px] disabled:opacity-45"
-              >
-                <IconClapperboard className="size-3.5" />
-                <span>
-                  {regeneratingThumbnail
-                    ? "Regenerating…"
-                    : thumbnailUrl
-                      ? "Regen thumbnail"
-                      : "Generate thumbnail"}
-                </span>
-              </button>
-              <button
-                type="button"
-                onClick={onRenderMp4}
-                disabled={!canRenderMp4 || renderingMp4}
-                className="sv-btn-primary py-1.5 px-3.5 text-[11.5px] disabled:opacity-45"
-              >
-                <span>{renderingMp4 ? "Rendering…" : "Render MP4"}</span>
-              </button>
-              {hasNextEp && (
-                <button
-                  type="button"
-                  onClick={() => void handleNextEpisode()}
-                  disabled={startingNextEp}
-                  className="sv-btn-accent py-1.5 px-3.5 text-[11.5px] disabled:opacity-45"
-                >
-                  <span>
-                    {startingNextEp
-                      ? "Queueing…"
-                      : `Approve & build Ep ${activeEp + 1}`}
-                  </span>
-                  <IconArrowRight className="size-3.5" />
-                </button>
-              )}
-            </>
+          {isClipsPhase && hasNextEp && (
+            <button
+              type="button"
+              onClick={() => void handleNextEpisode()}
+              disabled={startingNextEp}
+              className="sv-btn-accent py-1.5 px-3.5 text-[12px] disabled:opacity-45"
+            >
+              <span>
+                {startingNextEp
+                  ? "Starting…"
+                  : `Approve & make Episode ${activeEp + 1}`}
+              </span>
+              <IconArrowRight className="size-3.5" />
+            </button>
           )}
         </div>
       </div>
 
-      {/* Stage progress chips */}
-      <div className="flex flex-wrap gap-2">
+      {/* Simple progress bar */}
+      <div className="h-1.5 w-full rounded-full bg-sv-surface-subtle overflow-hidden">
+        <div
+          className={`h-full rounded-full transition-all duration-500 ${
+            plan.status === "failed"
+              ? "bg-red-500"
+              : isClipsPhase
+                ? "bg-emerald-500"
+                : "bg-sv-accent"
+          }`}
+          style={{ width: `${Math.max(4, progressPct)}%` }}
+        />
+      </div>
+
+      {/* Plain-English step chips */}
+      <div className="flex flex-wrap gap-1.5">
         {STAGE_META.map((m) => {
           const st = plan.stages?.[m.key];
           const status: AutopilotStageStatus = st?.status ?? "pending";
@@ -416,37 +382,10 @@ export function AutopilotBoardBar({
         })}
       </div>
 
-      {plan.social_metadata && (
-        <div className="rounded-lg border border-sv-border bg-sv-surface-subtle/60 px-3.5 py-2.5 text-[12px] flex flex-wrap items-center justify-between gap-2">
-          <div className="min-w-0">
-            <span className="sv-mono-label text-[9.5px] text-sv-text-muted mr-2">
-              Prepared Post
-            </span>
-            <strong className="text-sv-text">{plan.social_metadata.title}</strong>
-            <span className="text-sv-text-muted ml-2">
-              → {(plan.target_platforms || []).join(", ")}
-            </span>
-          </div>
-          {plan.social_metadata.tags?.length > 0 && (
-            <div className="flex flex-wrap gap-1">
-              {plan.social_metadata.tags.slice(0, 5).map((t) => (
-                <span
-                  key={t}
-                  className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-sv-surface border border-sv-border text-sv-text-secondary"
-                >
-                  #{t}
-                </span>
-              ))}
-            </div>
-          )}
-        </div>
-      )}
-
-      {/* Expandable Judge decisions log */}
       {decisionsOpen && (
         <div className="pt-3 border-t border-sv-border space-y-2.5">
-          <p className="text-[11.5px] text-sv-text-secondary">
-            <strong>Spoken transcript:</strong> &ldquo;{plan.raw_transcript}&rdquo;
+          <p className="text-[12px] text-sv-text-secondary">
+            <strong>What you said:</strong> &ldquo;{plan.raw_transcript}&rdquo;
           </p>
           <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-2">
             {fieldEntries.map(({ key, label, entry }) => {
@@ -474,7 +413,7 @@ export function AutopilotBoardBar({
                           : "bg-sv-surface text-sv-accent border-sv-accent/30"
                       }`}
                     >
-                      {isUser ? "You" : "AI Judge"}
+                      {isUser ? "You" : "AI"}
                     </span>
                   </div>
                   <p className="text-[12.5px] font-medium text-sv-text truncate">

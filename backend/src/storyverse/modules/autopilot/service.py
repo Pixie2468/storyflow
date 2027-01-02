@@ -585,8 +585,9 @@ def pick_next_eligible_stages(plan: dict[str, Any]) -> list[AutopilotStageName]:
         eligible.append("scripts")
     if _status("characters") == "pending":
         eligible.append("characters")
-    # Run thumbnail after metadata finishes (or fails) so it can use the tailored thumbnail_prompt.
-    if _status("thumbnail") == "pending" and _soft_done("metadata"):
+    # Wait for BOTH metadata (tailored prompt) and characters (vault portrait refs)
+    # so the thumbnail matches the exact characters in the vault and video clips!
+    if _status("thumbnail") == "pending" and _soft_done("metadata") and _soft_done("characters"):
         eligible.append("thumbnail")
 
     # Audio requires scripts completed for the active episode.
@@ -640,25 +641,68 @@ async def transcribe_audio_with_sarvam(
         "language_code": resolved_lang,
         "mode": "transcribe",
     }
-    files = {
-        "file": (
-            filename or "voice-prompt.webm",
-            audio_bytes,
-            content_type or "audio/webm",
-        )
+
+    # Strip codec parameters like `;codecs=opus` because Sarvam rejects `audio/webm;codecs=opus` with 400.
+    raw_ct = (content_type or "audio/webm").split(";", 1)[0].strip().lower() or "audio/webm"
+    mime_ext_map = {
+        "audio/webm": "webm",
+        "video/webm": "webm",
+        "audio/ogg": "ogg",
+        "audio/opus": "opus",
+        "audio/mp4": "mp4",
+        "audio/x-m4a": "m4a",
+        "audio/m4a": "m4a",
+        "audio/aac": "aac",
+        "audio/wav": "wav",
+        "audio/x-wav": "wav",
+        "audio/wave": "wav",
+        "audio/mpeg": "mp3",
+        "audio/mp3": "mp3",
+        "audio/flac": "flac",
     }
+    ext = mime_ext_map.get(raw_ct, "webm")
+    clean_filename = filename.strip() if filename and "." in filename else f"voice-prompt.{ext}"
+    if clean_filename.endswith(".webm") and ext != "webm":
+        clean_filename = f"voice-prompt.{ext}"
 
+    mime_attempts = [raw_ct]
+    if "application/octet-stream" not in mime_attempts:
+        mime_attempts.append("application/octet-stream")
+
+    response: httpx.Response | None = None
     async with httpx.AsyncClient(timeout=45.0) as client:
-        try:
-            response = await client.post(
-                _SARVAM_STT_URL,
-                headers=headers,
-                data=form_data,
-                files=files,
-            )
-        except httpx.HTTPError as exc:
-            raise MediaGenerationError(f"Failed to reach Sarvam STT: {exc}") from exc
+        for attempt_idx, attempt_mime in enumerate(mime_attempts):
+            files = {
+                "file": (
+                    clean_filename,
+                    audio_bytes,
+                    attempt_mime,
+                )
+            }
+            try:
+                response = await client.post(
+                    _SARVAM_STT_URL,
+                    headers=headers,
+                    data=form_data,
+                    files=files,
+                )
+            except httpx.HTTPError as exc:
+                raise MediaGenerationError(f"Failed to reach Sarvam STT: {exc}") from exc
 
+            if (
+                response.status_code == 400
+                and attempt_idx + 1 < len(mime_attempts)
+                and "invalid file type" in response.text.lower()
+            ):
+                logger.info(
+                    "Sarvam STT rejected MIME '%s'; retrying with '%s'.",
+                    attempt_mime,
+                    mime_attempts[attempt_idx + 1],
+                )
+                continue
+            break
+
+    assert response is not None
     if response.status_code >= 400:
         detail = response.text[:300]
         logger.warning("Sarvam STT failed (%s): %s", response.status_code, detail)

@@ -19,36 +19,33 @@ import {
   transcribeAutopilotAudioApi,
 } from "~/utils/api";
 
-const LANGUAGES: { id: StoryLanguage; label: string; native?: string; stt: "en-IN" | "hi-IN" | "gu-IN" }[] = [
+const LANGUAGES: {
+  id: StoryLanguage;
+  label: string;
+  native?: string;
+  stt: "en-IN" | "hi-IN" | "gu-IN";
+}[] = [
   { id: "English", label: "English", stt: "en-IN" },
   { id: "Hindi", label: "Hindi", native: "हिन्दी", stt: "hi-IN" },
   { id: "Gujarati", label: "Gujarati", native: "ગુજરાતી", stt: "gu-IN" },
 ];
 
 const STYLES: { id: VideoReelVisualStyle; label: string; desc: string }[] = [
-  { id: "3d_animation", label: "3D", desc: "Stylized Pixar-like 3D" },
-  { id: "2d_cartoon", label: "2D", desc: "Flat animated cartoon" },
+  { id: "3d_animation", label: "3D", desc: "Stylized 3D animation" },
+  { id: "2d_cartoon", label: "2D", desc: "Flat cartoon animation" },
 ];
 
 const MAX_RECORD_SECONDS = 28;
 
 const AUTOMATED_STEPS = [
-  "Genre, format & episode count (AI Judge)",
+  "Genre, format & episodes (AI Judge)",
   "Story outline & pacing",
   "Full dialogue scripts & continuity",
   "Character cast & portraits",
-  "Story thumbnail & social SEO pack",
+  "Cover thumbnail & social SEO",
   "Multi-voice narration & SFX",
-  "Unified Kaggle MiniMax H3 video clips",
+  "Kaggle MiniMax H3 video clips",
 ];
-
-function mapLangCode(code?: string | null): StoryLanguage | null {
-  const low = (code || "").toLowerCase();
-  if (low.startsWith("hi")) return "Hindi";
-  if (low.startsWith("gu")) return "Gujarati";
-  if (low.startsWith("en")) return "English";
-  return null;
-}
 
 export default function StoryCreation() {
   const {
@@ -61,17 +58,20 @@ export default function StoryCreation() {
   } = useStoryVerse();
   const router = useRouter();
 
+  // Required Step 1 selections — user CANNOT interact with the story until BOTH are chosen.
+  const [visualStyle, setVisualStyle] = useState<VideoReelVisualStyle | null>(null);
+  const [language, setLanguage] = useState<StoryLanguage | null>(null);
+  const setupReady = visualStyle !== null && language !== null;
+
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
-  const [visualStyle, setVisualStyle] = useState<VideoReelVisualStyle>("3d_animation");
-  const [language, setLanguage] = useState<StoryLanguage>("English");
 
-  // Input helper: spark from keyword
+  // Spark from keyword
   const [showSpark, setShowSpark] = useState(false);
   const [keyword, setKeyword] = useState("");
   const [sparking, setSparking] = useState(false);
 
-  // Input helper: inline Sarvam voice recording
+  // Inline Sarvam voice recording
   const [recording, setRecording] = useState(false);
   const [elapsedSec, setElapsedSec] = useState(0);
   const [transcribing, setTranscribing] = useState(false);
@@ -82,6 +82,8 @@ export default function StoryCreation() {
   const streamRef = useRef<MediaStream | null>(null);
   const chunksRef = useRef<Blob[]>([]);
   const timerRef = useRef<number | null>(null);
+
+  const selectedLangObj = LANGUAGES.find((l) => l.id === language) ?? null;
 
   const stopTracksAndTimer = () => {
     if (timerRef.current !== null) {
@@ -115,6 +117,10 @@ export default function StoryCreation() {
   };
 
   const startRecording = async () => {
+    if (!setupReady || !selectedLangObj) {
+      setErrorMsg("Pick 2D or 3D and your story language first.");
+      return;
+    }
     setErrorMsg(null);
     if (typeof window === "undefined" || !navigator.mediaDevices?.getUserMedia) {
       setErrorMsg("Microphone access is not supported here. Type or spark your idea instead.");
@@ -141,11 +147,13 @@ export default function StoryCreation() {
         if (evt.data && evt.data.size > 0) chunksRef.current.push(evt.data);
       };
 
+      const sttCode = selectedLangObj.stt;
       recorder.onstop = async () => {
         stopTracksAndTimer();
-        const blob = new Blob(chunksRef.current, {
-          type: recorder.mimeType || "audio/webm",
-        });
+        const cleanMime =
+          (recorder.mimeType || "audio/webm").split(";")[0].trim().toLowerCase() ||
+          "audio/webm";
+        const blob = new Blob(chunksRef.current, { type: cleanMime });
         chunksRef.current = [];
         if (blob.size < 256) {
           setErrorMsg("Recording was too short. Try again.");
@@ -153,11 +161,9 @@ export default function StoryCreation() {
         }
         setTranscribing(true);
         try {
-          // Use auto-detect so users can speak freely in Hindi, English, Hinglish, or Gujarati.
-          const res = await transcribeAutopilotAudioApi(blob, "unknown");
+          // Pass the user's selected language code explicitly so Sarvam transcribes accurately.
+          const res = await transcribeAutopilotAudioApi(blob, sttCode);
           setDescription(res.transcript);
-          const detected = mapLangCode(res.language_code);
-          if (detected) setLanguage(detected);
           notify("Transcribed with Sarvam AI — review & click Approve!", "success");
         } catch (err) {
           setErrorMsg(
@@ -188,6 +194,10 @@ export default function StoryCreation() {
   };
 
   const handleSparkIdea = async () => {
+    if (!setupReady || !language || !visualStyle) {
+      setErrorMsg("Pick 2D or 3D and your story language first.");
+      return;
+    }
     const cleanKey = keyword.trim();
     if (!cleanKey) {
       setErrorMsg("Enter a keyword first (e.g. haunted train, chai stall, time loop).");
@@ -196,8 +206,10 @@ export default function StoryCreation() {
     setErrorMsg(null);
     setSparking(true);
     try {
+      const styleHint =
+        visualStyle === "3d_animation" ? "3D animated story" : "2D cartoon story";
       const idea = await generateStoryIdea({
-        keyword: cleanKey,
+        keyword: `${cleanKey} (${styleHint})`,
         genre: "Drama",
         format: "single",
         language,
@@ -205,7 +217,7 @@ export default function StoryCreation() {
       if (!title.trim() && idea.title) setTitle(idea.title);
       setDescription(idea.idea);
       setShowSpark(false);
-      notify("Sparked a story idea — edit if you like, then approve!", "success");
+      notify(`Sparked a ${language} story idea — review & approve!`, "success");
     } catch (err) {
       setErrorMsg(
         err instanceof Error ? err.message : "Could not generate an idea from that keyword.",
@@ -217,6 +229,10 @@ export default function StoryCreation() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!setupReady || !visualStyle || !language) {
+      setErrorMsg("Pick 2D or 3D and your story language first.");
+      return;
+    }
     const cleanedDesc = description.trim();
     if (cleanedDesc.length < 3) {
       setErrorMsg("Speak, spark, or type your story description first.");
@@ -252,7 +268,7 @@ export default function StoryCreation() {
       onSubmit={handleSubmit}
       className="grid lg:grid-cols-[1.45fr_0.9fr] gap-10 lg:gap-14 items-start"
     >
-      {/* Left: Minimal 4-option composer */}
+      {/* Left: Required Step 1 (Style + Language), then Story Input */}
       <div className="space-y-8 min-w-0">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <span className="sv-mono-label text-sv-accent">01 · Brief</span>
@@ -272,169 +288,224 @@ export default function StoryCreation() {
           </div>
         )}
 
-        {/* 1. Title (optional) */}
-        <div className="space-y-2">
-          <label htmlFor="story-title" className="sv-mono-label text-[10px] block">
-            Story title <span className="text-sv-text-muted normal-case">(optional — AI picks if blank)</span>
-          </label>
-          <input
-            id="story-title"
-            type="text"
-            value={title}
-            onChange={(e) => setTitle(e.target.value)}
-            maxLength={200}
-            placeholder="Untitled story..."
-            className="w-full bg-transparent font-editorial text-[2.4rem] sm:text-[3.1rem] leading-[1.04] tracking-[-0.03em] text-sv-text placeholder-[#b9b6ae] focus:outline-none border-b border-sv-border focus:border-sv-ink pb-2"
-          />
-        </div>
-
-        {/* 2. Description (Write / Speak / Spark) */}
-        <div className="space-y-3">
+        {/* REQUIRED FIRST: 2D/3D + Language */}
+        <section className="rounded-xl border border-sv-border bg-sv-surface p-5 space-y-5">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <label htmlFor="story-description" className="sv-mono-label text-[10px]">
-              Story description
-            </label>
-            <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                onClick={() => (recording ? stopRecording() : void startRecording())}
-                disabled={transcribing || submitting}
-                className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[12px] font-medium border transition-colors cursor-pointer disabled:opacity-45 ${
-                  recording
-                    ? "bg-red-600 border-red-600 text-white"
-                    : "bg-sv-surface border-sv-border-strong text-sv-text hover:border-sv-accent hover:text-sv-accent"
-                }`}
-              >
-                {recording ? (
-                  <>
-                    <IconStop className="size-3.5" />
-                    <span>Stop · {elapsedSec}s/{MAX_RECORD_SECONDS}s</span>
-                  </>
-                ) : (
-                  <>
-                    <IconMic className="size-3.5" />
-                    <span>{transcribing ? "Transcribing…" : "Speak"}</span>
-                  </>
-                )}
-              </button>
-              <button
-                type="button"
-                onClick={() => setShowSpark((v) => !v)}
-                disabled={sparking || submitting}
-                className="inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[12px] font-medium border border-sv-border bg-sv-surface text-sv-text-secondary hover:text-sv-text hover:border-sv-border-strong transition-colors cursor-pointer"
-              >
-                <IconWand className="size-3.5" />
-                <span>Spark from keyword</span>
-              </button>
+            <div>
+              <p className="sv-mono-label text-[10px] text-sv-accent">
+                Step 1 · Required
+              </p>
+              <h2 className="font-editorial text-[1.5rem] leading-tight text-sv-text mt-0.5">
+                Pick style &amp; language first
+              </h2>
             </div>
+            {setupReady ? (
+              <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 border border-emerald-200 px-2.5 py-1 text-[11px] font-medium text-emerald-700">
+                <IconCheck className="size-3.5" />
+                Ready
+              </span>
+            ) : (
+              <span className="text-[11.5px] text-sv-text-muted">
+                Select both to unlock
+              </span>
+            )}
           </div>
 
-          {showSpark && (
-            <div className="flex flex-wrap items-center gap-2 rounded-xl border border-sv-border bg-sv-surface-subtle/70 p-2.5">
-              <input
-                type="text"
-                value={keyword}
-                onChange={(e) => setKeyword(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") {
-                    e.preventDefault();
-                    void handleSparkIdea();
-                  }
-                }}
-                placeholder="Keyword (e.g. haunted local train, chai stall heist)..."
-                className="sv-input flex-1 min-w-[200px] px-3 py-2 text-[13px] bg-sv-surface"
-              />
-              <button
-                type="button"
-                onClick={() => void handleSparkIdea()}
-                disabled={sparking || !keyword.trim()}
-                className="sv-btn-secondary py-2 px-4 text-[12.5px] disabled:opacity-45"
-              >
-                <IconSparkles className="size-3.5 text-sv-accent" />
-                <span>{sparking ? "Sparking…" : "Generate idea"}</span>
-              </button>
-            </div>
-          )}
-
-          <textarea
-            id="story-description"
-            rows={5}
-            value={description}
-            onChange={(e) => setDescription(e.target.value)}
-            placeholder="Speak with the mic, spark from a keyword, or type your story idea in English, Hindi, Hinglish, or Gujarati..."
-            className="sv-input w-full px-4 py-3.5 text-[15px] leading-relaxed resize-y"
-          />
-        </div>
-
-        {/* 3. 2D or 3D + 4. Language */}
-        <div className="grid sm:grid-cols-2 gap-6 pt-2">
-          <div className="space-y-2.5">
-            <span className="sv-mono-label text-[10px] block">Video style</span>
-            <div className="grid grid-cols-2 gap-2.5">
-              {STYLES.map((st) => {
-                const active = visualStyle === st.id;
-                return (
-                  <button
-                    key={st.id}
-                    type="button"
-                    onClick={() => setVisualStyle(st.id)}
-                    className={`rounded-xl border p-3.5 text-left transition-colors cursor-pointer ${
-                      active
-                        ? "bg-sv-ink border-sv-ink text-white"
-                        : "bg-sv-surface border-sv-border text-sv-text hover:border-sv-border-strong"
-                    }`}
-                  >
-                    <div className="font-editorial text-[1.45rem] leading-none">
-                      {st.label}
-                    </div>
-                    <div
-                      className={`text-[11.5px] mt-1 ${
-                        active ? "text-white/75" : "text-sv-text-muted"
+          <div className="grid sm:grid-cols-2 gap-5">
+            <div className="space-y-2">
+              <span className="sv-mono-label text-[10px] block">
+                Video style <span className="text-sv-accent">*</span>
+              </span>
+              <div className="grid grid-cols-2 gap-2.5">
+                {STYLES.map((st) => {
+                  const active = visualStyle === st.id;
+                  return (
+                    <button
+                      key={st.id}
+                      type="button"
+                      onClick={() => {
+                        setVisualStyle(st.id);
+                        setErrorMsg(null);
+                      }}
+                      className={`rounded-xl border p-3.5 text-left transition-colors cursor-pointer ${
+                        active
+                          ? "bg-sv-ink border-sv-ink text-white"
+                          : "bg-sv-surface border-sv-border text-sv-text hover:border-sv-border-strong"
                       }`}
                     >
-                      {st.desc}
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          <div className="space-y-2.5">
-            <span className="sv-mono-label text-[10px] block">Story language</span>
-            <div className="grid grid-cols-3 gap-2">
-              {LANGUAGES.map((lang) => {
-                const active = language === lang.id;
-                return (
-                  <button
-                    key={lang.id}
-                    type="button"
-                    onClick={() => setLanguage(lang.id)}
-                    className={`rounded-xl border py-3 px-2.5 text-center transition-colors cursor-pointer ${
-                      active
-                        ? "bg-sv-ink border-sv-ink text-white"
-                        : "bg-sv-surface border-sv-border text-sv-text hover:border-sv-border-strong"
-                    }`}
-                  >
-                    <div className="text-[13px] font-medium">{lang.label}</div>
-                    {lang.native && (
+                      <div className="font-editorial text-[1.45rem] leading-none">
+                        {st.label}
+                      </div>
                       <div
-                        className={`text-[11px] mt-0.5 ${
+                        className={`text-[11.5px] mt-1 ${
                           active ? "text-white/75" : "text-sv-text-muted"
                         }`}
                       >
-                        {lang.native}
+                        {st.desc}
                       </div>
-                    )}
-                  </button>
-                );
-              })}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
+
+            <div className="space-y-2">
+              <span className="sv-mono-label text-[10px] block">
+                Story language <span className="text-sv-accent">*</span>
+              </span>
+              <div className="grid grid-cols-3 gap-2">
+                {LANGUAGES.map((lang) => {
+                  const active = language === lang.id;
+                  return (
+                    <button
+                      key={lang.id}
+                      type="button"
+                      onClick={() => {
+                        setLanguage(lang.id);
+                        setErrorMsg(null);
+                      }}
+                      className={`rounded-xl border py-3 px-2.5 text-center transition-colors cursor-pointer ${
+                        active
+                          ? "bg-sv-ink border-sv-ink text-white"
+                          : "bg-sv-surface border-sv-border text-sv-text hover:border-sv-border-strong"
+                      }`}
+                    >
+                      <div className="text-[13px] font-medium">{lang.label}</div>
+                      {lang.native && (
+                        <div
+                          className={`text-[11px] mt-0.5 ${
+                            active ? "text-white/75" : "text-sv-text-muted"
+                          }`}
+                        >
+                          {lang.native}
+                        </div>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+        </section>
+
+        {/* STEP 2: Locked until both Style & Language are chosen */}
+        <div
+          className={`space-y-6 transition-opacity ${
+            setupReady ? "opacity-100" : "opacity-45 pointer-events-none select-none"
+          }`}
+          aria-disabled={!setupReady}
+        >
+          {/* Optional Title */}
+          <div className="space-y-2">
+            <label htmlFor="story-title" className="sv-mono-label text-[10px] block">
+              Step 2 · Story title{" "}
+              <span className="text-sv-text-muted normal-case">
+                (optional — AI writes it in {language || "your language"} if blank)
+              </span>
+            </label>
+            <input
+              id="story-title"
+              type="text"
+              disabled={!setupReady}
+              value={title}
+              onChange={(e) => setTitle(e.target.value)}
+              maxLength={200}
+              placeholder="Untitled story..."
+              className="w-full bg-transparent font-editorial text-[2.2rem] sm:text-[2.8rem] leading-[1.04] tracking-[-0.03em] text-sv-text placeholder-[#b9b6ae] focus:outline-none border-b border-sv-border focus:border-sv-ink pb-2 disabled:cursor-not-allowed"
+            />
+          </div>
+
+          {/* Description (Write / Speak / Spark) */}
+          <div className="space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <label htmlFor="story-description" className="sv-mono-label text-[10px]">
+                Story description
+              </label>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => (recording ? stopRecording() : void startRecording())}
+                  disabled={!setupReady || transcribing || submitting}
+                  className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[12px] font-medium border transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
+                    recording
+                      ? "bg-red-600 border-red-600 text-white"
+                      : "bg-sv-surface border-sv-border-strong text-sv-text hover:border-sv-accent hover:text-sv-accent"
+                  }`}
+                >
+                  {recording ? (
+                    <>
+                      <IconStop className="size-3.5" />
+                      <span>Stop · {elapsedSec}s/{MAX_RECORD_SECONDS}s</span>
+                    </>
+                  ) : (
+                    <>
+                      <IconMic className="size-3.5" />
+                      <span>
+                        {transcribing
+                          ? "Transcribing…"
+                          : `Speak${language ? ` (${language})` : ""}`}
+                      </span>
+                    </>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowSpark((v) => !v)}
+                  disabled={!setupReady || sparking || submitting}
+                  className="inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[12px] font-medium border border-sv-border bg-sv-surface text-sv-text-secondary hover:text-sv-text hover:border-sv-border-strong transition-colors cursor-pointer disabled:cursor-not-allowed"
+                >
+                  <IconWand className="size-3.5" />
+                  <span>Spark from keyword</span>
+                </button>
+              </div>
+            </div>
+
+            {showSpark && setupReady && (
+              <div className="flex flex-wrap items-center gap-2 rounded-xl border border-sv-border bg-sv-surface-subtle/70 p-2.5">
+                <input
+                  type="text"
+                  disabled={!setupReady}
+                  value={keyword}
+                  onChange={(e) => setKeyword(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      void handleSparkIdea();
+                    }
+                  }}
+                  placeholder="Keyword (e.g. haunted local train, chai stall heist)..."
+                  className="sv-input flex-1 min-w-[200px] px-3 py-2 text-[13px] bg-sv-surface"
+                />
+                <button
+                  type="button"
+                  onClick={() => void handleSparkIdea()}
+                  disabled={!setupReady || sparking || !keyword.trim()}
+                  className="sv-btn-secondary py-2 px-4 text-[12.5px] disabled:opacity-45"
+                >
+                  <IconSparkles className="size-3.5 text-sv-accent" />
+                  <span>{sparking ? "Sparking…" : "Generate idea"}</span>
+                </button>
+              </div>
+            )}
+
+            <textarea
+              id="story-description"
+              rows={5}
+              disabled={!setupReady}
+              value={description}
+              onChange={(e) => setDescription(e.target.value)}
+              placeholder={
+                setupReady
+                  ? `Speak in ${language}, spark from a keyword, or type your story idea...`
+                  : "Select 2D/3D and Language above first..."
+              }
+              className="sv-input w-full px-4 py-3.5 text-[15px] leading-relaxed resize-y disabled:cursor-not-allowed"
+            />
           </div>
         </div>
       </div>
 
-      {/* Right: Automated production card */}
+      {/* Right: Automated production summary */}
       <aside className="rounded-xl border border-sv-border bg-sv-surface overflow-hidden lg:sticky lg:top-20">
         <div className="aspect-[16/9] bg-[#111110] relative overflow-hidden border-b border-sv-border">
           <FrameArtwork
@@ -444,10 +515,15 @@ export default function StoryCreation() {
           />
           <div className="absolute top-3 left-3 flex items-center gap-1.5">
             <span className="px-2 py-0.5 rounded-sm bg-[#111110]/75 text-white font-mono text-[10px] uppercase tracking-[0.06em]">
-              {visualStyle === "3d_animation" ? "3D" : "2D"} · MiniMax H3
+              {visualStyle === "3d_animation"
+                ? "3D"
+                : visualStyle === "2d_cartoon"
+                  ? "2D"
+                  : "Pick style"}{" "}
+              · MiniMax H3
             </span>
             <span className="px-2 py-0.5 rounded-sm bg-sv-accent text-white font-mono text-[10px] uppercase tracking-[0.06em]">
-              {language}
+              {language || "Pick language"}
             </span>
           </div>
         </div>
@@ -462,7 +538,9 @@ export default function StoryCreation() {
             </h2>
             <p className="text-[13px] text-sv-text-secondary mt-1.5 line-clamp-3">
               {description.trim() ||
-                "Speak, spark from a keyword, or write your story premise to begin."}
+                (setupReady
+                  ? "Speak, spark from a keyword, or write your story idea to begin."
+                  : "Step 1: Choose 2D or 3D and your story language first.")}
             </p>
           </div>
 
@@ -480,8 +558,14 @@ export default function StoryCreation() {
 
           <button
             type="submit"
-            disabled={recording || transcribing || submitting || description.trim().length < 3}
-            className="sv-btn-primary w-full py-3 text-[13.5px] disabled:opacity-45"
+            disabled={
+              !setupReady ||
+              recording ||
+              transcribing ||
+              submitting ||
+              description.trim().length < 3
+            }
+            className="sv-btn-primary w-full py-3 text-[13.5px] disabled:opacity-45 disabled:cursor-not-allowed"
           >
             <span>
               {submitting ? "Starting Autopilot…" : "Approve & go to Board"}
@@ -489,7 +573,9 @@ export default function StoryCreation() {
             <IconArrowRight className="size-4" />
           </button>
           <p className="text-center text-[11.5px] text-sv-text-muted">
-            Everything runs automatically — watch clips form on Board, then render &amp; publish.
+            {setupReady
+              ? `Everything will be created in ${language} (${visualStyle === "3d_animation" ? "3D" : "2D"}).`
+              : "Pick 2D or 3D and Language first to continue."}
           </p>
         </div>
       </aside>

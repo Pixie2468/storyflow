@@ -167,28 +167,45 @@ def build_thumbnail_prompt(
     *,
     style: str = "comic_explainer",
     custom_prompt: str | None = None,
+    characters: list[Character] | None = None,
 ) -> str:
-    """Build a crisp, video-matched, text-free key-art prompt for a story thumbnail."""
-    if custom_prompt and custom_prompt.strip():
-        return custom_prompt.strip()
-
-    style_desc = _resolve_style_guide(style)
-    premise = (story.synopsis or story.enhanced_prompt or story.user_prompt or story.seed_keyword or "").strip()
-    premise_snippet = premise[:360].replace("\n", " ")
-
-    lead_characters = ""
-    if story.character_arcs:
-        char_snippets: list[str] = []
+    """Build a crisp, video-matched, text-free key-art prompt anchored to Character Vault cast."""
+    cast_lines: list[str] = []
+    if characters:
+        for ch in characters[:3]:
+            cname = (ch.name or "").strip()
+            cdesc = (ch.description or "").strip()[:110]
+            if cname:
+                cast_lines.append(f"{cname} ({cdesc})" if cdesc else cname)
+    elif story.character_arcs:
         for arc in story.character_arcs[:3]:
             if not isinstance(arc, dict):
                 continue
             name = str(arc.get("name", "")).strip()
             if not name:
                 continue
-            vis = str(arc.get("visual_description") or "").strip()[:90]
-            char_snippets.append(f"{name} ({vis})" if vis else name)
-        if char_snippets:
-            lead_characters = f" Featuring {', '.join(char_snippets)}."
+            vis = str(arc.get("visual_description") or "").strip()[:110]
+            cast_lines.append(f"{name} ({vis})" if vis else name)
+
+    lead_characters = (
+        f" Featuring exact cast consistency: {', '.join(cast_lines)}."
+        if cast_lines
+        else ""
+    )
+
+    if custom_prompt and custom_prompt.strip():
+        base = custom_prompt.strip()
+        if lead_characters and not any(
+            (c.name or "").strip().lower() in base.lower()
+            for c in (characters or [])[:3]
+            if (c.name or "").strip()
+        ):
+            return f"{base}{lead_characters}"
+        return base
+
+    style_desc = _resolve_style_guide(style)
+    premise = (story.synopsis or story.enhanced_prompt or story.user_prompt or story.seed_keyword or "").strip()
+    premise_snippet = premise[:360].replace("\n", " ")
 
     return (
         f"Style: {style_desc}. "

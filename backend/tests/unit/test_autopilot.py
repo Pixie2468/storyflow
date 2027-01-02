@@ -158,18 +158,18 @@ def test_autopilot_dag_order_and_soft_failures() -> None:
     plan["stages"]["outline"]["status"] = "completed"
     assert set(pick_next_eligible_stages(plan)) == {"metadata", "scripts", "characters"}
 
-    # Metadata finishes -> thumbnail unlocks; scripts still running
+    # Metadata finishes, characters still running -> thumbnail WAITS for characters
+    # so Vault <-> Thumbnail <-> Video share the exact same cast portraits!
     plan["stages"]["metadata"]["status"] = "completed"
     plan["stages"]["scripts"]["status"] = "running"
     plan["stages"]["characters"]["status"] = "running"
-    assert pick_next_eligible_stages(plan) == ["thumbnail"]
+    assert pick_next_eligible_stages(plan) == []
 
-    # Scripts finishes -> audio unlocks; submit_video still waits for audio & characters
+    # Scripts finishes -> audio unlocks; thumbnail & submit_video wait for characters
     plan["stages"]["scripts"]["status"] = "completed"
-    assert set(pick_next_eligible_stages(plan)) == {"thumbnail", "audio"}
+    assert pick_next_eligible_stages(plan) == ["audio"]
 
-    # Audio finishes while characters soft-failed -> submit_video MUST STILL unlock!
+    # Audio finishes while characters soft-failed -> BOTH thumbnail & submit_video unlock!
     plan["stages"]["audio"]["status"] = "completed"
     plan["stages"]["characters"]["status"] = "failed"
-    plan["stages"]["thumbnail"]["status"] = "completed"
-    assert pick_next_eligible_stages(plan) == ["submit_video"]
+    assert set(pick_next_eligible_stages(plan)) == {"thumbnail", "submit_video"}

@@ -396,31 +396,19 @@ export default function CharacterVault() {
             </div>
           </dl>
 
-          {activeProject?.backendId && (
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={() => void handleGenerateAllPortraits(false)}
-                disabled={generatingAllPortraits}
-                className="sv-btn-secondary px-4 py-2.5"
-              >
-                <IconSparkles className="size-4 text-sv-accent" />
-                <span>
-                  {generatingAllPortraits
-                    ? "Generating..."
-                    : "Generate missing"}
-                </span>
-              </button>
-              <button
-                type="button"
-                onClick={() => void handleGenerateAllPortraits(true)}
-                disabled={generatingAllPortraits}
-                className="sv-btn-secondary px-4 py-2.5"
-                title="Regenerate every portrait for this story from scratch"
-              >
-                <span>Regenerate all</span>
-              </button>
-            </div>
+          {activeProject?.backendId && characters.some((c) => c.projectId === activeProject.id && c.imageUrl) && (
+            <button
+              type="button"
+              onClick={() => void handleGenerateAllPortraits(true)}
+              disabled={generatingAllPortraits}
+              className="sv-btn-secondary px-4 py-2.5"
+              title="Regenerate every portrait for this story"
+            >
+              <IconSparkles className="size-4 text-sv-accent" />
+              <span>
+                {generatingAllPortraits ? "Regenerating…" : "Regenerate all"}
+              </span>
+            </button>
           )}
 
           <button
@@ -429,7 +417,7 @@ export default function CharacterVault() {
             className="sv-btn-primary px-5 py-2.5"
           >
             <IconPlus className="size-4" />
-            <span>Add cast member</span>
+            <span>Add character</span>
           </button>
         </div>
       </header>
@@ -744,7 +732,7 @@ export default function CharacterVault() {
               </div>
 
               <div className="flex flex-wrap items-center gap-2">
-                {!isNew && isSavedUuid(editing.id) && (
+                {!isNew && isSavedUuid(editing.id) && editing.imageUrl && (
                   <button
                     type="button"
                     onClick={handleGenerateSinglePortrait}
@@ -754,8 +742,8 @@ export default function CharacterVault() {
                     <IconSparkles className="size-3.5" />
                     <span>
                       {generatingPortrait
-                        ? "Generating..."
-                        : "Generate AI portrait"}
+                        ? "Regenerating…"
+                        : "Regenerate image"}
                     </span>
                   </button>
                 )}

@@ -77,7 +77,7 @@ Your job is ONLY to decide the best value for each field in `missing_fields`.
 
 DECISION RULES:
 - Leave every locked user field untouched (you may echo null for locked fields; the server locks user choices automatically).
-- Decide `title`: a punchy, scroll-stopping, 2-6 word title fitting the topic and language (keep Hindi/Gujarati titles transliterated or clean native script matching the topic).
+- Decide `title`: a punchy, scroll-stopping, 2-6 word title strictly in the locked/chosen `language` (Hindi -> natural Hindi or clean Hinglish; Gujarati -> natural Gujarati or clean Roman Gujarati; English -> English) and matching the tone of `visual_style` (flat 2D cartoon vs stylized 3D animation).
 - Decide `genre`: pick the single best fit from [{_VALID_GENRES}].
 - Decide `format` (ONLY if missing): judge directly from the topic/title whether it works best as:
   - "episodic" — rich narrative, mystery, horror, thriller, romance, historical saga, or multi-part cliffhanger potential

@@ -58,9 +58,9 @@ export default function DistributionCentre() {
   if (!activeProject) {
     return (
       <EmptyProjectState
-        eyebrow="05 · Release"
-        title="Nothing ready to release yet"
-        description="Create a story and finish your script and storyboard to publish or schedule weekly releases."
+        eyebrow="04 · Release"
+        title="No video ready to post yet"
+        description="Make your video on Board first, then come back here to download or post it."
       />
     );
   }
@@ -158,12 +158,13 @@ function DistributionCentreInner({
     if (activeProject.backendId && chosenVideoUrl && targets.length > 0) {
       setDirectPublishing(true);
       try {
+        const meta = activeProject.autopilotPlan?.social_metadata;
         const res = await publishVideoDirectApi({
           story_id: activeProject.backendId,
           video_url: chosenVideoUrl,
-          title: activeProject.title.slice(0, 100),
-          description: (activeProject.tagline || activeProject.prompt || "").slice(0, 2200),
-          tags: ["storyflow", "animation", "shorts"],
+          title: (meta?.title || activeProject.title).slice(0, 100),
+          description: (meta?.description || activeProject.tagline || activeProject.prompt || "").slice(0, 2200),
+          tags: meta?.tags?.length ? meta.tags : ["storyflow", "shorts"],
           platforms: targets,
           privacy_status: "public",
           share_to_feed: true,
@@ -217,10 +218,10 @@ function DistributionCentreInner({
       <header className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pb-6 border-b border-sv-border">
         <div>
           <p className="sv-mono-label text-sv-accent mb-2">
-            05 · Release
+            04 · Release
           </p>
           <h1 className="font-editorial text-[2.8rem] sm:text-[3.4rem] leading-[0.98] font-normal tracking-[-0.03em] text-sv-text">
-            Release &amp; schedule
+            Post &amp; download
           </h1>
         </div>
         <div className="flex items-center gap-2 shrink-0">

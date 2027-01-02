@@ -193,6 +193,7 @@ function ProductionStudioInner({
   const [genAudioBusy, setGenAudioBusy] = useState(false);
   const [scriptScope, setScriptScope] = useState<"all" | number>("all");
   const [showScriptInVideo, setShowScriptInVideo] = useState(false);
+  const [showAdvanced, setShowAdvanced] = useState(false);
   const [brokenImgIds, setBrokenImgIds] = useState<Record<string, boolean>>({});
   // Unified AI Video (Kaggle MiniMax H3 — both 2D & 3D) vs Comic Strip (FLUX).
   // Persist the active tab per story so navigating away and returning to Board preserves choice.
@@ -1193,12 +1194,12 @@ function ProductionStudioInner({
 
   return (
     <div className="space-y-8">
-      {/* Slim Header Bar */}
-      <header className="flex flex-col lg:flex-row lg:items-end justify-between gap-4 pb-6 border-b border-sv-border">
+      {/* Simple Header */}
+      <header className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pb-5 border-b border-sv-border">
         <div className="min-w-0">
-          <div className="flex items-center gap-2.5 mb-2">
+          <div className="flex items-center gap-2.5 mb-1.5">
             <span className="sv-mono-label text-sv-accent">
-              04 · Board
+              03 · Board
             </span>
             <span className="text-sv-border-strong">·</span>
             <label htmlFor="prod-project-select" className="sr-only">
@@ -1208,7 +1209,7 @@ function ProductionStudioInner({
               id="prod-project-select"
               value={activeProject.id}
               onChange={(e) => setActiveProjectId(e.target.value)}
-              className="bg-transparent font-mono text-[11px] uppercase tracking-[0.06em] text-sv-text font-medium cursor-pointer focus:outline-none"
+              className="bg-transparent font-mono text-[11px] uppercase tracking-[0.06em] text-sv-text-secondary font-medium cursor-pointer focus:outline-none"
             >
               {projects.map((p) => (
                 <option key={p.id} value={p.id}>
@@ -1216,253 +1217,225 @@ function ProductionStudioInner({
                 </option>
               ))}
             </select>
-            <span className="sv-mono-label text-[10.5px]">
-              EP {String(activeEpisode?.number ?? 1).padStart(2, "0")}
-            </span>
           </div>
-          <h1 className="font-editorial text-[2.6rem] sm:text-[3.2rem] leading-[1] font-normal tracking-[-0.03em] text-sv-text">
-            {isVoiceMode ? "Voice story studio" : "Video & voice studio"}
+          <h1 className="font-editorial text-[2.4rem] sm:text-[3rem] leading-[1.02] font-normal tracking-[-0.03em] text-sv-text truncate">
+            {activeProject.title}
           </h1>
-          <p className="text-[13px] text-sv-text-secondary mt-1.5">
-            {isVoiceMode
-              ? "Thumbnail, cast portraits, and full-story MP3 narration. Switch to Video Story anytime."
-              : "Uses the same voice track & cast portraits, plus storyboard frames and video render settings."}
+          <p className="text-[13.5px] text-sv-text-secondary mt-1">
+            Watch your video finish, adjust cover, voice or cast if needed, then download or post.
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2 shrink-0">
-          {/* 2D vs 3D Visual Style Switcher (applies to Thumbnail, Cast & Video) */}
-          <div className="inline-flex items-center p-1 rounded-full bg-sv-surface-subtle border border-sv-border">
-            <button
-              type="button"
-              onClick={() => handleSelectVisualStyle("comic_explainer")}
-              className={`px-3 py-1.5 rounded-full text-[11.5px] font-medium transition-colors cursor-pointer ${
-                vidStyle !== "3d_animation" && vidStyle !== "real_person"
-                  ? "bg-sv-ink text-white shadow-xs"
-                  : "text-sv-text-secondary hover:text-sv-text"
-              }`}
-            >
-              2D Style
-            </button>
-            <button
-              type="button"
-              onClick={() => handleSelectVisualStyle("3d_animation")}
-              className={`px-3 py-1.5 rounded-full text-[11.5px] font-medium transition-colors cursor-pointer ${
-                vidStyle === "3d_animation"
-                  ? "bg-sv-ink text-white shadow-xs"
-                  : "text-sv-text-secondary hover:text-sv-text"
-              }`}
-            >
-              3D Style
-            </button>
-          </div>
-
-          {/* Voice Story / Video Story Switcher */}
-          <div className="inline-flex items-center p-1 rounded-full bg-sv-surface-subtle border border-sv-border">
-            <button
-              type="button"
-              onClick={() => void updateStoryMediaMode(activeProject.id, "voice")}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[12px] font-medium transition-colors cursor-pointer ${
-                isVoiceMode
-                  ? "bg-sv-ink text-white shadow-xs"
-                  : "text-sv-text-secondary hover:text-sv-text"
-              }`}
-            >
-              <IconVoice className="size-3.5" />
-              <span>Voice Story</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => void updateStoryMediaMode(activeProject.id, "video")}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[12px] font-medium transition-colors cursor-pointer ${
-                !isVoiceMode
-                  ? "bg-sv-ink text-white shadow-xs"
-                  : "text-sv-text-secondary hover:text-sv-text"
-              }`}
-            >
-              <IconFilm className="size-3.5" />
-              <span>Video Story</span>
-            </button>
-          </div>
-
-          {!isVoiceMode && videoPlanTier === "creator_studio" && (
-            <>
-              {prod.storyboardStatus === "ready" && (
-                <>
-                  <button
-                    type="button"
-                    onClick={() => setDownloadOpen(true)}
-                    className="sv-btn-secondary"
-                  >
-                    <IconDownload className="size-3.5" />
-                    <span>Contact sheet</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleRenderVideo}
-                    disabled={rendering}
-                    className="sv-btn-accent"
-                  >
-                    <IconFilm className="size-3.5" />
-                    <span>{rendering ? "Rendering..." : "Render AI video"}</span>
-                  </button>
-                </>
-              )}
-              <button
-                type="button"
-                onClick={handleGenerateStoryboard}
-                disabled={generating}
-                className="sv-btn-primary"
-              >
-                <IconSparkles className="size-3.5" />
-                <span>
-                  {generating ? "Generating..." : "Generate all frames"}
-                </span>
-              </button>
-            </>
-          )}
+          <Link href="/story-creation" className="sv-btn-secondary py-2 px-3.5 text-xs">
+            New story
+          </Link>
+          <button
+            type="button"
+            onClick={() => setShowAdvanced((v) => !v)}
+            className="sv-btn-ghost py-2 px-3 text-xs"
+          >
+            {showAdvanced ? "Hide advanced" : "Advanced"}
+          </button>
         </div>
       </header>
 
-      {/* Voice-to-Board Autopilot live runner & final review bar */}
-      {activeProject.backendId && activeProject.autopilotPlan?.enabled && (() => {
-        const autoStyle = (
-          activeProject.autopilotPlan.resolved_slots?.visual_style || ""
-        ).toLowerCase();
-        const autoBucket: "2d" | "3d" = [
+      {/* Autopilot Progress Bar */}
+      {activeProject.backendId && activeProject.autopilotPlan?.enabled && (
+        <AutopilotBoardBar
+          storyId={activeProject.backendId}
+          initialPlan={activeProject.autopilotPlan}
+          onRefreshProject={() =>
+            refreshBackendProject(activeProject.backendId!)
+          }
+          onRefreshCharacters={async () => {
+            const rows = await listCharactersApi(activeProject.backendId!);
+            upsertCharacters(rows);
+          }}
+          onNotify={notify}
+        />
+      )}
+
+      {/* MAIN HERO: Your Video (always right at the top!) */}
+      {activeProject.backendId && !isVoiceMode && (() => {
+        const heroBucket: "2d" | "3d" = [
           "comic_explainer",
           "2d_cartoon",
           "2d_anime",
-        ].includes(autoStyle)
+        ].includes(vidStyle)
           ? "2d"
           : "3d";
-        const activeAutoPlan = autoBucket === "2d" ? plan2d : plan3d;
-        const canRender = Boolean(
-          activeAutoPlan?.shots?.some((s) => s.clip_url || s.gif_url),
-        );
+        const heroPlan =
+          (heroBucket === "2d" ? plan2d : plan3d) ||
+          plan3d ||
+          plan2d ||
+          videoReelPlan;
+        const heroVideoUrl =
+          (heroBucket === "2d" ? videoUrl2d : videoUrl3d) ||
+          videoUrl3d ||
+          videoUrl2d ||
+          renderedVideoUrl;
+        const effectiveBucket: "2d" | "3d" =
+          heroPlan &&
+          ["comic_explainer", "2d_cartoon", "2d_anime"].includes(
+            (heroPlan.visual_style || "").toLowerCase(),
+          )
+            ? "2d"
+            : heroBucket;
+        const styleBadge = effectiveBucket === "2d" ? "2D" : "3D";
+        const clipsDone = heroPlan
+          ? heroPlan.shots.filter((s) => s.clip_url || s.gif_url).length
+          : 0;
+        const clipsTotal = heroPlan ? heroPlan.shots.length : 0;
+
         return (
-          <AutopilotBoardBar
-            storyId={activeProject.backendId}
-            initialPlan={activeProject.autopilotPlan}
-            thumbnailUrl={activeProject.thumbnailUrl}
-            canRenderMp4={canRender}
-            renderingMp4={renderingFinalMp4}
-            regeneratingThumbnail={genThumbBusy}
-            onRenderMp4={() => void handleRenderFinalMp4(autoBucket)}
-            onRegenerateThumbnail={() => void handleGenerateThumbnail()}
-            onRefreshProject={() =>
-              refreshBackendProject(activeProject.backendId!)
-            }
-            onRefreshCharacters={async () => {
-              const rows = await listCharactersApi(activeProject.backendId!);
-              upsertCharacters(rows);
-            }}
-            onNotify={notify}
-          />
+          <section className="rounded-xl border border-sv-border bg-sv-surface p-5 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="font-editorial text-[1.6rem] leading-tight text-sv-text">
+                  Your video
+                </h2>
+                <p className="text-[12.5px] text-sv-text-secondary">
+                  {heroVideoUrl
+                    ? "Finished! Watch it, download it, or post it below."
+                    : heroPlan
+                      ? `Clips are forming automatically (${clipsDone} of ${clipsTotal} ready).`
+                      : "Once your script, cast, and voice finish, video clips start appearing here automatically."}
+                </p>
+              </div>
+              {heroPlan && (
+                <span className="font-mono text-[11px] px-2.5 py-1 rounded-full bg-sv-surface-subtle border border-sv-border text-sv-text-secondary">
+                  {styleBadge} · {heroPlan.aspect_ratio}
+                </span>
+              )}
+            </div>
+
+            {heroPlan ? (
+              <div className="space-y-3">
+                <VideoReelPlayer
+                  storyId={activeProject.backendId}
+                  plan={heroPlan}
+                  audioUrl={
+                    (heroPlan.episode_number
+                      ? activeProject.episodes.find(
+                          (e) => e.number === heroPlan.episode_number,
+                        )?.audioUrl
+                      : undefined) || activeProject.audioUrl
+                  }
+                  renderedVideoUrl={heroVideoUrl}
+                  title={activeProject.title}
+                  includeSubtitles={vidSubtitles}
+                  onToggleSubtitles={setVidSubtitles}
+                  onRenderMp4={() => void handleRenderFinalMp4(effectiveBucket)}
+                  renderingMp4={renderingFinalMp4}
+                  onRegenerateShot={(n) =>
+                    void handleRegenerateVideoShot(n, effectiveBucket)
+                  }
+                  regeneratingShot={regeneratingShot}
+                  onResume={() => void handleResumeAiVideo(effectiveBucket)}
+                  resuming={resumingVideo}
+                />
+                {heroVideoUrl && activeProject.backendId && (
+                  <DirectPublishBar
+                    storyId={activeProject.backendId}
+                    videoUrl={heroVideoUrl}
+                    defaultTitle={
+                      activeProject.autopilotPlan?.social_metadata?.title ||
+                      activeProject.title
+                    }
+                    defaultDescription={
+                      activeProject.autopilotPlan?.social_metadata?.description ||
+                      activeProject.tagline ||
+                      activeProject.prompt ||
+                      ""
+                    }
+                    defaultTags={activeProject.autopilotPlan?.social_metadata?.tags}
+                    defaultPlatforms={activeProject.autopilotPlan?.target_platforms}
+                    label="Post Video"
+                    onNotify={notify}
+                  />
+                )}
+              </div>
+            ) : (
+              <div className="rounded-xl border border-dashed border-sv-border-strong bg-sv-surface-subtle/50 p-10 text-center space-y-2">
+                <IconFilm className="size-7 mx-auto text-sv-text-muted opacity-60" />
+                <p className="font-editorial text-2xl text-sv-text">
+                  Preparing your video clips
+                </p>
+                <p className="text-[13px] text-sv-text-secondary max-w-md mx-auto">
+                  Everything runs automatically. Need to start manually? Open <strong>Advanced</strong> at the top right.
+                </p>
+              </div>
+            )}
+          </section>
         );
       })()}
 
-      {/* Story Media Kit: Thumbnail, All Character Portraits, Full-Story Audio */}
+      {/* SIMPLE 3-CARD MEDIA KIT: Cover · Cast · Voice (Regenerate-only + Edit/Add Cast) */}
       {activeProject.backendId && (
-        <section className="grid lg:grid-cols-3 gap-5">
-          {/* 1. Story Thumbnail */}
+        <section className="grid md:grid-cols-3 gap-4">
+          {/* 1. Cover Thumbnail */}
           <div className="rounded-xl border border-sv-border bg-sv-surface overflow-hidden flex flex-col">
             <div className="aspect-[16/9] bg-sv-surface-subtle border-b border-sv-border relative overflow-hidden">
               {activeProject.thumbnailUrl ? (
                 <img
                   src={activeProject.thumbnailUrl}
-                  alt={`${activeProject.title} thumbnail`}
+                  alt={`${activeProject.title} cover`}
                   className="w-full h-full object-cover"
                 />
               ) : (
-                <div className="w-full h-full flex flex-col items-center justify-center gap-2 text-sv-text-muted p-4 text-center">
-                  <IconClapperboard className="size-6 opacity-60" />
-                  <span className="font-mono text-[10.5px] uppercase tracking-[0.06em]">
-                    No thumbnail yet
+                <div className="w-full h-full flex flex-col items-center justify-center gap-1.5 text-sv-text-muted p-4 text-center">
+                  <IconClapperboard className="size-5 opacity-60" />
+                  <span className="text-[12px]">
+                    {activeProject.autopilotPlan?.stages?.thumbnail?.status === "failed"
+                      ? "Cover failed — tap Retry above"
+                      : "Making cover automatically…"}
                   </span>
                 </div>
               )}
             </div>
-            <div className="p-4 flex-1 flex flex-col justify-between gap-3">
-              <div>
-                <div className="flex items-center justify-between gap-2">
-                  <p className="sv-mono-label text-[10px] text-sv-accent">
-                    Story Thumbnail
-                  </p>
-                  {activeProject.thumbnailUrl && (
-                    <span
-                      className={`font-mono text-[9.5px] uppercase tracking-[0.05em] px-2 py-0.5 rounded-full border ${
-                        activeProject.thumbnailApproved
-                          ? "bg-emerald-50 border-emerald-200 text-emerald-700"
-                          : "bg-amber-50 border-amber-200 text-amber-800"
-                      }`}
-                    >
-                      {activeProject.thumbnailApproved ? "Approved" : "Draft cover"}
-                    </span>
-                  )}
-                </div>
-                <p className="text-[12.5px] text-sv-text-secondary mt-1">
-                  16:9 cover image synced across Home, Projects, Profile, and Release once approved.
-                </p>
+            <div className="p-4 flex items-center justify-between gap-2">
+              <div className="min-w-0">
+                <p className="font-medium text-[14px] text-sv-text">Cover image</p>
+                <p className="text-[11.5px] text-sv-text-muted">Matches your cast</p>
               </div>
-              <div className="flex flex-wrap items-center gap-2">
-                {activeProject.thumbnailUrl && !activeProject.thumbnailApproved && (
-                  <button
-                    type="button"
-                    onClick={() => void handleApproveThumbnail()}
-                    disabled={approvingThumb}
-                    className="sv-btn-accent py-2 px-3 text-xs flex-1 justify-center"
-                  >
-                    <IconCheckCircle className="size-3.5" />
-                    <span>{approvingThumb ? "Approving…" : "Approve cover"}</span>
-                  </button>
-                )}
-                <button
-                  type="button"
-                  onClick={handleGenerateThumbnail}
-                  disabled={genThumbBusy}
-                  className="sv-btn-primary py-2 px-3.5 text-xs flex-1 justify-center"
-                >
-                  <IconSparkles className="size-3.5" />
-                  <span>
-                    {genThumbBusy
-                      ? "Generating..."
-                      : activeProject.thumbnailUrl
-                        ? "Regenerate"
-                        : "Generate thumbnail"}
-                  </span>
-                </button>
+              <div className="flex items-center gap-1.5 shrink-0">
                 {activeProject.thumbnailUrl && (
-                  <a
-                    href={activeProject.thumbnailUrl}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="sv-btn-secondary py-2 px-3 text-xs"
-                    title="Open thumbnail image"
-                  >
-                    <IconDownload className="size-3.5" />
-                  </a>
+                  <>
+                    <button
+                      type="button"
+                      onClick={handleGenerateThumbnail}
+                      disabled={genThumbBusy}
+                      className="sv-btn-secondary py-1.5 px-3 text-xs disabled:opacity-45"
+                    >
+                      {genThumbBusy ? "Updating…" : "Regenerate"}
+                    </button>
+                    <a
+                      href={activeProject.thumbnailUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="sv-btn-ghost p-1.5"
+                      title="Open cover"
+                    >
+                      <IconDownload className="size-3.5" />
+                    </a>
+                  </>
                 )}
               </div>
             </div>
           </div>
 
-          {/* 2. All Character Portraits */}
-          <div className="rounded-xl border border-sv-border bg-sv-surface p-4 flex flex-col justify-between gap-4">
-            <div className="space-y-3">
+          {/* 2. Cast (Characters) */}
+          <div className="rounded-xl border border-sv-border bg-sv-surface p-4 flex flex-col justify-between gap-3">
+            <div className="space-y-2.5">
               <div className="flex items-center justify-between">
-                <p className="sv-mono-label text-[10px] text-sv-accent">
-                  Character Portraits
-                </p>
-                <span className="font-mono text-[11px] text-sv-text-muted tabular-nums">
-                  {charactersWithImages}/{Math.max(storyCharacters.length, activeProject.outline.characterArcs.length)} ready
+                <p className="font-medium text-[14px] text-sv-text">Characters</p>
+                <span className="text-[11.5px] text-sv-text-muted tabular-nums">
+                  {storyCharacters.length} cast
                 </span>
               </div>
-              <p className="text-[12.5px] text-sv-text-secondary">
-                Syncs characters from your outline and generates portraits for every cast member.
-              </p>
-              {storyCharacters.length > 0 && (
-                <div className="flex -space-x-2 overflow-hidden pt-1">
+              {storyCharacters.length > 0 ? (
+                <div className="flex -space-x-2 overflow-hidden">
                   {storyCharacters.slice(0, 6).map((c) =>
                     c.imageUrl && !brokenImgIds[c.id] ? (
                       <img
@@ -1487,128 +1460,46 @@ function ProductionStudioInner({
                     ),
                   )}
                 </div>
+              ) : (
+                <p className="text-[12px] text-sv-text-muted">
+                  Creating characters automatically…
+                </p>
               )}
+              <p className="text-[11.5px] text-sv-text-muted">
+                Same look used in cover &amp; video.
+              </p>
             </div>
-            <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                onClick={() => void handleGenerateAllCastImages(false)}
-                disabled={genCastBusy}
-                className="sv-btn-primary py-2 px-3 text-xs flex-1 justify-center"
-              >
-                <IconSparkles className="size-3.5" />
-                <span>
-                  {genCastBusy
-                    ? "Generating..."
-                    : charactersWithImages > 0
-                      ? "Generate missing"
-                      : "Generate all"}
-                </span>
-              </button>
+            <div className="flex flex-wrap items-center gap-1.5">
               {charactersWithImages > 0 && (
                 <button
                   type="button"
                   onClick={() => void handleGenerateAllCastImages(true)}
                   disabled={genCastBusy}
-                  className="sv-btn-secondary py-2 px-3 text-xs"
-                  title="Regenerate portraits for every character"
+                  className="sv-btn-secondary py-1.5 px-3 text-xs disabled:opacity-45"
                 >
-                  Regenerate all
+                  {genCastBusy ? "Updating…" : "Regenerate"}
                 </button>
               )}
               <Link
                 href="/character-vault"
-                className="sv-btn-secondary py-2 px-3 text-xs"
+                className="sv-btn-primary py-1.5 px-3 text-xs"
               >
-                Cast
+                Edit / Add
               </Link>
             </div>
           </div>
 
-          {/* 3. Entire Story Audio */}
+          {/* 3. Voice (Audio) */}
           <div className="rounded-xl border border-sv-border bg-sv-surface p-4 flex flex-col justify-between gap-3">
-            <div className="space-y-2.5">
+            <div className="space-y-2">
               <div className="flex items-center justify-between">
-                <p className="sv-mono-label text-[10px] text-sv-accent">
-                  Full-Story Audio
-                </p>
+                <p className="font-medium text-[14px] text-sv-text">Voice</p>
                 {activeProject.audioDurationSeconds ? (
-                  <span className="font-mono text-[11px] text-sv-text-muted tabular-nums">
+                  <span className="text-[11.5px] text-sv-text-muted tabular-nums">
                     {formatMmSs(activeProject.audioDurationSeconds)}
                   </span>
                 ) : null}
               </div>
-
-              <div className="grid grid-cols-2 gap-2">
-                <select
-                  aria-label="Narrator voice"
-                  value={selectedVoice}
-                  onChange={(e) => setSelectedVoice(e.target.value)}
-                  className="sv-input px-2.5 py-1.5 text-xs"
-                >
-                  {voices.length === 0 ? (
-                    <option value="">Default voice</option>
-                  ) : matchingVoices.length > 0 ? (
-                    <>
-                      <optgroup label={`${activeProject.language} (${projectLangCode})`}>
-                        {matchingVoices.map((v) => (
-                          <option key={v.id} value={v.id}>
-                            {v.label} ({v.gender})
-                          </option>
-                        ))}
-                      </optgroup>
-                      {otherVoices.length > 0 && (
-                        <optgroup label="Other languages">
-                          {otherVoices.map((v) => (
-                            <option key={v.id} value={v.id}>
-                              {v.label} ({v.gender})
-                            </option>
-                          ))}
-                        </optgroup>
-                      )}
-                    </>
-                  ) : (
-                    voices.map((v) => (
-                      <option key={v.id} value={v.id}>
-                        {v.label} ({v.gender})
-                      </option>
-                    ))
-                  )}
-                </select>
-                <select
-                  aria-label="Narration mode"
-                  value={audioMode}
-                  onChange={(e) =>
-                    setAudioMode(e.target.value as "multi_voice" | "narrator")
-                  }
-                  className="sv-input px-2.5 py-1.5 text-xs"
-                >
-                  <option value="multi_voice">Multi-voice cast</option>
-                  <option value="narrator">Single narrator</option>
-                </select>
-              </div>
-
-              <div className="space-y-1.5">
-                <label className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg border border-sv-border bg-sv-surface-subtle cursor-pointer text-[11.5px] text-sv-text-secondary">
-                  <span>Dialogue only (skip narration & backgrounds)</span>
-                  <input
-                    type="checkbox"
-                    checked={dialogueOnly}
-                    onChange={(e) => setDialogueOnly(e.target.checked)}
-                    className="accent-sv-accent size-3.5 cursor-pointer"
-                  />
-                </label>
-                <label className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg border border-sv-border bg-sv-surface-subtle cursor-pointer text-[11.5px] text-sv-text-secondary">
-                  <span>Action sound effects</span>
-                  <input
-                    type="checkbox"
-                    checked={includeSfx}
-                    onChange={(e) => setIncludeSfx(e.target.checked)}
-                    className="accent-sv-accent size-3.5 cursor-pointer"
-                  />
-                </label>
-              </div>
-
               {activeProject.audioUrl ? (
                 <audio
                   controls
@@ -1616,41 +1507,138 @@ function ProductionStudioInner({
                   className="w-full h-9"
                 />
               ) : (
-                <p className="text-[12px] text-sv-text-secondary">
-                  Synthesizes native {activeProject.language} ({projectLangCode}) neural voices via Edge TTS ($0) with strict gender matching.
+                <p className="text-[12px] text-sv-text-muted">
+                  {activeProject.autopilotPlan?.stages?.audio?.status === "failed"
+                    ? "Voice failed — tap Retry above"
+                    : "Recording voices automatically…"}
                 </p>
               )}
+              <p className="text-[11.5px] text-sv-text-muted">
+                {activeProject.language} voice matched to each character.
+              </p>
             </div>
-
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={handleGenerateFullAudio}
-                disabled={genAudioBusy}
-                className="sv-btn-accent py-2 px-3.5 text-xs flex-1 justify-center"
-              >
-                <IconVoice className="size-3.5" />
-                <span>
-                  {genAudioBusy
-                    ? "Synthesizing..."
-                    : activeProject.audioUrl
-                      ? "Regenerate audio"
-                      : "Generate story audio"}
-                </span>
-              </button>
+            <div className="flex items-center gap-1.5">
               {activeProject.audioUrl && (
-                <a
-                  href={activeProject.audioUrl}
-                  download={`${activeProject.title}.mp3`}
-                  className="sv-btn-secondary py-2 px-3 text-xs"
-                >
-                  <IconDownload className="size-3.5" />
-                </a>
+                <>
+                  <button
+                    type="button"
+                    onClick={handleGenerateFullAudio}
+                    disabled={genAudioBusy}
+                    className="sv-btn-secondary py-1.5 px-3 text-xs disabled:opacity-45"
+                  >
+                    {genAudioBusy ? "Updating…" : "Regenerate"}
+                  </button>
+                  <a
+                    href={activeProject.audioUrl}
+                    download={`${activeProject.title}.mp3`}
+                    className="sv-btn-ghost p-1.5"
+                    title="Download MP3"
+                  >
+                    <IconDownload className="size-3.5" />
+                  </a>
+                </>
               )}
             </div>
           </div>
         </section>
       )}
+
+      {/* Everything technical lives cleanly tucked inside Advanced */}
+      {showAdvanced && (
+      <div className="space-y-6 pt-4 border-t border-sv-border">
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-sv-border bg-sv-surface p-4">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="sv-mono-label text-[10px]">Style</span>
+            <button
+              type="button"
+              onClick={() => handleSelectVisualStyle("2d_cartoon")}
+              className={`px-3 py-1.5 rounded-full text-xs font-medium border cursor-pointer ${
+                vidStyle !== "3d_animation" && vidStyle !== "real_person"
+                  ? "bg-sv-ink text-white border-sv-ink"
+                  : "bg-sv-surface border-sv-border text-sv-text-secondary"
+              }`}
+            >
+              2D
+            </button>
+            <button
+              type="button"
+              onClick={() => handleSelectVisualStyle("3d_animation")}
+              className={`px-3 py-1.5 rounded-full text-xs font-medium border cursor-pointer ${
+                vidStyle === "3d_animation"
+                  ? "bg-sv-ink text-white border-sv-ink"
+                  : "bg-sv-surface border-sv-border text-sv-text-secondary"
+              }`}
+            >
+              3D
+            </button>
+            <span className="sv-mono-label text-[10px] ml-3">Voice</span>
+            <select
+              aria-label="Narrator voice"
+              value={selectedVoice}
+              onChange={(e) => setSelectedVoice(e.target.value)}
+              className="sv-input px-2.5 py-1.5 text-xs"
+            >
+              {voices.length === 0 ? (
+                <option value="">Default voice</option>
+              ) : (
+                voices.map((v) => (
+                  <option key={v.id} value={v.id}>
+                    {v.label} ({v.gender})
+                  </option>
+                ))
+              )}
+            </select>
+            <select
+              aria-label="Narration mode"
+              value={audioMode}
+              onChange={(e) =>
+                setAudioMode(e.target.value as "multi_voice" | "narrator")
+              }
+              className="sv-input px-2.5 py-1.5 text-xs"
+            >
+              <option value="multi_voice">Multi-voice cast</option>
+              <option value="narrator">Single narrator</option>
+            </select>
+            <label className="inline-flex items-center gap-1.5 text-xs text-sv-text-secondary cursor-pointer ml-1">
+              <input
+                type="checkbox"
+                checked={dialogueOnly}
+                onChange={(e) => setDialogueOnly(e.target.checked)}
+                className="accent-sv-accent size-3.5"
+              />
+              <span>Dialogue only</span>
+            </label>
+            <label className="inline-flex items-center gap-1.5 text-xs text-sv-text-secondary cursor-pointer">
+              <input
+                type="checkbox"
+                checked={includeSfx}
+                onChange={(e) => setIncludeSfx(e.target.checked)}
+                className="accent-sv-accent size-3.5"
+              />
+              <span>SFX</span>
+            </label>
+          </div>
+          <div className="inline-flex items-center p-1 rounded-full bg-sv-surface-subtle border border-sv-border">
+            <button
+              type="button"
+              onClick={() => void updateStoryMediaMode(activeProject.id, "voice")}
+              className={`px-3 py-1 rounded-full text-xs font-medium cursor-pointer ${
+                isVoiceMode ? "bg-sv-ink text-white" : "text-sv-text-secondary"
+              }`}
+            >
+              Voice only
+            </button>
+            <button
+              type="button"
+              onClick={() => void updateStoryMediaMode(activeProject.id, "video")}
+              className={`px-3 py-1 rounded-full text-xs font-medium cursor-pointer ${
+                !isVoiceMode ? "bg-sv-ink text-white" : "text-sv-text-secondary"
+              }`}
+            >
+              Video
+            </button>
+          </div>
+        </div>
 
       {/* Read-Along Script Panel: shows exactly what the voice is reading + speaker voice badges */}
       {activeProject.backendId && (
@@ -2877,6 +2865,8 @@ function ProductionStudioInner({
       </>
       )}
       </>
+      )}
+      </div>
       )}
 
       {/* Download Format Modal */}
