@@ -14,6 +14,7 @@ import {
 import { useStoryVerse } from "~/context/storyverse-context";
 import type { StoryLanguage, VideoReelVisualStyle } from "~/data/seed";
 import {
+  enhancePrompt as enhancePromptApi,
   generateStoryIdea,
   startAutopilotApi,
   transcribeAutopilotAudioApi,
@@ -71,10 +72,14 @@ export default function StoryCreation() {
   const [keyword, setKeyword] = useState("");
   const [sparking, setSparking] = useState(false);
 
-  // Inline Sarvam voice recording
+  // Inline Sarvam voice recording + Enhance nudge
   const [recording, setRecording] = useState(false);
   const [elapsedSec, setElapsedSec] = useState(0);
   const [transcribing, setTranscribing] = useState(false);
+  const [hasSpoken, setHasSpoken] = useState(false);
+  const [enhancing, setEnhancing] = useState(false);
+  const [enhancedApplied, setEnhancedApplied] = useState(false);
+  const [originalDescription, setOriginalDescription] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
@@ -164,7 +169,10 @@ export default function StoryCreation() {
           // Pass the user's selected language code explicitly so Sarvam transcribes accurately.
           const res = await transcribeAutopilotAudioApi(blob, sttCode);
           setDescription(res.transcript);
-          notify("Transcribed with Sarvam AI — review & click Approve!", "success");
+          setHasSpoken(true);
+          setEnhancedApplied(false);
+          setOriginalDescription(null);
+          notify("Transcribed! Tap Enhance for stronger results, then Approve.", "success");
         } catch (err) {
           setErrorMsg(
             err instanceof Error
@@ -224,6 +232,42 @@ export default function StoryCreation() {
       );
     } finally {
       setSparking(false);
+    }
+  };
+
+  const handleEnhancePrompt = async () => {
+    if (!setupReady || !language || !visualStyle) {
+      setErrorMsg("Pick 2D or 3D and your story language first.");
+      return;
+    }
+    const current = description.trim();
+    if (current.length < 3) {
+      setErrorMsg("Speak or type a short story idea first.");
+      return;
+    }
+    setErrorMsg(null);
+    setEnhancing(true);
+    try {
+      setOriginalDescription(current);
+      const res = await enhancePromptApi({
+        prompt: current,
+        genre: "Drama",
+        format: "single",
+        language,
+      });
+      setDescription(res.enhanced_prompt);
+      if (!title.trim() && res.title_suggestion) {
+        setTitle(res.title_suggestion);
+      }
+      setEnhancedApplied(true);
+      notify(`Enhanced in ${language} for better scenes & dialogue!`, "success");
+    } catch (err) {
+      setOriginalDescription(null);
+      setErrorMsg(
+        err instanceof Error ? err.message : "Could not enhance your idea.",
+      );
+    } finally {
+      setEnhancing(false);
     }
   };
 
@@ -493,7 +537,10 @@ export default function StoryCreation() {
               rows={5}
               disabled={!setupReady}
               value={description}
-              onChange={(e) => setDescription(e.target.value)}
+              onChange={(e) => {
+                setDescription(e.target.value);
+                if (enhancedApplied) setEnhancedApplied(false);
+              }}
               placeholder={
                 setupReady
                   ? `Speak in ${language}, spark from a keyword, or type your story idea...`
@@ -501,6 +548,71 @@ export default function StoryCreation() {
               }
               className="sv-input w-full px-4 py-3.5 text-[15px] leading-relaxed resize-y disabled:cursor-not-allowed"
             />
+
+            {/* Nudge to enhance right after speaking (and available anytime) */}
+            {setupReady && description.trim().length >= 3 && (
+              <div
+                className={`rounded-xl border px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2.5 ${
+                  enhancedApplied
+                    ? "bg-emerald-50/80 border-emerald-200"
+                    : hasSpoken
+                      ? "bg-amber-50 border-amber-300"
+                      : "bg-sv-surface-subtle/70 border-sv-border"
+                }`}
+              >
+                <div className="text-[12px] min-w-0">
+                  {enhancedApplied ? (
+                    <span className="text-emerald-800 font-medium flex items-center gap-1.5">
+                      <IconCheck className="size-3.5" />
+                      Enhanced for better hook, scenes &amp; dialogue.
+                    </span>
+                  ) : hasSpoken ? (
+                    <span className="text-amber-900">
+                      <strong>Recommended:</strong> Enhance your spoken idea for a stronger hook, clearer scenes &amp; better dialogue.
+                    </span>
+                  ) : (
+                    <span className="text-sv-text-secondary">
+                      Want stronger results? Enhance your prompt before approving.
+                    </span>
+                  )}
+                </div>
+
+                <div className="flex items-center gap-2 shrink-0">
+                  {enhancedApplied && originalDescription && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDescription(originalDescription);
+                        setOriginalDescription(null);
+                        setEnhancedApplied(false);
+                      }}
+                      className="text-[11.5px] font-medium text-sv-text-secondary underline underline-offset-2 cursor-pointer"
+                    >
+                      Undo
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => void handleEnhancePrompt()}
+                    disabled={enhancing || recording || transcribing || submitting}
+                    className={`py-1.5 px-3 text-[12px] inline-flex items-center gap-1.5 rounded-full font-medium cursor-pointer disabled:opacity-45 ${
+                      hasSpoken && !enhancedApplied
+                        ? "sv-btn-accent"
+                        : "sv-btn-secondary"
+                    }`}
+                  >
+                    <IconSparkles className="size-3.5" />
+                    <span>
+                      {enhancing
+                        ? "Enhancing…"
+                        : enhancedApplied
+                          ? "Enhance again"
+                          : "Enhance for better results"}
+                    </span>
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
         </div>
       </div>

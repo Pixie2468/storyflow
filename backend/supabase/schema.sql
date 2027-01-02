@@ -267,6 +267,91 @@ CREATE POLICY "publications_owner_all" ON public.publications
     )
   );
 
+-- Release Dashboard tables (unlimited accounts, scheduled releases, calendar to-dos)
+CREATE TABLE IF NOT EXISTS public.social_accounts (
+  id UUID PRIMARY KEY,
+  owner_id VARCHAR(128) NOT NULL,
+  owner_email VARCHAR(320),
+  platform VARCHAR(32) NOT NULL,
+  label VARCHAR(120) NOT NULL,
+  handle VARCHAR(120) NOT NULL DEFAULT '',
+  credentials JSONB,
+  use_env_defaults BOOLEAN NOT NULL DEFAULT false,
+  is_active BOOLEAN NOT NULL DEFAULT true,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS ix_social_accounts_owner_platform
+  ON public.social_accounts (owner_id, platform);
+
+CREATE TABLE IF NOT EXISTS public.release_items (
+  id UUID PRIMARY KEY,
+  owner_id VARCHAR(128) NOT NULL,
+  owner_email VARCHAR(320),
+  story_id UUID REFERENCES public.stories(id) ON DELETE SET NULL,
+  account_id UUID REFERENCES public.social_accounts(id) ON DELETE SET NULL,
+  episode_number INTEGER NOT NULL DEFAULT 1,
+  platform VARCHAR(32) NOT NULL,
+  status VARCHAR(32) NOT NULL DEFAULT 'scheduled',
+  video_url VARCHAR(1024),
+  thumbnail_url VARCHAR(1024),
+  platform_meta JSONB,
+  scheduled_at TIMESTAMPTZ NOT NULL,
+  timezone VARCHAR(64) NOT NULL DEFAULT 'Asia/Kolkata',
+  published_at TIMESTAMPTZ,
+  external_post_id VARCHAR(255),
+  external_post_url VARCHAR(1024),
+  error_message TEXT,
+  metrics JSONB,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS ix_release_items_owner_scheduled
+  ON public.release_items (owner_id, scheduled_at);
+CREATE INDEX IF NOT EXISTS ix_release_items_status_scheduled
+  ON public.release_items (status, scheduled_at);
+
+CREATE TABLE IF NOT EXISTS public.release_todos (
+  id UUID PRIMARY KEY,
+  owner_id VARCHAR(128) NOT NULL,
+  story_id UUID REFERENCES public.stories(id) ON DELETE SET NULL,
+  title VARCHAR(200) NOT NULL,
+  notes TEXT,
+  due_date VARCHAR(16),
+  priority VARCHAR(16) NOT NULL DEFAULT 'medium',
+  completed BOOLEAN NOT NULL DEFAULT false,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS ix_release_todos_owner_due
+  ON public.release_todos (owner_id, due_date);
+
+ALTER TABLE IF EXISTS public.social_accounts ENABLE ROW LEVEL SECURITY;
+ALTER TABLE IF EXISTS public.release_items ENABLE ROW LEVEL SECURITY;
+ALTER TABLE IF EXISTS public.release_todos ENABLE ROW LEVEL SECURITY;
+
+REVOKE ALL ON TABLE public.social_accounts, public.release_items, public.release_todos FROM anon, public;
+REVOKE ALL ON TABLE public.social_accounts, public.release_items, public.release_todos FROM authenticated;
+GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.social_accounts, public.release_items, public.release_todos TO authenticated;
+
+DROP POLICY IF EXISTS "social_accounts_owner_all" ON public.social_accounts;
+CREATE POLICY "social_accounts_owner_all" ON public.social_accounts
+  FOR ALL TO authenticated
+  USING (owner_id = (select auth.uid())::text)
+  WITH CHECK (owner_id = (select auth.uid())::text);
+
+DROP POLICY IF EXISTS "release_items_owner_all" ON public.release_items;
+CREATE POLICY "release_items_owner_all" ON public.release_items
+  FOR ALL TO authenticated
+  USING (owner_id = (select auth.uid())::text)
+  WITH CHECK (owner_id = (select auth.uid())::text);
+
+DROP POLICY IF EXISTS "release_todos_owner_all" ON public.release_todos;
+CREATE POLICY "release_todos_owner_all" ON public.release_todos
+  FOR ALL TO authenticated
+  USING (owner_id = (select auth.uid())::text)
+  WITH CHECK (owner_id = (select auth.uid())::text);
+
 -- Optional: Clean all existing rows to start completely fresh
 -- TRUNCATE TABLE
 --   public.storyboard_frames,

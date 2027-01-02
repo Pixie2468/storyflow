@@ -1732,3 +1732,305 @@ export function nextEpisodeAutopilotApi(storyId: string) {
     },
   );
 }
+
+// ---------------------------------------------------------------------------
+// Release Control Center API (Accounts, Calendar Releases, Meta, To-Dos, Analytics)
+// ---------------------------------------------------------------------------
+
+export type ReleaseStatusId =
+  | "draft"
+  | "scheduled"
+  | "uploading"
+  | "published"
+  | "failed"
+  | "cancelled";
+
+export type TodoPriorityId = "low" | "medium" | "high";
+
+export interface YouTubeMetaPayload {
+  title: string;
+  description: string;
+  tags: string[];
+  category_id: string;
+  privacy_status: "public" | "unlisted" | "private";
+  made_for_kids: boolean;
+  is_short: boolean;
+  thumbnail_url?: string | null;
+}
+
+export interface InstagramMetaPayload {
+  caption: string;
+  hashtags: string[];
+  share_to_feed: boolean;
+  cover_url?: string | null;
+  location_tag?: string | null;
+}
+
+export interface FacebookMetaPayload {
+  title: string;
+  description: string;
+  hashtags: string[];
+}
+
+export interface GeneratedPlatformMeta {
+  youtube: YouTubeMetaPayload;
+  instagram: InstagramMetaPayload;
+  facebook: FacebookMetaPayload;
+}
+
+export interface SocialAccountItem {
+  id: string;
+  platform: DirectSocialPlatform;
+  label: string;
+  handle: string;
+  use_env_defaults: boolean;
+  is_active: boolean;
+  has_credentials: boolean;
+  credential_mode: "account_tokens" | "env_defaults" | "missing";
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ReleaseItemDto {
+  id: string;
+  story_id: string | null;
+  account_id: string | null;
+  episode_number: number;
+  platform: DirectSocialPlatform;
+  status: ReleaseStatusId;
+  video_url: string | null;
+  thumbnail_url: string | null;
+  platform_meta: Record<string, unknown> | null;
+  scheduled_at: string;
+  timezone: string;
+  published_at: string | null;
+  external_post_id: string | null;
+  external_post_url: string | null;
+  error_message: string | null;
+  metrics: {
+    views?: number;
+    likes?: number;
+    comments?: number;
+    synced_at?: string;
+  } | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ReleaseTodoItem {
+  id: string;
+  story_id: string | null;
+  title: string;
+  notes: string | null;
+  due_date: string | null;
+  priority: TodoPriorityId;
+  completed: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface DailyReleasePoint {
+  date: string;
+  label: string;
+  scheduled: number;
+  published: number;
+  failed: number;
+  todos_due: number;
+}
+
+export interface PlatformAnalyticsItem {
+  platform: DirectSocialPlatform;
+  accounts: number;
+  scheduled: number;
+  published: number;
+  failed: number;
+  views: number;
+  likes: number;
+  comments: number;
+}
+
+export interface ReleaseAnalyticsDto {
+  total_releases: number;
+  scheduled_count: number;
+  published_count: number;
+  failed_count: number;
+  draft_count: number;
+  accounts_count: number;
+  open_todos: number;
+  completed_todos: number;
+  total_views: number;
+  total_likes: number;
+  total_comments: number;
+  daily_progress: DailyReleasePoint[];
+  by_platform: PlatformAnalyticsItem[];
+}
+
+export function listSocialAccountsApi() {
+  return apiFetch<SocialAccountItem[]>("/distribution/accounts");
+}
+
+export function createSocialAccountApi(payload: {
+  platform: DirectSocialPlatform;
+  label: string;
+  handle?: string;
+  use_env_defaults?: boolean;
+  is_active?: boolean;
+  credentials?: Record<string, string>;
+}) {
+  return apiFetch<SocialAccountItem>("/distribution/accounts", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function updateSocialAccountApi(
+  accountId: string,
+  payload: {
+    label?: string;
+    handle?: string;
+    use_env_defaults?: boolean;
+    is_active?: boolean;
+    credentials?: Record<string, string>;
+  },
+) {
+  return apiFetch<SocialAccountItem>(
+    `/distribution/accounts/${encodeURIComponent(accountId)}`,
+    {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    },
+  );
+}
+
+export function deleteSocialAccountApi(accountId: string) {
+  return apiFetch<void>(
+    `/distribution/accounts/${encodeURIComponent(accountId)}`,
+    { method: "DELETE" },
+  );
+}
+
+export function generatePlatformMetaApi(payload: {
+  story_id: string;
+  episode_number?: number;
+}) {
+  return apiFetch<GeneratedPlatformMeta>("/distribution/releases/generate-meta", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function listReleasesApi(params?: { month?: string; storyId?: string }) {
+  const qs = new URLSearchParams();
+  if (params?.month) qs.set("month", params.month);
+  if (params?.storyId) qs.set("story_id", params.storyId);
+  const suffix = qs.toString() ? `?${qs.toString()}` : "";
+  return apiFetch<ReleaseItemDto[]>(`/distribution/releases${suffix}`);
+}
+
+export function batchScheduleReleasesApi(payload: {
+  story_id: string;
+  episodes: number[];
+  account_ids: string[];
+  platforms: DirectSocialPlatform[];
+  video_url?: string | null;
+  thumbnail_url?: string | null;
+  start_at: string;
+  interval_days: number;
+  timezone: string;
+  youtube_meta?: YouTubeMetaPayload;
+  instagram_meta?: InstagramMetaPayload;
+  facebook_meta?: FacebookMetaPayload;
+  status?: "draft" | "scheduled";
+}) {
+  return apiFetch<ReleaseItemDto[]>("/distribution/releases/batch", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function updateReleaseApi(
+  releaseId: string,
+  payload: {
+    video_url?: string | null;
+    thumbnail_url?: string | null;
+    platform_meta?: Record<string, unknown>;
+    scheduled_at?: string;
+    timezone?: string;
+    status?: ReleaseStatusId;
+  },
+) {
+  return apiFetch<ReleaseItemDto>(
+    `/distribution/releases/${encodeURIComponent(releaseId)}`,
+    {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    },
+  );
+}
+
+export function deleteReleaseApi(releaseId: string) {
+  return apiFetch<void>(
+    `/distribution/releases/${encodeURIComponent(releaseId)}`,
+    { method: "DELETE" },
+  );
+}
+
+export function publishReleaseNowApi(releaseId: string) {
+  return apiFetch<ReleaseItemDto>(
+    `/distribution/releases/${encodeURIComponent(releaseId)}/publish-now`,
+    { method: "POST" },
+  );
+}
+
+export function listReleaseTodosApi() {
+  return apiFetch<ReleaseTodoItem[]>("/distribution/todos");
+}
+
+export function createReleaseTodoApi(payload: {
+  story_id?: string | null;
+  title: string;
+  notes?: string | null;
+  due_date?: string | null;
+  priority?: TodoPriorityId;
+}) {
+  return apiFetch<ReleaseTodoItem>("/distribution/todos", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function updateReleaseTodoApi(
+  todoId: string,
+  payload: {
+    title?: string;
+    notes?: string | null;
+    due_date?: string | null;
+    priority?: TodoPriorityId;
+    completed?: boolean;
+  },
+) {
+  return apiFetch<ReleaseTodoItem>(
+    `/distribution/todos/${encodeURIComponent(todoId)}`,
+    {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    },
+  );
+}
+
+export function deleteReleaseTodoApi(todoId: string) {
+  return apiFetch<void>(
+    `/distribution/todos/${encodeURIComponent(todoId)}`,
+    { method: "DELETE" },
+  );
+}
+
+export function getReleaseAnalyticsApi() {
+  return apiFetch<ReleaseAnalyticsDto>("/distribution/analytics");
+}
+
+export function syncReleaseAnalyticsApi() {
+  return apiFetch<{ synced_count: number }>("/distribution/analytics/sync", {
+    method: "POST",
+  });
+}

@@ -1,7 +1,12 @@
 """Import all domain ORM models so SQLAlchemy registers every table and relationship."""
 
 from storyverse.modules.characters.models import Character
-from storyverse.modules.distribution.models import Publication
+from storyverse.modules.distribution.models import (
+    Publication,
+    ReleaseItem,
+    ReleaseTodo,
+    SocialAccount,
+)
 from storyverse.modules.jobs.models import GenerationJob
 from storyverse.modules.productions.models import (
     Production,
@@ -18,6 +23,9 @@ __all__ = [
     "Production",
     "ProductionCharacter",
     "Publication",
+    "ReleaseItem",
+    "ReleaseTodo",
+    "SocialAccount",
     "Story",
     "StoryboardFrame",
 ]

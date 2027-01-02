@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import {
   IconArrowRight,
+  IconCheck,
   IconMic,
   IconSparkles,
   IconStop,
@@ -12,6 +13,7 @@ import { Modal } from "~/components/modal";
 import { useStoryVerse } from "~/context/storyverse-context";
 import type { StoryLanguage, VideoReelVisualStyle } from "~/data/seed";
 import {
+  enhancePrompt as enhancePromptApi,
   startAutopilotApi,
   transcribeAutopilotAudioApi,
 } from "~/utils/api";
@@ -52,6 +54,10 @@ export function VoiceDirectorModal({ open, onClose }: VoiceDirectorModalProps) {
   const [recording, setRecording] = useState(false);
   const [elapsedSec, setElapsedSec] = useState(0);
   const [transcribing, setTranscribing] = useState(false);
+  const [hasSpoken, setHasSpoken] = useState(false);
+  const [enhancing, setEnhancing] = useState(false);
+  const [enhancedApplied, setEnhancedApplied] = useState(false);
+  const [originalTranscript, setOriginalTranscript] = useState<string | null>(null);
   const [starting, setStarting] = useState(false);
   const [transcript, setTranscript] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -143,6 +149,9 @@ export function VoiceDirectorModal({ open, onClose }: VoiceDirectorModalProps) {
         try {
           const res = await transcribeAutopilotAudioApi(blob, sttCode);
           setTranscript(res.transcript);
+          setHasSpoken(true);
+          setEnhancedApplied(false);
+          setOriginalTranscript(null);
         } catch (err) {
           setError(
             err instanceof Error
@@ -169,6 +178,35 @@ export function VoiceDirectorModal({ open, onClose }: VoiceDirectorModalProps) {
     } catch {
       stopTracksAndTimer();
       setError("Microphone permission was denied. Allow mic access or type your idea below.");
+    }
+  };
+
+  const handleEnhance = async () => {
+    if (!setupReady || !langChoice) return;
+    const current = transcript.trim();
+    if (current.length < 3) return;
+    setError(null);
+    setEnhancing(true);
+    try {
+      setOriginalTranscript(current);
+      const res = await enhancePromptApi({
+        prompt: current,
+        genre: "Drama",
+        format: "single",
+        language: langChoice,
+      });
+      setTranscript(res.enhanced_prompt);
+      if (!title.trim() && res.title_suggestion) {
+        setTitle(res.title_suggestion);
+      }
+      setEnhancedApplied(true);
+    } catch (err) {
+      setOriginalTranscript(null);
+      setError(
+        err instanceof Error ? err.message : "Could not enhance your spoken prompt.",
+      );
+    } finally {
+      setEnhancing(false);
     }
   };
 
@@ -340,7 +378,10 @@ export function VoiceDirectorModal({ open, onClose }: VoiceDirectorModalProps) {
               rows={3}
               disabled={!setupReady}
               value={transcript}
-              onChange={(e) => setTranscript(e.target.value)}
+              onChange={(e) => {
+                setTranscript(e.target.value);
+                if (enhancedApplied) setEnhancedApplied(false);
+              }}
               placeholder={
                 setupReady
                   ? `Speak in ${langChoice} or type your idea here...`
@@ -348,6 +389,59 @@ export function VoiceDirectorModal({ open, onClose }: VoiceDirectorModalProps) {
               }
               className="sv-input w-full px-3.5 py-2.5 text-[13.5px] leading-relaxed resize-none disabled:cursor-not-allowed"
             />
+            {setupReady && transcript.trim().length >= 3 && (
+              <div
+                className={`rounded-lg border px-3 py-2 flex flex-wrap items-center justify-between gap-2 ${
+                  enhancedApplied
+                    ? "bg-emerald-50 border-emerald-200"
+                    : hasSpoken
+                      ? "bg-amber-50 border-amber-300"
+                      : "bg-sv-surface-subtle border-sv-border"
+                }`}
+              >
+                <span className="text-[11.5px] text-sv-text-secondary">
+                  {enhancedApplied ? (
+                    <strong className="text-emerald-800 inline-flex items-center gap-1">
+                      <IconCheck className="size-3.5" /> Enhanced!
+                    </strong>
+                  ) : hasSpoken ? (
+                    <span className="text-amber-900">
+                      <strong>Tip:</strong> Enhance for better hook &amp; dialogue.
+                    </span>
+                  ) : (
+                    "Boost clarity & pacing with Enhance."
+                  )}
+                </span>
+                <div className="flex items-center gap-2 shrink-0">
+                  {enhancedApplied && originalTranscript && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setTranscript(originalTranscript);
+                        setOriginalTranscript(null);
+                        setEnhancedApplied(false);
+                      }}
+                      className="text-[11px] font-medium text-sv-text-secondary underline cursor-pointer"
+                    >
+                      Undo
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => void handleEnhance()}
+                    disabled={enhancing || recording || transcribing || starting}
+                    className={`${
+                      hasSpoken && !enhancedApplied
+                        ? "sv-btn-accent"
+                        : "sv-btn-secondary"
+                    } py-1 px-2.5 text-[11.5px] disabled:opacity-45`}
+                  >
+                    <IconSparkles className="size-3.5" />
+                    <span>{enhancing ? "Enhancing…" : enhancedApplied ? "Re-enhance" : "Enhance"}</span>
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
 
           {setupReady && !transcript.trim() && (

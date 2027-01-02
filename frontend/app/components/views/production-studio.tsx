@@ -194,6 +194,9 @@ function ProductionStudioInner({
   const [scriptScope, setScriptScope] = useState<"all" | number>("all");
   const [showScriptInVideo, setShowScriptInVideo] = useState(false);
   const [showAdvanced, setShowAdvanced] = useState(false);
+  const [boardTab, setBoardTab] = useState<"video" | "cover" | "characters" | "voice">(
+    isVoiceMode ? "voice" : "video",
+  );
   const [brokenImgIds, setBrokenImgIds] = useState<Record<string, boolean>>({});
   // Unified AI Video (Kaggle MiniMax H3 — both 2D & 3D) vs Comic Strip (FLUX).
   // Persist the active tab per story so navigating away and returning to Board preserves choice.
@@ -1256,8 +1259,8 @@ function ProductionStudioInner({
         />
       )}
 
-      {/* MAIN HERO: Your Video (always right at the top!) */}
-      {activeProject.backendId && !isVoiceMode && (() => {
+      {/* ONE ABOVE-THE-FOLD TABBED WORKSPACE: Video | Cover | Characters | Voice (zero scrolling!) */}
+      {activeProject.backendId && (() => {
         const heroBucket: "2d" | "3d" = [
           "comic_explainer",
           "2d_cartoon",
@@ -1288,260 +1291,362 @@ function ProductionStudioInner({
           : 0;
         const clipsTotal = heroPlan ? heroPlan.shots.length : 0;
 
+        const tabItems: {
+          id: "video" | "cover" | "characters" | "voice";
+          label: string;
+          dot: "done" | "busy" | "fail" | "idle";
+        }[] = [
+          ...(!isVoiceMode
+            ? [
+                {
+                  id: "video" as const,
+                  label: clipsTotal > 0 && !heroVideoUrl ? `Video (${clipsDone}/${clipsTotal})` : "Video",
+                  dot: heroVideoUrl
+                    ? ("done" as const)
+                    : heroPlan || activeProject.autopilotPlan?.stages?.submit_video?.status === "running"
+                      ? ("busy" as const)
+                      : activeProject.autopilotPlan?.stages?.submit_video?.status === "failed"
+                        ? ("fail" as const)
+                        : ("idle" as const),
+                },
+              ]
+            : []),
+          {
+            id: "cover",
+            label: "Cover",
+            dot: activeProject.thumbnailUrl
+              ? "done"
+              : activeProject.autopilotPlan?.stages?.thumbnail?.status === "running"
+                ? "busy"
+                : activeProject.autopilotPlan?.stages?.thumbnail?.status === "failed"
+                  ? "fail"
+                  : "idle",
+          },
+          {
+            id: "characters",
+            label: storyCharacters.length > 0 ? `Characters (${storyCharacters.length})` : "Characters",
+            dot: charactersWithImages > 0
+              ? "done"
+              : activeProject.autopilotPlan?.stages?.characters?.status === "running"
+                ? "busy"
+                : activeProject.autopilotPlan?.stages?.characters?.status === "failed"
+                  ? "fail"
+                  : "idle",
+          },
+          {
+            id: "voice",
+            label: "Voice",
+            dot: activeProject.audioUrl
+              ? "done"
+              : activeProject.autopilotPlan?.stages?.audio?.status === "running"
+                ? "busy"
+                : activeProject.autopilotPlan?.stages?.audio?.status === "failed"
+                  ? "fail"
+                  : "idle",
+          },
+        ];
+
+        const activeTab = isVoiceMode && boardTab === "video" ? "voice" : boardTab;
+
         return (
-          <section className="rounded-xl border border-sv-border bg-sv-surface p-5 space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <h2 className="font-editorial text-[1.6rem] leading-tight text-sv-text">
-                  Your video
-                </h2>
-                <p className="text-[12.5px] text-sv-text-secondary">
-                  {heroVideoUrl
-                    ? "Finished! Watch it, download it, or post it below."
-                    : heroPlan
-                      ? `Clips are forming automatically (${clipsDone} of ${clipsTotal} ready).`
-                      : "Once your script, cast, and voice finish, video clips start appearing here automatically."}
-                </p>
+          <section className="rounded-xl border border-sv-border bg-sv-surface overflow-hidden">
+            {/* Sticky-simple top switcher bar — everything one tap away, zero scrolling */}
+            <div className="px-4 py-3 border-b border-sv-border bg-sv-surface-subtle/50 flex flex-wrap items-center justify-between gap-2">
+              <div className="inline-flex flex-wrap items-center gap-1 p-1 rounded-full bg-sv-surface border border-sv-border">
+                {tabItems.map((tab) => {
+                  const selected = activeTab === tab.id;
+                  return (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      onClick={() => setBoardTab(tab.id)}
+                      className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-[12.5px] font-medium transition-colors cursor-pointer ${
+                        selected
+                          ? "bg-sv-ink text-white shadow-xs"
+                          : "text-sv-text-secondary hover:text-sv-text"
+                      }`}
+                    >
+                      <span
+                        className={`size-1.5 rounded-full ${
+                          tab.dot === "done"
+                            ? "bg-emerald-400"
+                            : tab.dot === "busy"
+                              ? "bg-amber-400 animate-pulse"
+                              : tab.dot === "fail"
+                                ? "bg-red-500"
+                                : selected
+                                  ? "bg-white/40"
+                                  : "bg-sv-border-strong"
+                        }`}
+                      />
+                      <span>{tab.label}</span>
+                    </button>
+                  );
+                })}
               </div>
-              {heroPlan && (
-                <span className="font-mono text-[11px] px-2.5 py-1 rounded-full bg-sv-surface-subtle border border-sv-border text-sv-text-secondary">
+              {heroPlan && activeTab === "video" && (
+                <span className="font-mono text-[11px] px-2.5 py-1 rounded-full bg-sv-surface border border-sv-border text-sv-text-secondary">
                   {styleBadge} · {heroPlan.aspect_ratio}
                 </span>
               )}
             </div>
 
-            {heroPlan ? (
-              <div className="space-y-3">
-                <VideoReelPlayer
-                  storyId={activeProject.backendId}
-                  plan={heroPlan}
-                  audioUrl={
-                    (heroPlan.episode_number
-                      ? activeProject.episodes.find(
-                          (e) => e.number === heroPlan.episode_number,
-                        )?.audioUrl
-                      : undefined) || activeProject.audioUrl
-                  }
-                  renderedVideoUrl={heroVideoUrl}
-                  title={activeProject.title}
-                  includeSubtitles={vidSubtitles}
-                  onToggleSubtitles={setVidSubtitles}
-                  onRenderMp4={() => void handleRenderFinalMp4(effectiveBucket)}
-                  renderingMp4={renderingFinalMp4}
-                  onRegenerateShot={(n) =>
-                    void handleRegenerateVideoShot(n, effectiveBucket)
-                  }
-                  regeneratingShot={regeneratingShot}
-                  onResume={() => void handleResumeAiVideo(effectiveBucket)}
-                  resuming={resumingVideo}
-                />
-                {heroVideoUrl && activeProject.backendId && (
-                  <DirectPublishBar
-                    storyId={activeProject.backendId}
-                    videoUrl={heroVideoUrl}
-                    defaultTitle={
-                      activeProject.autopilotPlan?.social_metadata?.title ||
-                      activeProject.title
-                    }
-                    defaultDescription={
-                      activeProject.autopilotPlan?.social_metadata?.description ||
-                      activeProject.tagline ||
-                      activeProject.prompt ||
-                      ""
-                    }
-                    defaultTags={activeProject.autopilotPlan?.social_metadata?.tags}
-                    defaultPlatforms={activeProject.autopilotPlan?.target_platforms}
-                    label="Post Video"
-                    onNotify={notify}
-                  />
-                )}
-              </div>
-            ) : (
-              <div className="rounded-xl border border-dashed border-sv-border-strong bg-sv-surface-subtle/50 p-10 text-center space-y-2">
-                <IconFilm className="size-7 mx-auto text-sv-text-muted opacity-60" />
-                <p className="font-editorial text-2xl text-sv-text">
-                  Preparing your video clips
-                </p>
-                <p className="text-[13px] text-sv-text-secondary max-w-md mx-auto">
-                  Everything runs automatically. Need to start manually? Open <strong>Advanced</strong> at the top right.
-                </p>
-              </div>
-            )}
+            <div className="p-5">
+              {/* TAB 1: VIDEO */}
+              {activeTab === "video" && !isVoiceMode && (
+                <div className="space-y-4">
+                  <p className="text-[12.5px] text-sv-text-secondary">
+                    {heroVideoUrl
+                      ? "Your video is ready! Play, download, or post it below."
+                      : heroPlan
+                        ? `Clips are forming automatically (${clipsDone} of ${clipsTotal} ready).`
+                        : "Once your script, cast, and voice finish, video clips start appearing here automatically."}
+                  </p>
+                  {heroPlan ? (
+                    <div className="space-y-3">
+                      <VideoReelPlayer
+                        storyId={activeProject.backendId}
+                        plan={heroPlan}
+                        audioUrl={
+                          (heroPlan.episode_number
+                            ? activeProject.episodes.find(
+                                (e) => e.number === heroPlan.episode_number,
+                              )?.audioUrl
+                            : undefined) || activeProject.audioUrl
+                        }
+                        renderedVideoUrl={heroVideoUrl}
+                        title={activeProject.title}
+                        includeSubtitles={vidSubtitles}
+                        onToggleSubtitles={setVidSubtitles}
+                        onRenderMp4={() => void handleRenderFinalMp4(effectiveBucket)}
+                        renderingMp4={renderingFinalMp4}
+                        onRegenerateShot={(n) =>
+                          void handleRegenerateVideoShot(n, effectiveBucket)
+                        }
+                        regeneratingShot={regeneratingShot}
+                        onResume={() => void handleResumeAiVideo(effectiveBucket)}
+                        resuming={resumingVideo}
+                      />
+                      {heroVideoUrl && activeProject.backendId && (
+                        <DirectPublishBar
+                          storyId={activeProject.backendId}
+                          videoUrl={heroVideoUrl}
+                          defaultTitle={
+                            activeProject.autopilotPlan?.social_metadata?.title ||
+                            activeProject.title
+                          }
+                          defaultDescription={
+                            activeProject.autopilotPlan?.social_metadata?.description ||
+                            activeProject.tagline ||
+                            activeProject.prompt ||
+                            ""
+                          }
+                          defaultTags={activeProject.autopilotPlan?.social_metadata?.tags}
+                          defaultPlatforms={activeProject.autopilotPlan?.target_platforms}
+                          label="Post Video"
+                          onNotify={notify}
+                        />
+                      )}
+                    </div>
+                  ) : (
+                    <div className="rounded-xl border border-dashed border-sv-border-strong bg-sv-surface-subtle/50 p-10 text-center space-y-2">
+                      <IconFilm className="size-7 mx-auto text-sv-text-muted opacity-60" />
+                      <p className="font-editorial text-2xl text-sv-text">
+                        Preparing your video clips
+                      </p>
+                      <p className="text-[13px] text-sv-text-secondary max-w-md mx-auto">
+                        Everything runs automatically. Need manual control? Open <strong>Advanced</strong> at the top right.
+                      </p>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* TAB 2: COVER THUMBNAIL */}
+              {activeTab === "cover" && (
+                <div className="grid md:grid-cols-[1.2fr_1fr] gap-6 items-center">
+                  <div className="aspect-[16/9] rounded-lg bg-sv-surface-subtle border border-sv-border overflow-hidden">
+                    {activeProject.thumbnailUrl ? (
+                      <img
+                        src={activeProject.thumbnailUrl}
+                        alt={`${activeProject.title} cover`}
+                        className="w-full h-full object-cover"
+                      />
+                    ) : (
+                      <div className="w-full h-full flex flex-col items-center justify-center gap-1.5 text-sv-text-muted p-4 text-center">
+                        <IconClapperboard className="size-6 opacity-60" />
+                        <span className="text-[12.5px]">
+                          {activeProject.autopilotPlan?.stages?.thumbnail?.status === "failed"
+                            ? "Cover failed — click Retry in the bar above."
+                            : "Making your cover automatically…"}
+                        </span>
+                      </div>
+                    )}
+                  </div>
+                  <div className="space-y-3">
+                    <h3 className="font-editorial text-[1.7rem] leading-tight text-sv-text">
+                      Cover image
+                    </h3>
+                    <p className="text-[13px] text-sv-text-secondary">
+                      Automatically matches your characters. Updating the cover does <strong>not</strong> remake your video.
+                    </p>
+                    {activeProject.thumbnailUrl && (
+                      <div className="flex flex-wrap items-center gap-2 pt-1">
+                        <button
+                          type="button"
+                          onClick={handleGenerateThumbnail}
+                          disabled={genThumbBusy}
+                          className="sv-btn-primary py-2 px-4 text-xs disabled:opacity-45"
+                        >
+                          {genThumbBusy ? "Regenerating…" : "Regenerate cover"}
+                        </button>
+                        <a
+                          href={activeProject.thumbnailUrl}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="sv-btn-secondary py-2 px-3.5 text-xs"
+                        >
+                          <IconDownload className="size-3.5" />
+                          <span>Download</span>
+                        </a>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {/* TAB 3: CHARACTERS */}
+              {activeTab === "characters" && (
+                <div className="space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                      <h3 className="font-editorial text-[1.7rem] leading-tight text-sv-text">
+                        Characters
+                      </h3>
+                      <p className="text-[12.5px] text-sv-text-secondary mt-0.5">
+                        Same faces &amp; outfits used in your cover and video. Changing characters applies to <strong>new</strong> clips only.
+                      </p>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      {charactersWithImages > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => void handleGenerateAllCastImages(true)}
+                          disabled={genCastBusy}
+                          className="sv-btn-secondary py-2 px-3.5 text-xs disabled:opacity-45"
+                        >
+                          {genCastBusy ? "Regenerating…" : "Regenerate all"}
+                        </button>
+                      )}
+                      <Link
+                        href="/character-vault"
+                        className="sv-btn-primary py-2 px-4 text-xs"
+                      >
+                        Edit / Add characters
+                      </Link>
+                    </div>
+                  </div>
+                  {storyCharacters.length > 0 ? (
+                    <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3">
+                      {storyCharacters.map((c) => (
+                        <Link
+                          key={c.id}
+                          href="/character-vault"
+                          className="group rounded-lg border border-sv-border overflow-hidden bg-sv-surface-subtle hover:border-sv-ink transition-colors"
+                        >
+                          <div className="aspect-square overflow-hidden bg-sv-surface flex items-center justify-center">
+                            {c.imageUrl && !brokenImgIds[c.id] ? (
+                              <img
+                                src={c.imageUrl}
+                                alt={c.name}
+                                onError={() =>
+                                  setBrokenImgIds((prev) => ({ ...prev, [c.id]: true }))
+                                }
+                                className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform"
+                              />
+                            ) : (
+                              <span
+                                className="size-12 rounded-full flex items-center justify-center font-mono text-white text-sm"
+                                style={{ backgroundColor: c.avatarColor }}
+                              >
+                                {c.initials}
+                              </span>
+                            )}
+                          </div>
+                          <div className="px-3 py-2">
+                            <p className="text-[13px] font-medium text-sv-text truncate">
+                              {c.name}
+                            </p>
+                            <p className="text-[10.5px] text-sv-text-muted truncate">
+                              {c.role}
+                            </p>
+                          </div>
+                        </Link>
+                      ))}
+                    </div>
+                  ) : (
+                    <p className="text-[13px] text-sv-text-muted py-6 text-center rounded-lg border border-dashed border-sv-border">
+                      Creating your characters automatically…
+                    </p>
+                  )}
+                </div>
+              )}
+
+              {/* TAB 4: VOICE */}
+              {activeTab === "voice" && (
+                <div className="max-w-xl space-y-4">
+                  <div>
+                    <h3 className="font-editorial text-[1.7rem] leading-tight text-sv-text">
+                      Voice ({activeProject.language})
+                    </h3>
+                    <p className="text-[12.5px] text-sv-text-secondary mt-0.5">
+                      Each character gets a matching voice. Regenerating voice applies to <strong>new</strong> lip-synced clips (or Gujarati final audio).
+                    </p>
+                  </div>
+                  {activeProject.audioUrl ? (
+                    <div className="space-y-3">
+                      <audio
+                        controls
+                        src={activeProject.audioUrl}
+                        className="w-full h-10"
+                      />
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={handleGenerateFullAudio}
+                          disabled={genAudioBusy}
+                          className="sv-btn-primary py-2 px-4 text-xs disabled:opacity-45"
+                        >
+                          {genAudioBusy ? "Regenerating…" : "Regenerate voice"}
+                        </button>
+                        <a
+                          href={activeProject.audioUrl}
+                          download={`${activeProject.title}.mp3`}
+                          className="sv-btn-secondary py-2 px-3.5 text-xs"
+                        >
+                          <IconDownload className="size-3.5" />
+                          <span>Download MP3</span>
+                        </a>
+                        {activeProject.audioDurationSeconds ? (
+                          <span className="font-mono text-[11px] text-sv-text-muted ml-1 tabular-nums">
+                            {formatMmSs(activeProject.audioDurationSeconds)}
+                          </span>
+                        ) : null}
+                      </div>
+                    </div>
+                  ) : (
+                    <p className="text-[13px] text-sv-text-muted py-6 text-center rounded-lg border border-dashed border-sv-border">
+                      {activeProject.autopilotPlan?.stages?.audio?.status === "failed"
+                        ? "Voice failed — click Retry in the bar above."
+                        : "Recording voices automatically…"}
+                    </p>
+                  )}
+                </div>
+              )}
+            </div>
           </section>
         );
       })()}
-
-      {/* SIMPLE 3-CARD MEDIA KIT: Cover · Cast · Voice (Regenerate-only + Edit/Add Cast) */}
-      {activeProject.backendId && (
-        <section className="grid md:grid-cols-3 gap-4">
-          {/* 1. Cover Thumbnail */}
-          <div className="rounded-xl border border-sv-border bg-sv-surface overflow-hidden flex flex-col">
-            <div className="aspect-[16/9] bg-sv-surface-subtle border-b border-sv-border relative overflow-hidden">
-              {activeProject.thumbnailUrl ? (
-                <img
-                  src={activeProject.thumbnailUrl}
-                  alt={`${activeProject.title} cover`}
-                  className="w-full h-full object-cover"
-                />
-              ) : (
-                <div className="w-full h-full flex flex-col items-center justify-center gap-1.5 text-sv-text-muted p-4 text-center">
-                  <IconClapperboard className="size-5 opacity-60" />
-                  <span className="text-[12px]">
-                    {activeProject.autopilotPlan?.stages?.thumbnail?.status === "failed"
-                      ? "Cover failed — tap Retry above"
-                      : "Making cover automatically…"}
-                  </span>
-                </div>
-              )}
-            </div>
-            <div className="p-4 flex items-center justify-between gap-2">
-              <div className="min-w-0">
-                <p className="font-medium text-[14px] text-sv-text">Cover image</p>
-                <p className="text-[11.5px] text-sv-text-muted">Matches your cast</p>
-              </div>
-              <div className="flex items-center gap-1.5 shrink-0">
-                {activeProject.thumbnailUrl && (
-                  <>
-                    <button
-                      type="button"
-                      onClick={handleGenerateThumbnail}
-                      disabled={genThumbBusy}
-                      className="sv-btn-secondary py-1.5 px-3 text-xs disabled:opacity-45"
-                    >
-                      {genThumbBusy ? "Updating…" : "Regenerate"}
-                    </button>
-                    <a
-                      href={activeProject.thumbnailUrl}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="sv-btn-ghost p-1.5"
-                      title="Open cover"
-                    >
-                      <IconDownload className="size-3.5" />
-                    </a>
-                  </>
-                )}
-              </div>
-            </div>
-          </div>
-
-          {/* 2. Cast (Characters) */}
-          <div className="rounded-xl border border-sv-border bg-sv-surface p-4 flex flex-col justify-between gap-3">
-            <div className="space-y-2.5">
-              <div className="flex items-center justify-between">
-                <p className="font-medium text-[14px] text-sv-text">Characters</p>
-                <span className="text-[11.5px] text-sv-text-muted tabular-nums">
-                  {storyCharacters.length} cast
-                </span>
-              </div>
-              {storyCharacters.length > 0 ? (
-                <div className="flex -space-x-2 overflow-hidden">
-                  {storyCharacters.slice(0, 6).map((c) =>
-                    c.imageUrl && !brokenImgIds[c.id] ? (
-                      <img
-                        key={c.id}
-                        src={c.imageUrl}
-                        alt={c.name}
-                        title={c.name}
-                        onError={() =>
-                          setBrokenImgIds((prev) => ({ ...prev, [c.id]: true }))
-                        }
-                        className="size-10 rounded-full object-cover ring-2 ring-sv-surface"
-                      />
-                    ) : (
-                      <span
-                        key={c.id}
-                        title={c.name}
-                        className="size-10 rounded-full flex items-center justify-center text-[11px] font-mono text-white ring-2 ring-sv-surface"
-                        style={{ backgroundColor: c.avatarColor }}
-                      >
-                        {c.initials}
-                      </span>
-                    ),
-                  )}
-                </div>
-              ) : (
-                <p className="text-[12px] text-sv-text-muted">
-                  Creating characters automatically…
-                </p>
-              )}
-              <p className="text-[11.5px] text-sv-text-muted">
-                Same look used in cover &amp; video.
-              </p>
-            </div>
-            <div className="flex flex-wrap items-center gap-1.5">
-              {charactersWithImages > 0 && (
-                <button
-                  type="button"
-                  onClick={() => void handleGenerateAllCastImages(true)}
-                  disabled={genCastBusy}
-                  className="sv-btn-secondary py-1.5 px-3 text-xs disabled:opacity-45"
-                >
-                  {genCastBusy ? "Updating…" : "Regenerate"}
-                </button>
-              )}
-              <Link
-                href="/character-vault"
-                className="sv-btn-primary py-1.5 px-3 text-xs"
-              >
-                Edit / Add
-              </Link>
-            </div>
-          </div>
-
-          {/* 3. Voice (Audio) */}
-          <div className="rounded-xl border border-sv-border bg-sv-surface p-4 flex flex-col justify-between gap-3">
-            <div className="space-y-2">
-              <div className="flex items-center justify-between">
-                <p className="font-medium text-[14px] text-sv-text">Voice</p>
-                {activeProject.audioDurationSeconds ? (
-                  <span className="text-[11.5px] text-sv-text-muted tabular-nums">
-                    {formatMmSs(activeProject.audioDurationSeconds)}
-                  </span>
-                ) : null}
-              </div>
-              {activeProject.audioUrl ? (
-                <audio
-                  controls
-                  src={activeProject.audioUrl}
-                  className="w-full h-9"
-                />
-              ) : (
-                <p className="text-[12px] text-sv-text-muted">
-                  {activeProject.autopilotPlan?.stages?.audio?.status === "failed"
-                    ? "Voice failed — tap Retry above"
-                    : "Recording voices automatically…"}
-                </p>
-              )}
-              <p className="text-[11.5px] text-sv-text-muted">
-                {activeProject.language} voice matched to each character.
-              </p>
-            </div>
-            <div className="flex items-center gap-1.5">
-              {activeProject.audioUrl && (
-                <>
-                  <button
-                    type="button"
-                    onClick={handleGenerateFullAudio}
-                    disabled={genAudioBusy}
-                    className="sv-btn-secondary py-1.5 px-3 text-xs disabled:opacity-45"
-                  >
-                    {genAudioBusy ? "Updating…" : "Regenerate"}
-                  </button>
-                  <a
-                    href={activeProject.audioUrl}
-                    download={`${activeProject.title}.mp3`}
-                    className="sv-btn-ghost p-1.5"
-                    title="Download MP3"
-                  >
-                    <IconDownload className="size-3.5" />
-                  </a>
-                </>
-              )}
-            </div>
-          </div>
-        </section>
-      )}
 
       {/* Everything technical lives cleanly tucked inside Advanced */}
       {showAdvanced && (
